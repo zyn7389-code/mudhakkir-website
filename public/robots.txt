@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Disallow: /admin.html
+Disallow: /api/
+Disallow: /data/
+Disallow: /uploads/
+
+Sitemap: https://mudhakkir-website-o58u.vercel.app/sitemap.xml

@@ -98,6 +98,35 @@ app.use((req, res, next) => {
   next();
 });
 
+// مسارات الأرشفة لمحركات البحث (robots.txt و sitemap.xml)
+app.get('/robots.txt', (req, res) => {
+  res.type('text/plain; charset=utf-8');
+  res.sendFile(path.join(PUBLIC_DIR, 'robots.txt'));
+});
+
+app.get('/sitemap.xml', (req, res) => {
+  const baseUrl = process.env.SITE_URL || `https://${req.get('host') || 'mudhakkir-website-o58u.vercel.app'}`;
+  const staticUrls = [
+    { loc: `${baseUrl}/`, changefreq: 'daily', priority: '1.0' },
+    { loc: `${baseUrl}/library.html`, changefreq: 'daily', priority: '0.9' },
+    { loc: `${baseUrl}/speaker.html`, changefreq: 'weekly', priority: '0.7' }
+  ];
+  let materialUrls = [];
+  try {
+    const files = getAllMaterials();
+    materialUrls = files.filter(f => f && f.id).map(f => ({
+      loc: `${baseUrl}/item.html?id=${encodeURIComponent(f.id)}`,
+      lastmod: f.updatedAt || f.uploadDate ? new Date(f.updatedAt || f.uploadDate).toISOString().split('T')[0] : undefined,
+      changefreq: 'weekly',
+      priority: '0.8'
+    }));
+  } catch {}
+  const allUrls = [...staticUrls, ...materialUrls];
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${allUrls.map(u => `  <url>\n    <loc>${u.loc}</loc>${u.lastmod ? `\n    <lastmod>${u.lastmod}</lastmod>` : ''}\n    <changefreq>${u.changefreq}</changefreq>\n    <priority>${u.priority}</priority>\n  </url>`).join('\n')}\n</urlset>\n`;
+  res.type('application/xml; charset=utf-8');
+  res.send(xml);
+});
+
 // تقديم الملفات الثابتة
 app.use(express.static(PUBLIC_DIR));
 app.use('/uploads', express.static(UPLOADS_DIR));
