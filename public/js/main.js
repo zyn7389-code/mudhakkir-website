@@ -24,6 +24,10 @@ async function fetchHomeData() {
         renderFeaturedSeries(data.featuredSeries || []);
     } catch (error) {
         console.error('خطأ في تحميل بيانات الرئيسية:', error);
+        renderHomeStats({});
+        renderLatestItems([]);
+        if (categoriesGrid) categoriesGrid.innerHTML = '';
+        renderFeaturedSeries([]);
         showToast('تعذر تحميل بعض محتويات الصفحة الرئيسية', 'error');
     }
 }

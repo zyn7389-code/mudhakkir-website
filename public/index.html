@@ -6,7 +6,10 @@
     <title>مُذَكِّر | نشرٌ للعلم وتيسيرٌ لمصادره بين يدي طلبة المعرفة</title>
     <meta name="description" content="تفريغات علمية مراجَعة كلمةً كلمةً على الأصل، منسّقة بعناية، بصيغتي PDF وملفات تفاعلية.">
     <link rel="stylesheet" href="css/style.css">
-    <link rel="icon" href="assets/logo.jpg" type="image/jpeg">
+    <meta name="theme-color" content="#4A0E2E">
+    <link rel="icon" href="assets/logo.jpg" type="image/jpeg" sizes="32x32">
+    <link rel="shortcut icon" href="assets/logo.jpg" type="image/jpeg">
+    <link rel="apple-touch-icon" href="assets/logo.jpg">
     <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -14,7 +17,7 @@
     <header class="header">
         <div class="container header-inner">
             <a href="/" class="logo-link" title="مُذَكِّر">
-                <img src="assets/logo.jpg" alt="شعار مذكر" class="logo-img">
+                <img src="assets/logo.jpg" alt="شعار مذكر" class="logo-img" width="44" height="44">
             </a>
             <nav class="main-nav">
                 <a href="/" class="nav-link active">الرئيسية</a>
@@ -35,7 +38,7 @@
     <section class="hero">
         <div class="container">
             <div class="hero-logo-wrapper">
-                <img src="assets/logo.jpg" alt="شعار مذكر" class="hero-logo-img">
+                <img src="assets/logo.jpg" alt="شعار مذكر" class="hero-logo-img" width="110" height="110">
             </div>
             <h1 class="hero-subhead">نشرٌ للعلم وتيسيرٌ لمصادره بين يدي طلبة المعرفة</h1>
             <p class="hero-desc">
@@ -53,28 +56,28 @@
                 <div class="hero-stat-card highlight-visitors">
                     <span class="stat-live-pulse" title="متصل الآن ومُحدّث"></span>
                     <div class="hero-stat-content">
-                        <span class="hero-stat-number" id="home-total-visitors">...</span>
+                        <span class="hero-stat-number" id="home-total-visitors"><span class="skeleton skeleton-stat" aria-label="جاري التحميل"></span></span>
                         <span class="hero-stat-title">عدد الزوار</span>
                     </div>
                 </div>
                 <div class="hero-stat-card">
                     <div class="hero-stat-icon">📚</div>
                     <div class="hero-stat-content">
-                        <span class="hero-stat-number" id="home-total-materials">...</span>
+                        <span class="hero-stat-number" id="home-total-materials"><span class="skeleton skeleton-stat" aria-label="جاري التحميل"></span></span>
                         <span class="hero-stat-title">المواد والتفريغات</span>
                     </div>
                 </div>
                 <div class="hero-stat-card">
                     <div class="hero-stat-icon">🎙️</div>
                     <div class="hero-stat-content">
-                        <span class="hero-stat-number" id="home-total-speakers">...</span>
+                        <span class="hero-stat-number" id="home-total-speakers"><span class="skeleton skeleton-stat" aria-label="جاري التحميل"></span></span>
                         <span class="hero-stat-title">المقدِّمون</span>
                     </div>
                 </div>
                 <div class="hero-stat-card">
                     <div class="hero-stat-icon">⏱️</div>
                     <div class="hero-stat-content">
-                        <span class="hero-stat-number" id="home-reading-hours">...</span>
+                        <span class="hero-stat-number" id="home-reading-hours"><span class="skeleton skeleton-stat" aria-label="جاري التحميل"></span></span>
                         <span class="hero-stat-title">ساعة مدارسة وقراءة</span>
                     </div>
                 </div>
@@ -96,7 +99,9 @@
             </div>
 
             <div class="items-grid" id="latest-grid">
-                <!-- يتم التحميل عبر JS -->
+                <div class="skeleton-card"><span class="skeleton skeleton-cover"></span><div class="skeleton-body"><span class="skeleton skeleton-line short"></span><span class="skeleton skeleton-line"></span><span class="skeleton skeleton-line medium"></span></div></div>
+                <div class="skeleton-card"><span class="skeleton skeleton-cover"></span><div class="skeleton-body"><span class="skeleton skeleton-line short"></span><span class="skeleton skeleton-line"></span><span class="skeleton skeleton-line medium"></span></div></div>
+                <div class="skeleton-card"><span class="skeleton skeleton-cover"></span><div class="skeleton-body"><span class="skeleton skeleton-line short"></span><span class="skeleton skeleton-line"></span><span class="skeleton skeleton-line medium"></span></div></div>
             </div>
         </div>
     </section>
@@ -111,7 +116,10 @@
             </div>
 
             <div class="categories-grid" id="categories-grid">
-                <!-- بطاقات كبيرة للمجالات يتم ملؤها عبر JS -->
+                <div class="skeleton-cat-card"><span class="skeleton skeleton-circle"></span><span class="skeleton skeleton-line medium"></span><span class="skeleton skeleton-line short"></span></div>
+                <div class="skeleton-cat-card"><span class="skeleton skeleton-circle"></span><span class="skeleton skeleton-line medium"></span><span class="skeleton skeleton-line short"></span></div>
+                <div class="skeleton-cat-card"><span class="skeleton skeleton-circle"></span><span class="skeleton skeleton-line medium"></span><span class="skeleton skeleton-line short"></span></div>
+                <div class="skeleton-cat-card"><span class="skeleton skeleton-circle"></span><span class="skeleton skeleton-line medium"></span><span class="skeleton skeleton-line short"></span></div>
             </div>
         </div>
     </section>
@@ -128,7 +136,8 @@
             </div>
 
             <div class="series-grid" id="series-grid">
-                <!-- بطاقات السلاسل المميزة يتم ملؤها عبر JS -->
+                <div class="skeleton-card"><div class="skeleton-body"><span class="skeleton skeleton-line short"></span><span class="skeleton skeleton-line"></span><span class="skeleton skeleton-line medium"></span></div></div>
+                <div class="skeleton-card"><div class="skeleton-body"><span class="skeleton skeleton-line short"></span><span class="skeleton skeleton-line"></span><span class="skeleton skeleton-line medium"></span></div></div>
             </div>
         </div>
     </section>
@@ -183,7 +192,7 @@
     <!-- 6. التذييل (Footer) -->
     <footer class="footer">
         <div class="container footer-inner">
-            <img src="assets/logo.jpg" alt="شعار مذكر" class="footer-logo-img">
+            <img src="assets/logo.jpg" alt="شعار مذكر" class="footer-logo-img" width="40" height="40" loading="lazy">
             <p class="footer-desc">
                 مشروع مُذَكِّر • لنشر العلم وتيسير مادته للمهتمين وطلبة المعرفة • 
                 <a href="https://t.me/zain050" target="_blank" rel="noopener noreferrer" class="footer-telegram-link">قناة التليجرام @zain050</a>

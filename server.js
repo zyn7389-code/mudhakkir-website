@@ -924,6 +924,12 @@ function getEffectiveGoogleClientId(cfg) {
   return (process.env.GOOGLE_CLIENT_ID || config.googleClientId || '').trim();
 }
 
+/** جلب بريد المدير المعتمد من متغير البيئة أولاً ثم من ملف الإعدادات */
+function getEffectiveAdminEmail(cfg) {
+  const config = cfg || readAdminConfig();
+  return (process.env.ADMIN_EMAIL || config.adminEmail || '').toLowerCase().trim();
+}
+
 /**
  * GET /api/admin-config
  * جلب معرّف Google Client ID وإعدادات الظهور فقط للعامة (ولا يكشف بريد المدير إلا للمدير الموثق)
@@ -935,7 +941,7 @@ app.get('/api/admin-config', (req, res) => {
     showAdminEntry: cfg.showAdminEntry === true
   };
   if (isRequestAdmin(req)) {
-    response.adminEmail = cfg.adminEmail || '';
+    response.adminEmail = getEffectiveAdminEmail(cfg);
   }
   res.json(response);
 });
@@ -1046,7 +1052,7 @@ app.post('/api/auth/google', checkAuthRateLimit, (req, res) => {
         }
 
         const cleanEmail = info.email.toLowerCase().trim();
-        const adminEmail = (cfg.adminEmail || '').toLowerCase().trim();
+        const adminEmail = getEffectiveAdminEmail(cfg);
         const isAdmin = Boolean(adminEmail && cleanEmail === adminEmail);
 
         res.json({
@@ -1354,6 +1360,21 @@ app.delete('/api/files/:id', requireAdmin, async (req, res) => {
     console.error('Delete error:', err);
     res.status(500).json({ error: 'حدث خطأ أثناء حذف المادة' });
   }
+});
+
+// ──────────────────────────────────────────────
+// صفحة 404 المخصصة ومعالجة المسارات غير الموجودة
+// ──────────────────────────────────────────────
+app.use('/api', (req, res) => {
+  res.status(404).json({ error: 'المسار المطلوب غير موجود' });
+});
+
+app.use((req, res) => {
+  const notFoundPath = path.join(PUBLIC_DIR, '404.html');
+  if (fs.existsSync(notFoundPath)) {
+    return res.status(404).sendFile(notFoundPath);
+  }
+  res.status(404).send('الصفحة غير موجودة');
 });
 
 // ──────────────────────────────────────────────
