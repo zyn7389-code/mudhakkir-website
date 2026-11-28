@@ -27,6 +27,11 @@
     <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
+    <!-- شريط تقدم القراءة العلوي -->
+    <div id="reading-progress-wrap" class="reading-progress-wrap" aria-hidden="true">
+        <div id="reading-progress-bar" class="reading-progress-bar"></div>
+    </div>
+
     <!-- الرأس -->
     <header class="header">
         <div class="container header-inner">
@@ -130,16 +135,55 @@
                 </div>
             </div>
 
-            <!-- إطار القارئ التفاعلي المدمج -->
+            <!-- إطار القارئ التفاعلي المدمج + الفهرس المتزامن -->
             <div class="embedded-reader-section" id="reader-section">
                 <div class="reader-header">
-                    <h2 class="sub-section-title" style="margin: 0;">معاينة المطالعة التفاعلية داخل الموقع</h2>
+                    <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+                        <h2 class="sub-section-title" style="margin: 0;">معاينة المطالعة التفاعلية داخل الموقع</h2>
+                        <button type="button" class="btn btn-outline btn-sm" id="btn-toggle-toc">📑 الفهرس</button>
+                    </div>
                     <a href="#" class="reader-fullscreen-link" id="btn-fullscreen">فتح في شاشة كاملة ⛶</a>
                 </div>
-                <div class="reader-frame-wrapper">
-                    <iframe id="reader-iframe" class="reader-iframe" title="قارئ مذكر التفاعلي"></iframe>
+                <div class="reader-workspace">
+                    <aside class="reader-toc-panel hidden" id="reader-toc-panel" aria-label="فهرس المادة">
+                        <div class="reader-toc-header">
+                            <span>📑 فهرس المحتوى</span>
+                            <button type="button" id="btn-close-toc" class="reader-toc-close" aria-label="إغلاق الفهرس">&times;</button>
+                        </div>
+                        <nav class="reader-toc-list" id="reader-toc-list">
+                            <p class="text-muted" style="font-size: 0.85rem;">جاري استخراج الفهرس...</p>
+                        </nav>
+                    </aside>
+                    <div class="reader-frame-wrapper">
+                        <iframe id="reader-iframe" class="reader-iframe" title="قارئ مذكر التفاعلي"></iframe>
+                    </div>
                 </div>
             </div>
+
+            <!-- شريط أدوات القراءة العائم -->
+            <div class="reader-floating-toolbar" id="reader-toolbar" role="toolbar" aria-label="أدوات القراءة">
+                <div class="reader-tb-group" title="وضع القراءة">
+                    <button type="button" class="reader-tb-btn" data-theme-btn="day" title="الوضع النهاري">☀️ نهاري</button>
+                    <button type="button" class="reader-tb-btn" data-theme-btn="dark" title="الوضع الليلي">🌙 ليلي</button>
+                    <button type="button" class="reader-tb-btn" data-theme-btn="sepia" title="الوضع الورقي الدافئ">📜 ورقي</button>
+                </div>
+                <span class="reader-tb-divider"></span>
+                <div class="reader-tb-group" title="حجم الخط">
+                    <button type="button" class="reader-tb-btn" id="btn-font-dec" title="تصغير الخط">أ-</button>
+                    <span class="reader-tb-val" id="reader-font-val">١٨</span>
+                    <button type="button" class="reader-tb-btn" id="btn-font-inc" title="تكبير الخط">أ+</button>
+                </div>
+                <span class="reader-tb-divider"></span>
+                <div class="reader-tb-group">
+                    <button type="button" class="reader-tb-btn" id="btn-line-height" title="تباعد الأسطر">↕ تباعد: متوازن</button>
+                    <button type="button" class="reader-tb-btn" id="btn-tb-toc" title="فهرس المادة">📑</button>
+                </div>
+            </div>
+
+            <!-- زر نسخ الاقتباس العائم عند التحديد -->
+            <button type="button" class="quote-copy-fab hidden" id="btn-copy-quote-fab">
+                📋 نسخ الاقتباس مع المصدر
+            </button>
 
             <!-- قسم التعليقات والمناقشات حول المادة العلمية -->
             <div class="comments-section" id="comments-section">

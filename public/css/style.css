@@ -2683,5 +2683,250 @@ img {
     flex-wrap: wrap;
 }
 
+/* ==============================
+   تجربة القراءة الاحترافية (Progress, Toolbar, TOC, Themes, Quote)
+   ============================== */
+.reading-progress-wrap {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 4px;
+    background: rgba(255, 255, 255, 0.08);
+    z-index: 9999;
+    pointer-events: none;
+}
+
+.reading-progress-bar {
+    height: 100%;
+    width: 0%;
+    background: linear-gradient(90deg, var(--gold), #ffe28a);
+    transition: width 0.15s ease-out;
+    box-shadow: 0 0 8px rgba(247, 186, 7, 0.55);
+}
+
+.reader-workspace {
+    display: flex;
+    gap: 16px;
+    align-items: stretch;
+}
+
+.reader-workspace .reader-frame-wrapper {
+    flex: 1;
+    min-width: 0;
+}
+
+.reader-toc-panel {
+    width: 265px;
+    flex-shrink: 0;
+    background: rgba(0, 0, 0, 0.25);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 12px;
+    max-height: 750px;
+    overflow-y: auto;
+}
+
+.reader-toc-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-weight: 700;
+    color: var(--gold);
+    padding-bottom: 8px;
+    margin-bottom: 10px;
+    border-bottom: 1px solid var(--border);
+    font-size: 0.95rem;
+}
+
+.reader-toc-close {
+    background: none;
+    border: none;
+    color: var(--text-muted);
+    font-size: 1.3rem;
+    cursor: pointer;
+    line-height: 1;
+}
+
+.reader-toc-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.reader-toc-item {
+    display: block;
+    width: 100%;
+    text-align: right;
+    background: transparent;
+    border: none;
+    color: var(--text-muted);
+    font-family: var(--font);
+    font-size: 0.86rem;
+    padding: 7px 10px;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: all 0.2s;
+    border-right: 2px solid transparent;
+    line-height: 1.5;
+}
+
+.reader-toc-item:hover {
+    background: rgba(247, 186, 7, 0.08);
+    color: var(--text);
+}
+
+.reader-toc-item.active {
+    background: rgba(247, 186, 7, 0.16);
+    color: var(--gold);
+    font-weight: 700;
+    border-right-color: var(--gold);
+}
+
+.reader-toc-item.level-3 {
+    padding-right: 20px;
+    font-size: 0.82rem;
+}
+
+/* شريط أدوات القراءة العائم */
+.reader-floating-toolbar {
+    position: fixed;
+    bottom: 20px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 950;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 14px;
+    background: rgba(24, 9, 15, 0.94);
+    backdrop-filter: blur(10px);
+    border: 1.5px solid rgba(247, 186, 7, 0.45);
+    border-radius: 999px;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.5);
+    max-width: calc(100vw - 24px);
+    overflow-x: auto;
+    white-space: nowrap;
+}
+
+.reader-tb-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.reader-tb-btn {
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    color: var(--text);
+    font-family: var(--font);
+    font-size: 0.8rem;
+    padding: 5px 10px;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: all 0.2s;
+}
+
+.reader-tb-btn:hover,
+.reader-tb-btn.active {
+    background: var(--gold);
+    color: #2b071a;
+    border-color: var(--gold);
+    font-weight: 700;
+}
+
+.reader-tb-val {
+    font-size: 0.82rem;
+    color: var(--gold);
+    font-weight: 700;
+    min-width: 24px;
+    text-align: center;
+}
+
+.reader-tb-divider {
+    width: 1px;
+    height: 20px;
+    background: rgba(255, 255, 255, 0.16);
+}
+
+/* زر نسخ الاقتباس العائم */
+.quote-copy-fab {
+    position: fixed;
+    bottom: 76px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 960;
+    background: var(--gold);
+    color: #2b071a;
+    border: none;
+    border-radius: 999px;
+    padding: 9px 18px;
+    font-family: var(--font);
+    font-size: 0.88rem;
+    font-weight: 700;
+    cursor: pointer;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+    transition: transform 0.15s ease;
+}
+
+.quote-copy-fab:hover {
+    transform: translateX(-50%) scale(1.04);
+}
+
+/* أوضاع القراءة على صفحة المادة */
+body[data-reader-theme="day"] .item-detail-card,
+body[data-reader-theme="day"] .embedded-reader-section {
+    background: #ffffff;
+    color: #1f1f1f;
+    border-color: #e0d6da;
+}
+
+body[data-reader-theme="day"] .item-detail-title,
+body[data-reader-theme="day"] .sub-section-title,
+body[data-reader-theme="day"] .box-subtitle {
+    color: #4A0E2E;
+}
+
+body[data-reader-theme="day"] .item-description-text,
+body[data-reader-theme="day"] .info-value {
+    color: #2c2c2c;
+}
+
+body[data-reader-theme="sepia"] .item-detail-card,
+body[data-reader-theme="sepia"] .embedded-reader-section {
+    background: #f5ecd8;
+    color: #3b2b1d;
+    border-color: #d8c7a3;
+}
+
+body[data-reader-theme="sepia"] .item-detail-title,
+body[data-reader-theme="sepia"] .sub-section-title,
+body[data-reader-theme="sepia"] .box-subtitle {
+    color: #4A0E2E;
+}
+
+body[data-reader-theme="sepia"] .item-description-text,
+body[data-reader-theme="sepia"] .info-value {
+    color: #3b2b1d;
+}
+
+.item-description-text {
+    font-size: var(--reader-font-size, 1.05rem);
+    line-height: var(--reader-line-height, 1.9);
+}
+
+@media (max-width: 768px) {
+    .reader-workspace {
+        flex-direction: column;
+    }
+    .reader-toc-panel {
+        width: 100%;
+        max-height: 280px;
+    }
+    .reader-frame-wrapper {
+        height: 580px;
+    }
+}
+
 
 
