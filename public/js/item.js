@@ -79,9 +79,17 @@ function renderItem(item) {
         sourceLink.parentElement.style.display = 'none';
     }
 
+    // دالة ذكية لاستخراج معرّف ملف Google Drive من أي صيغة رابط
+    function extractGoogleDriveFileId(url) {
+        if (!url || typeof url !== 'string') return null;
+        const m = url.trim().match(/(?:file\/d\/|uc\?[^\s]*id=|open\?id=|document\/d\/|presentation\/d\/|[?&]id=)([a-zA-Z0-9_-]+)/);
+        return (m && m[1]) ? m[1] : null;
+    }
+
     // الروابط وأزرار الإجراءات
     const interactiveBtn = document.getElementById('btn-open-interactive');
     const pdfBtn = document.getElementById('btn-download-pdf');
+    const openPdfWindowBtn = document.getElementById('btn-open-pdf-window');
     const fullscreenBtn = document.getElementById('btn-fullscreen');
     const readerIframe = document.getElementById('reader-iframe');
     const readerSection = document.getElementById('reader-section');
@@ -101,23 +109,33 @@ function renderItem(item) {
     const hasHtml = isHtmlActuallyPdf ? null : rawHtml;
     const hasPdf = rawPdf || (isHtmlActuallyPdf ? rawHtml : null);
 
+    // تجهيز روابط الـ PDF (سواء من Google Drive أو رابط مباشر)
+    const pdfDriveId = hasPdf ? extractGoogleDriveFileId(hasPdf) : null;
+    const pdfPreviewUrl = pdfDriveId
+        ? `https://drive.google.com/file/d/${pdfDriveId}/preview`
+        : (hasPdf ? getMaterialFileUrl(hasPdf, 'preview') : null);
+    const pdfDownloadUrl = pdfDriveId
+        ? `https://drive.google.com/uc?export=download&id=${pdfDriveId}`
+        : (hasPdf ? getMaterialFileUrl(hasPdf, 'download') : null);
+    const pdfWindowUrl = pdfDriveId
+        ? `https://drive.google.com/file/d/${pdfDriveId}/view`
+        : pdfPreviewUrl;
+
     if (hasHtml) {
         const htmlViewUrl = getMaterialFileUrl(hasHtml, 'html', true);
-        const htmlPreviewUrl = getMaterialFileUrl(hasHtml, 'html', true);
         interactiveBtn.href = htmlViewUrl;
         interactiveBtn.style.display = 'inline-flex';
         fullscreenBtn.href = htmlViewUrl;
-        readerIframe.src = htmlPreviewUrl;
+        readerIframe.src = htmlViewUrl;
         if (readerTitle) readerTitle.textContent = 'معاينة المطالعة التفاعلية داخل الموقع';
         readerSection.style.display = 'block';
         recordReadHistory(item.id, item.title);
     } else if (hasPdf) {
-        // إذا لم يتوفر ملف تفاعلي، نعرض ملف الـ PDF مباشرة داخل القارئ (يدعم معاينة Google Drive الممتازة)
         interactiveBtn.style.display = 'none';
-        const pdfPreviewUrl = getMaterialFileUrl(hasPdf, 'preview');
-        const pdfViewUrl = getMaterialFileUrl(hasPdf, 'view');
         readerIframe.src = pdfPreviewUrl;
-        fullscreenBtn.href = pdfViewUrl;
+        fullscreenBtn.href = pdfWindowUrl;
+        fullscreenBtn.target = '_blank';
+        fullscreenBtn.rel = 'noopener noreferrer';
         if (readerTitle) readerTitle.textContent = 'معاينة وقراءة ملف الـ PDF داخل الموقع';
         readerSection.style.display = 'block';
         recordReadHistory(item.id, item.title);
@@ -127,10 +145,19 @@ function renderItem(item) {
     }
 
     if (hasPdf) {
-        pdfBtn.href = getMaterialFileUrl(hasPdf, 'download');
+        pdfBtn.href = pdfDownloadUrl;
+        pdfBtn.target = '_blank';
+        pdfBtn.rel = 'noopener noreferrer';
         pdfBtn.style.display = 'inline-flex';
+        if (openPdfWindowBtn) {
+            openPdfWindowBtn.href = pdfWindowUrl;
+            openPdfWindowBtn.target = '_blank';
+            openPdfWindowBtn.rel = 'noopener noreferrer';
+            openPdfWindowBtn.style.display = 'inline-flex';
+        }
     } else {
         pdfBtn.style.display = 'none';
+        if (openPdfWindowBtn) openPdfWindowBtn.style.display = 'none';
     }
 
     // زر المفضلة
@@ -634,10 +661,14 @@ function initProfessionalReader(item, isInteractiveHtml) {
                 buildPageFallbackToc();
             }
 
-            // تفعيل نسخ الاقتباس مع المصدر داخل القارئ التفاعلي
-            doc.addEventListener('mouseup', () => checkSelectionInDoc(doc));
-            doc.addEventListener('touchend', () => setTimeout(() => checkSelectionInDoc(doc), 100));
-            doc.addEventListener('copy', (e) => handleCopyWithSource(e, doc));
+            // تفعيل نسخ الاقتباس مع المصدر داخل القارئ التفاعلي (مع منع التكرار)
+            if (!doc._mudhakkirCopyBound) {
+                doc._mudhakkirCopyBound = true;
+                doc.addEventListener('mouseup', () => checkSelectionInDoc(doc));
+                doc.addEventListener('touchend', () => setTimeout(() => checkSelectionInDoc(doc), 120));
+                doc.addEventListener('selectionchange', () => checkSelectionInDoc(doc));
+                doc.addEventListener('copy', (e) => handleCopyWithSource(e, doc));
+            }
         } catch {
             buildPageFallbackToc();
         }
@@ -645,6 +676,11 @@ function initProfessionalReader(item, isInteractiveHtml) {
 
     if (readerIframe) {
         readerIframe.addEventListener('load', setupSameOriginIframeFeatures);
+        try {
+            if (readerIframe.contentDocument && readerIframe.contentDocument.readyState === 'complete') {
+                setupSameOriginIframeFeatures();
+            }
+        } catch {}
     }
     buildPageFallbackToc();
 
@@ -653,46 +689,70 @@ function initProfessionalReader(item, isInteractiveHtml) {
         const clean = text.trim();
         const title = item.title || 'مادة علمية';
         const url = window.location.href;
-        return `«${clean}»\n\n— المصدر: ${title} | مكتبة مُذَكِّر\nالرابط: ${url}`;
+        return `${clean}\n\nالمصدر: ${title} — مكتبة مُذَكِّر\n${url}`;
     }
 
     function checkSelectionInDoc(targetDoc) {
-        const sel = targetDoc.getSelection ? targetDoc.getSelection().toString().trim() : '';
-        if (sel.length >= 8) {
-            activeSelectionText = sel;
-            if (quoteFab) quoteFab.classList.remove('hidden');
-        } else {
-            activeSelectionText = '';
-            if (quoteFab) quoteFab.classList.add('hidden');
-        }
+        try {
+            const sel = targetDoc.getSelection ? targetDoc.getSelection().toString().trim() : '';
+            if (sel.length >= 8) {
+                activeSelectionText = sel;
+                if (quoteFab) quoteFab.classList.remove('hidden');
+            } else if (targetDoc === document) {
+                activeSelectionText = '';
+                if (quoteFab) quoteFab.classList.add('hidden');
+            }
+        } catch {}
     }
 
     function handleCopyWithSource(e, targetDoc) {
-        const sel = targetDoc.getSelection ? targetDoc.getSelection().toString().trim() : '';
-        if (sel.length >= 8 && e.clipboardData) {
-            e.preventDefault();
-            e.clipboardData.setData('text/plain', formatQuoteWithSource(sel));
-            showToast('تم نسخ الاقتباس مع ذكر المصدر والرابط 📋', 'success');
-        }
+        try {
+            const sel = targetDoc.getSelection ? targetDoc.getSelection().toString().trim() : '';
+            if (sel.length >= 8 && e.clipboardData) {
+                e.preventDefault();
+                e.clipboardData.setData('text/plain', formatQuoteWithSource(sel));
+                showToast('تم نسخ الاقتباس مع ذكر المصدر والرابط 📋', 'success');
+            }
+        } catch {}
+    }
+
+    function copyTextFallback(text) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        return ok;
     }
 
     document.addEventListener('mouseup', () => checkSelectionInDoc(document));
-    document.addEventListener('touchend', () => setTimeout(() => checkSelectionInDoc(document), 100));
-    const itemContainer = document.getElementById('item-container');
-    if (itemContainer) {
-        itemContainer.addEventListener('copy', (e) => handleCopyWithSource(e, document));
-    }
+    document.addEventListener('touchend', () => setTimeout(() => checkSelectionInDoc(document), 120));
+    document.addEventListener('selectionchange', () => checkSelectionInDoc(document));
+    document.addEventListener('copy', (e) => handleCopyWithSource(e, document));
 
     if (quoteFab) {
         quoteFab.addEventListener('click', async () => {
             if (!activeSelectionText) return;
             const formatted = formatQuoteWithSource(activeSelectionText);
             try {
-                await navigator.clipboard.writeText(formatted);
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                    await navigator.clipboard.writeText(formatted);
+                } else if (!copyTextFallback(formatted)) {
+                    throw new Error('fallback failed');
+                }
                 showToast('تم نسخ الاقتباس مع ذكر المصدر والرابط 📋', 'success');
                 quoteFab.classList.add('hidden');
             } catch {
-                showToast('تعذر النسخ التلقائي، استخدم Ctrl+C للنسخ مع المصدر', 'info');
+                if (copyTextFallback(formatted)) {
+                    showToast('تم نسخ الاقتباس مع ذكر المصدر والرابط 📋', 'success');
+                    quoteFab.classList.add('hidden');
+                } else {
+                    showToast('تعذر النسخ التلقائي، استخدم Ctrl+C للنسخ مع المصدر', 'info');
+                }
             }
         });
     }
