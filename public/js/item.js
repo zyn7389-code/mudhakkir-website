@@ -98,21 +98,14 @@ function renderItem(item) {
     const readerSection = document.getElementById('reader-section');
     const readerTitle = document.querySelector('#reader-section .sub-section-title');
 
-    const rawHtml = item.htmlUrl || item.htmlFile || (item.type === 'html' ? item.filename : null);
-    const rawPdf = item.pdfUrl || item.pdfFile || (item.type === 'pdf' ? item.filename : null);
+    // دالة فحص إلزامية: هل الرابط لملف PDF أو من GitHub Releases (أياً كان الحقل أو نوع المادة)؟
+    function isPdfOrGitHubReleaseUrl(url) {
+        if (!url || typeof url !== 'string') return false;
+        const lower = url.trim().toLowerCase();
+        return lower.includes('.pdf') || (lower.includes('github.com') && lower.includes('/releases/download/'));
+    }
 
-    // فحص ذكي: هل الرابط المدخل في خانة التفاعلي هو في الحقيقة ملف PDF بالخطأ؟
-    const isHtmlActuallyPdf = Boolean(
-        rawHtml && (
-            (rawPdf && rawHtml.trim() === rawPdf.trim()) ||
-            rawHtml.toLowerCase().includes('.pdf')
-        )
-    );
-
-    const hasHtml = isHtmlActuallyPdf ? null : rawHtml;
-    const hasPdf = rawPdf || (isHtmlActuallyPdf ? rawHtml : null);
-
-    // دالة موحّدة لتحويل أي رابط PDF إلى رابط معاينة للقراءة دون إجبار المتصفح على التحميل
+    // دالة موحّدة لتحويل أي رابط PDF أو GitHub Releases إلى رابط معاينة للقراءة دون إجبار المتصفح على التحميل
     function buildPdfPreviewUrl(rawUrl) {
         if (!rawUrl || typeof rawUrl !== 'string') return null;
         const cleanUrl = rawUrl.trim();
@@ -122,11 +115,25 @@ function renderItem(item) {
         }
         const isNotDrive = !cleanUrl.includes('drive.google.com');
         const isExternalHttp = /^https?:\/\//i.test(cleanUrl);
-        if (isNotDrive && (cleanUrl.includes('github.com') || cleanUrl.includes('/releases/download/') || /\.pdf(\?|$)/i.test(cleanUrl) || isExternalHttp)) {
+        if (isNotDrive && (isPdfOrGitHubReleaseUrl(cleanUrl) || isExternalHttp)) {
             return `https://docs.google.com/gview?embedded=true&url=${encodeURIComponent(cleanUrl)}`;
         }
         return getMaterialFileUrl(cleanUrl, 'preview');
     }
+
+    const rawHtml = item.htmlUrl || item.htmlFile || item.interactiveUrl || (item.type === 'html' ? item.filename : null);
+    const rawPdf = item.pdfUrl || item.pdfFile || item.fileUrl || item.url || (item.type === 'pdf' ? item.filename : null) || (!rawHtml && isPdfOrGitHubReleaseUrl(item.filename) ? item.filename : null);
+
+    // فحص ذكي: أي رابط ينتهي بـ .pdf أو من GitHub Releases يُعامل كـ PDF حتى لو وُضع في حقل التفاعلي
+    const isHtmlActuallyPdf = Boolean(
+        rawHtml && (
+            (rawPdf && rawHtml.trim() === rawPdf.trim()) ||
+            isPdfOrGitHubReleaseUrl(rawHtml)
+        )
+    );
+
+    const hasHtml = isHtmlActuallyPdf ? null : rawHtml;
+    const hasPdf = rawPdf || (isHtmlActuallyPdf ? rawHtml : null);
 
     // تجهيز روابط الـ PDF (Google Drive، أو GitHub Releases / رابط مباشر، أو محلي)
     const pdfDriveId = hasPdf ? extractGoogleDriveFileId(hasPdf) : null;
@@ -149,16 +156,17 @@ function renderItem(item) {
 
     if (hasHtml) {
         const htmlViewUrl = getMaterialFileUrl(hasHtml, 'html', true);
-        interactiveBtn.href = htmlViewUrl;
+        const safeInteractiveIframeSrc = isPdfOrGitHubReleaseUrl(htmlViewUrl) ? buildPdfPreviewUrl(htmlViewUrl) : htmlViewUrl;
+        interactiveBtn.href = safeInteractiveIframeSrc;
         interactiveBtn.style.display = 'inline-flex';
-        fullscreenBtn.href = htmlViewUrl;
-        readerIframe.src = htmlViewUrl;
+        fullscreenBtn.href = safeInteractiveIframeSrc;
+        readerIframe.src = safeInteractiveIframeSrc;
         if (readerTitle) readerTitle.textContent = 'معاينة المطالعة التفاعلية داخل الموقع';
         readerSection.style.display = 'block';
         recordReadHistory(item.id, item.title);
     } else if (hasPdf) {
         interactiveBtn.style.display = 'none';
-        readerIframe.src = pdfPreviewUrl;
+        readerIframe.src = buildPdfPreviewUrl(hasPdf);
         fullscreenBtn.href = pdfWindowUrl;
         fullscreenBtn.target = '_blank';
         fullscreenBtn.rel = 'noopener noreferrer';
