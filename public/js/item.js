@@ -112,25 +112,37 @@ function renderItem(item) {
     const hasHtml = isHtmlActuallyPdf ? null : rawHtml;
     const hasPdf = rawPdf || (isHtmlActuallyPdf ? rawHtml : null);
 
+    // دالة موحّدة لتحويل أي رابط PDF إلى رابط معاينة للقراءة دون إجبار المتصفح على التحميل
+    function buildPdfPreviewUrl(rawUrl) {
+        if (!rawUrl || typeof rawUrl !== 'string') return null;
+        const cleanUrl = rawUrl.trim();
+        const driveId = extractGoogleDriveFileId(cleanUrl);
+        if (driveId) {
+            return `https://drive.google.com/file/d/${driveId}/preview`;
+        }
+        const isNotDrive = !cleanUrl.includes('drive.google.com');
+        const isExternalHttp = /^https?:\/\//i.test(cleanUrl);
+        if (isNotDrive && (cleanUrl.includes('github.com') || cleanUrl.includes('/releases/download/') || /\.pdf(\?|$)/i.test(cleanUrl) || isExternalHttp)) {
+            return `https://docs.google.com/gview?embedded=true&url=${encodeURIComponent(cleanUrl)}`;
+        }
+        return getMaterialFileUrl(cleanUrl, 'preview');
+    }
+
     // تجهيز روابط الـ PDF (Google Drive، أو GitHub Releases / رابط مباشر، أو محلي)
     const pdfDriveId = hasPdf ? extractGoogleDriveFileId(hasPdf) : null;
     const isExternalDirectPdf = Boolean(hasPdf && !pdfDriveId && /^https?:\/\//i.test(hasPdf.trim()));
-    const isGitHubReleasesPdf = Boolean(isExternalDirectPdf && hasPdf.includes('github.com') && hasPdf.includes('/releases/download/'));
 
-    let pdfPreviewUrl = null;
+    const pdfPreviewUrl = hasPdf ? buildPdfPreviewUrl(hasPdf) : null;
     let pdfDownloadUrl = null;
-    let pdfWindowUrl = null;
+    let pdfWindowUrl = pdfPreviewUrl;
 
     if (pdfDriveId) {
-        pdfPreviewUrl = `https://drive.google.com/file/d/${pdfDriveId}/preview`;
         pdfDownloadUrl = `https://drive.google.com/uc?export=download&id=${pdfDriveId}`;
         pdfWindowUrl = `https://drive.google.com/file/d/${pdfDriveId}/view`;
-    } else if (isGitHubReleasesPdf || isExternalDirectPdf) {
-        pdfPreviewUrl = `https://docs.google.com/gview?embedded=true&url=${encodeURIComponent(hasPdf.trim())}`;
+    } else if (isExternalDirectPdf) {
         pdfDownloadUrl = hasPdf.trim();
-        pdfWindowUrl = hasPdf.trim();
+        pdfWindowUrl = pdfPreviewUrl;
     } else if (hasPdf) {
-        pdfPreviewUrl = getMaterialFileUrl(hasPdf, 'preview');
         pdfDownloadUrl = getMaterialFileUrl(hasPdf, 'download');
         pdfWindowUrl = pdfPreviewUrl;
     }
