@@ -52,7 +52,7 @@ function getMaterialFileUrl(fileOrUrl, mode = 'view', isHtml = false) {
         return driveInfo.previewUrl;
     }
 
-    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('/')) {
         return trimmed;
     }
 

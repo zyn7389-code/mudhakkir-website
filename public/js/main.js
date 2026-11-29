@@ -90,7 +90,7 @@ function createItemCard(item) {
     const hasHtml = isHtmlPdf ? null : rawHtml;
     const hasPdf = rawPdf || (isHtmlPdf ? rawHtml : null);
 
-    const openHtmlTarget = hasHtml ? getMaterialFileUrl(hasHtml, 'html', true) : `item.html?id=${item.id}`;
+    const openHtmlTarget = hasHtml ? `reader.html?id=${item.id}` : `item.html?id=${item.id}`;
     const openPdfTarget = hasPdf ? getMaterialFileUrl(hasPdf, 'preview') : null;
     const isSaved = isItemSaved(item.id);
 
@@ -130,7 +130,7 @@ function createItemCard(item) {
                 </a>
             `}
             ${hasPdf ? `
-                <a href="item.html?id=${item.id}" class="btn-item btn-item-pdf">
+                <a href="${openPdfTarget}" class="btn-item btn-item-pdf" onclick="event.stopPropagation();">
                     📕 PDF
                 </a>
             ` : ''}

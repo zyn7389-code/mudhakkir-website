@@ -165,9 +165,12 @@ function renderItem(item) {
     if (hasHtml) {
         const htmlViewUrl = getMaterialFileUrl(hasHtml, 'html', true);
         const safeInteractiveIframeSrc = isPdfOrGitHubReleaseUrl(htmlViewUrl) ? buildPdfPreviewUrl(htmlViewUrl) : htmlViewUrl;
-        interactiveBtn.href = safeInteractiveIframeSrc;
+        const readerPageUrl = `reader.html?id=${encodeURIComponent(item.id)}`;
+        interactiveBtn.href = readerPageUrl;
+        interactiveBtn.removeAttribute('target');
         interactiveBtn.style.display = 'inline-flex';
-        fullscreenBtn.href = safeInteractiveIframeSrc;
+        fullscreenBtn.href = readerPageUrl;
+        fullscreenBtn.removeAttribute('target');
         readerIframe.src = safeInteractiveIframeSrc;
         if (readerTitle) readerTitle.textContent = 'معاينة المطالعة التفاعلية داخل الموقع';
         readerSection.style.display = 'block';
@@ -176,8 +179,8 @@ function renderItem(item) {
         interactiveBtn.style.display = 'none';
         readerIframe.src = buildPdfPreviewUrl(hasPdf);
         fullscreenBtn.href = pdfWindowUrl;
-        fullscreenBtn.target = '_blank';
-        fullscreenBtn.rel = 'noopener noreferrer';
+        fullscreenBtn.removeAttribute('target');
+        fullscreenBtn.removeAttribute('rel');
         if (readerTitle) readerTitle.textContent = 'معاينة وقراءة ملف الـ PDF داخل الموقع';
         readerSection.style.display = 'block';
         recordReadHistory(item.id, item.title);
@@ -189,13 +192,12 @@ function renderItem(item) {
     if (hasPdf) {
         pdfBtn.href = pdfDownloadUrl;
         pdfBtn.setAttribute('download', '');
-        pdfBtn.target = '_blank';
-        pdfBtn.rel = 'noopener noreferrer';
+        pdfBtn.removeAttribute('target');
         pdfBtn.style.display = 'inline-flex';
         if (openPdfWindowBtn) {
             openPdfWindowBtn.href = pdfWindowUrl;
-            openPdfWindowBtn.target = '_blank';
-            openPdfWindowBtn.rel = 'noopener noreferrer';
+            openPdfWindowBtn.removeAttribute('target');
+            openPdfWindowBtn.removeAttribute('rel');
             openPdfWindowBtn.style.display = 'inline-flex';
         }
     } else {
@@ -544,10 +546,10 @@ function initProfessionalReader(item, isInteractiveHtml) {
             const doc = readerIframe.contentDocument;
             if (!doc || !doc.head || !doc.body) return;
 
-            let styleEl = doc.getElementById('mudhakkir-reader-injected-style');
+            let styleEl = doc.getElementById('mudhakkir-reader-override');
             if (!styleEl) {
                 styleEl = doc.createElement('style');
-                styleEl.id = 'mudhakkir-reader-injected-style';
+                styleEl.id = 'mudhakkir-reader-override';
                 doc.head.appendChild(styleEl);
             }
 
@@ -560,13 +562,20 @@ function initProfessionalReader(item, isInteractiveHtml) {
 
             styleEl.textContent = `
                 html, body {
+                    background: ${palette.bg} !important;
                     background-color: ${palette.bg} !important;
                     color: ${palette.fg} !important;
                     font-size: ${prefs.fontSize}px !important;
                     line-height: ${lhVal} !important;
                     transition: background-color 0.2s, color 0.2s;
                 }
-                p, li, div, span, td { line-height: ${lhVal} !important; }
+                p, li, div, span, td, article, section, blockquote {
+                    color: ${palette.fg} !important;
+                    line-height: ${lhVal} !important;
+                }
+                p, li, blockquote {
+                    font-size: ${prefs.fontSize}px !important;
+                }
                 h1, h2, h3, h4 { color: ${palette.accent} !important; }
             `;
         } catch {
