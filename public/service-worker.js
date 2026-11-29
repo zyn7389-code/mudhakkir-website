@@ -4,7 +4,7 @@
  * مع استبعاد مسارات الإدارة وطلبات التعديل تماماً للأمان.
  */
 
-const CACHE_NAME = 'mudhakkir-pwa-v3';
+const CACHE_NAME = 'mudhakkir-pwa-v4';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -56,9 +56,9 @@ function isAdminOrUnsafeRequest(request) {
 }
 
 function isStaticAsset(pathname) {
+  if (pathname.endsWith('.js') || pathname.endsWith('.html')) return false;
   return (
     pathname.startsWith('/css/') ||
-    pathname.startsWith('/js/') ||
     pathname.startsWith('/fonts/') ||
     pathname.startsWith('/assets/') ||
     pathname === '/manifest.json'

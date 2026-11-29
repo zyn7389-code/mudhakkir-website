@@ -109,6 +109,10 @@ function renderItem(item) {
     function buildPdfPreviewUrl(rawUrl) {
         if (!rawUrl || typeof rawUrl !== 'string') return null;
         const cleanUrl = rawUrl.trim();
+        // إذا كان رابط الـ PDF محلياً (/pdfs/... أو على نفس نطاق الموقع)، يُعرض مباشرةً دون gview
+        if (cleanUrl.startsWith('/pdfs/') || cleanUrl.startsWith('/') || cleanUrl.startsWith(window.location.origin + '/')) {
+            return cleanUrl;
+        }
         const driveId = extractGoogleDriveFileId(cleanUrl);
         if (driveId) {
             return `https://drive.google.com/file/d/${driveId}/preview`;
@@ -135,15 +139,19 @@ function renderItem(item) {
     const hasHtml = isHtmlActuallyPdf ? null : rawHtml;
     const hasPdf = rawPdf || (isHtmlActuallyPdf ? rawHtml : null);
 
-    // تجهيز روابط الـ PDF (Google Drive، أو GitHub Releases / رابط مباشر، أو محلي)
+    // تجهيز روابط الـ PDF (محلي /pdfs/، أو Google Drive، أو GitHub Releases / رابط مباشر)
     const pdfDriveId = hasPdf ? extractGoogleDriveFileId(hasPdf) : null;
-    const isExternalDirectPdf = Boolean(hasPdf && !pdfDriveId && /^https?:\/\//i.test(hasPdf.trim()));
+    const isSameOriginPdf = Boolean(hasPdf && (hasPdf.trim().startsWith('/pdfs/') || hasPdf.trim().startsWith('/') || hasPdf.trim().startsWith(window.location.origin + '/')));
+    const isExternalDirectPdf = Boolean(hasPdf && !pdfDriveId && !isSameOriginPdf && /^https?:\/\//i.test(hasPdf.trim()));
 
     const pdfPreviewUrl = hasPdf ? buildPdfPreviewUrl(hasPdf) : null;
     let pdfDownloadUrl = null;
     let pdfWindowUrl = pdfPreviewUrl;
 
-    if (pdfDriveId) {
+    if (isSameOriginPdf) {
+        pdfDownloadUrl = hasPdf.trim();
+        pdfWindowUrl = hasPdf.trim();
+    } else if (pdfDriveId) {
         pdfDownloadUrl = `https://drive.google.com/uc?export=download&id=${pdfDriveId}`;
         pdfWindowUrl = `https://drive.google.com/file/d/${pdfDriveId}/view`;
     } else if (isExternalDirectPdf) {
@@ -180,6 +188,7 @@ function renderItem(item) {
 
     if (hasPdf) {
         pdfBtn.href = pdfDownloadUrl;
+        pdfBtn.setAttribute('download', '');
         pdfBtn.target = '_blank';
         pdfBtn.rel = 'noopener noreferrer';
         pdfBtn.style.display = 'inline-flex';

@@ -106,7 +106,7 @@ async function loadSpeakerItems(name) {
                         </a>
                     `}
                     ${hasPdf ? `
-                        <a href="${openPdfTarget}" class="btn-item btn-item-pdf">
+                        <a href="item.html?id=${item.id}" class="btn-item btn-item-pdf">
                             📕 PDF
                         </a>
                     ` : ''}
@@ -117,7 +117,7 @@ async function loadSpeakerItems(name) {
                     </button>
                     <div class="item-card-quick-tools">
                         ${hasPdf ? `
-                            <a href="${getMaterialFileUrl(hasPdf, 'download')}" target="_blank" rel="noopener noreferrer" class="btn-card-action" title="تحميل ملف PDF" onclick="event.stopPropagation();">
+                            <a href="${getMaterialFileUrl(hasPdf, 'download')}" download target="_blank" rel="noopener noreferrer" class="btn-card-action" title="تحميل ملف PDF" onclick="event.stopPropagation();">
                                 📕 تحميل PDF
                             </a>
                         ` : ''}
