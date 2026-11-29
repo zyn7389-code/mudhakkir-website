@@ -755,11 +755,56 @@ function showToast(msg, type = 'info') {
     }, 3500);
 }
 
+/**
+ * مشاركة رابط المادة من البطاقات مع منع انتشار الحدث
+ */
+async function shareMaterialCard(event, itemId, itemTitle) {
+    if (event) {
+        event.preventDefault();
+        event.stopPropagation();
+    }
+    const shareUrl = `${window.location.origin}/item.html?id=${encodeURIComponent(itemId)}`;
+    const titleText = itemTitle ? `مُذَكِّر | ${itemTitle}` : 'مكتبة مُذَكِّر';
+
+    if (navigator.share) {
+        try {
+            await navigator.share({
+                title: titleText,
+                text: `أنصحك بمطالعة هذه المادة في مكتبة مُذَكِّر: ${itemTitle || ''}`,
+                url: shareUrl
+            });
+            return;
+        } catch {}
+    }
+
+    try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(shareUrl);
+        } else {
+            throw new Error('no clipboard');
+        }
+        showToast('تم نسخ رابط المادة بنجاح 📋', 'success');
+    } catch {
+        const tmp = document.createElement('input');
+        tmp.value = shareUrl;
+        document.body.appendChild(tmp);
+        tmp.select();
+        document.execCommand('copy');
+        document.body.removeChild(tmp);
+        showToast('تم نسخ رابط المادة بنجاح 📋', 'success');
+    }
+}
+
 // التهيئة عند تحميل الصفحة
 document.addEventListener('DOMContentLoaded', () => {
     initAuthUI();
     setupMobileMenu();
     initStudyTimeTracker();
+
+    // تسجيل Service Worker لتجربة التطبيق التقدمي (PWA)
+    if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.register('/service-worker.js').catch(() => {});
+    }
 
     // جلب بريد المدير المعتمد ومعرّف Google Client ID وخيار الإخفاء تلقائياً من الخادم
     fetch('/api/admin-config')

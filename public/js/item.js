@@ -2,6 +2,9 @@
  * مُذَكِّر - منطق صفحة المادة والمعاينة
  */
 
+// رابط تليجرام لاستقبال الملاحظات والاقتراحات (يمكن تعديله بسهولة)
+const TELEGRAM_FEEDBACK_URL = 'https://t.me/zain050';
+
 document.addEventListener('DOMContentLoaded', async () => {
     const params = new URLSearchParams(window.location.search);
     const itemId = params.get('id');
@@ -109,17 +112,28 @@ function renderItem(item) {
     const hasHtml = isHtmlActuallyPdf ? null : rawHtml;
     const hasPdf = rawPdf || (isHtmlActuallyPdf ? rawHtml : null);
 
-    // تجهيز روابط الـ PDF (سواء من Google Drive أو رابط مباشر)
+    // تجهيز روابط الـ PDF (Google Drive، أو GitHub Releases / رابط مباشر، أو محلي)
     const pdfDriveId = hasPdf ? extractGoogleDriveFileId(hasPdf) : null;
-    const pdfPreviewUrl = pdfDriveId
-        ? `https://drive.google.com/file/d/${pdfDriveId}/preview`
-        : (hasPdf ? getMaterialFileUrl(hasPdf, 'preview') : null);
-    const pdfDownloadUrl = pdfDriveId
-        ? `https://drive.google.com/uc?export=download&id=${pdfDriveId}`
-        : (hasPdf ? getMaterialFileUrl(hasPdf, 'download') : null);
-    const pdfWindowUrl = pdfDriveId
-        ? `https://drive.google.com/file/d/${pdfDriveId}/view`
-        : pdfPreviewUrl;
+    const isExternalDirectPdf = Boolean(hasPdf && !pdfDriveId && /^https?:\/\//i.test(hasPdf.trim()));
+    const isGitHubReleasesPdf = Boolean(isExternalDirectPdf && hasPdf.includes('github.com') && hasPdf.includes('/releases/download/'));
+
+    let pdfPreviewUrl = null;
+    let pdfDownloadUrl = null;
+    let pdfWindowUrl = null;
+
+    if (pdfDriveId) {
+        pdfPreviewUrl = `https://drive.google.com/file/d/${pdfDriveId}/preview`;
+        pdfDownloadUrl = `https://drive.google.com/uc?export=download&id=${pdfDriveId}`;
+        pdfWindowUrl = `https://drive.google.com/file/d/${pdfDriveId}/view`;
+    } else if (isGitHubReleasesPdf || isExternalDirectPdf) {
+        pdfPreviewUrl = `https://docs.google.com/gview?embedded=true&url=${encodeURIComponent(hasPdf.trim())}`;
+        pdfDownloadUrl = hasPdf.trim();
+        pdfWindowUrl = hasPdf.trim();
+    } else if (hasPdf) {
+        pdfPreviewUrl = getMaterialFileUrl(hasPdf, 'preview');
+        pdfDownloadUrl = getMaterialFileUrl(hasPdf, 'download');
+        pdfWindowUrl = pdfPreviewUrl;
+    }
 
     if (hasHtml) {
         const htmlViewUrl = getMaterialFileUrl(hasHtml, 'html', true);
@@ -178,6 +192,14 @@ function renderItem(item) {
             toggleSaveItem(item.id, item.title, null);
             updateFavBtn();
         });
+    }
+
+    // زر الإبلاغ عن خطأ مطبعي / اقتراح عبر تليجرام
+    const reportBtn = document.getElementById('btn-report-feedback');
+    if (reportBtn) {
+        const feedbackMsg = `السلام عليكم، لدي ملاحظة / اقتراح حول المادة:\nالعنوان: ${item.title || ''}\nالرابط: ${window.location.href}`;
+        reportBtn.href = `${TELEGRAM_FEEDBACK_URL}?text=${encodeURIComponent(feedbackMsg)}`;
+        reportBtn.style.display = 'inline-flex';
     }
 
     // زر مشاركة ونسخ رابط المادة

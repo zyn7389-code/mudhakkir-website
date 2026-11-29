@@ -186,10 +186,20 @@ function createLibraryCard(item) {
                 </a>
             ` : ''}
         </div>
-        <div style="margin-top: 10px; text-align: left;">
-            <button class="btn-fav-toggle" onclick="handleCardFavToggle('${item.id}', '${escapeHtml(item.title)}', this)">
+        <div class="item-card-footer-actions">
+            <button type="button" class="btn-fav-toggle" onclick="event.stopPropagation(); handleCardFavToggle('${item.id}', '${escapeHtml(item.title)}', this)">
                 ${isSaved ? '⭐ محفوظة في مكتبتي' : '🤍 حفظ في مكتبتي'}
             </button>
+            <div class="item-card-quick-tools">
+                ${hasPdf ? `
+                    <a href="${getMaterialFileUrl(hasPdf, 'download')}" target="_blank" rel="noopener noreferrer" class="btn-card-action" title="تحميل ملف PDF" onclick="event.stopPropagation();">
+                        📕 تحميل PDF
+                    </a>
+                ` : ''}
+                <button type="button" class="btn-card-action" title="مشاركة رابط المادة" onclick="shareMaterialCard(event, '${item.id}', '${escapeHtml(item.title)}')">
+                    🔗 مشاركة
+                </button>
+            </div>
         </div>
     `;
 

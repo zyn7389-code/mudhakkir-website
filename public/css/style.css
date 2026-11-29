@@ -2928,5 +2928,45 @@ body[data-reader-theme="sepia"] .info-value {
     }
 }
 
+/* شريط الإجراءات السريع أسفل بطاقات المواد */
+.item-card-footer-actions {
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid rgba(255, 255, 255, 0.07);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.item-card-quick-tools {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.btn-card-action {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background: rgba(255, 255, 255, 0.05);
+    color: var(--text-muted);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 6px;
+    padding: 4px 10px;
+    font-family: var(--font);
+    font-size: 0.78rem;
+    cursor: pointer;
+    text-decoration: none;
+    transition: all 0.2s;
+}
+
+.btn-card-action:hover {
+    color: var(--gold);
+    border-color: rgba(247, 186, 7, 0.5);
+    background: rgba(247, 186, 7, 0.1);
+}
+
 
 

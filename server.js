@@ -98,7 +98,18 @@ app.use((req, res, next) => {
   next();
 });
 
-// مسارات الأرشفة لمحركات البحث (robots.txt و sitemap.xml)
+// مسارات الأرشفة وتطبيق الويب التقدمي (robots.txt, sitemap.xml, manifest.json, service-worker.js)
+app.get('/manifest.json', (req, res) => {
+  res.type('application/manifest+json; charset=utf-8');
+  res.sendFile(path.join(PUBLIC_DIR, 'manifest.json'));
+});
+
+app.get('/service-worker.js', (req, res) => {
+  res.type('application/javascript; charset=utf-8');
+  res.setHeader('Service-Worker-Allowed', '/');
+  res.sendFile(path.join(PUBLIC_DIR, 'service-worker.js'));
+});
+
 app.get('/robots.txt', (req, res) => {
   res.type('text/plain; charset=utf-8');
   res.sendFile(path.join(PUBLIC_DIR, 'robots.txt'));
