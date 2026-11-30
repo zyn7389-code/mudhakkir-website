@@ -28,16 +28,19 @@
         .pdf-workspace { display: flex; flex: 1; min-height: 0; width: 100%; }
         .pdf-workspace .reader-toc-panel { max-height: 100%; border-radius: 0; border-top: none; border-bottom: none; }
         .pdf-canvas-viewport {
-            flex: 1; overflow: auto; padding: 20px 12px 96px; text-align: center;
+            flex: 1; overflow: auto; padding: 20px 12px 120px; text-align: center;
             background: #231018; transition: background-color 0.2s;
+        }
+        #pdf-pages-container {
+            max-width: 920px; margin: 0 auto;
         }
         .pdf-canvas-viewport[data-pdf-theme="white"] { background: #e9e9e9; }
         .pdf-canvas-viewport[data-pdf-theme="day"] { background: #f3eff1; }
         .pdf-canvas-viewport[data-pdf-theme="sepia"] { background: #eadbc0; }
         .pdf-canvas-viewport[data-pdf-theme="dark"] { background: #14080d; }
         .pdf-page-canvas {
-            display: block; margin: 0 auto 18px; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
-            border-radius: 4px; max-width: 100%; height: auto !important;
+            display: block; margin: 0 auto 20px; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
+            border-radius: 4px; max-width: 100%; height: auto;
         }
         .pdf-canvas-viewport[data-pdf-theme="sepia"] .pdf-page-canvas { filter: sepia(0.32) brightness(0.97); }
         .pdf-canvas-viewport[data-pdf-theme="dark"] .pdf-page-canvas { filter: invert(0.88) hue-rotate(180deg) contrast(0.95); }

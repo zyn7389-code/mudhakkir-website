@@ -72,7 +72,7 @@ function resolveImageUrl(url, fallbackType = 'cover') {
         // رابط صورة مباشر وسريع من Google Drive
         return `https://drive.google.com/thumbnail?id=${driveInfo.fileId}&sz=w800`;
     }
-    if (trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('data:')) {
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('data:') || trimmed.startsWith('/')) {
         return trimmed;
     }
     return `/uploads/${trimmed}`;

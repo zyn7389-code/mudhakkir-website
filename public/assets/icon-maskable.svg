@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" fill="#4A0E2E"/>
+  <circle cx="256" cy="256" r="196" fill="#2b071a" stroke="#f7ba07" stroke-width="14"/>
+  <circle cx="256" cy="256" r="176" fill="none" stroke="rgba(247,186,7,0.35)" stroke-width="3"/>
+  <text x="256" y="275" text-anchor="middle" fill="#f7ba07" font-family="Arial, Tahoma, sans-serif" font-size="112" font-weight="bold">مُذَكِّر</text>
+</svg>

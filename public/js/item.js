@@ -2,7 +2,7 @@
  * مُذَكِّر - منطق صفحة المادة والمعاينة
  */
 
-// رابط تليجرام لاستقبال الملاحظات والاقتراحات (يمكن تعديله بسهولة)
+// ضع رابط حسابك الشخصي على تليجرام (مثل: https://t.me/YourUsername) لاستقبال الرسائل الخاصة، لأن القنوات لا تستقبل رسائل
 const TELEGRAM_FEEDBACK_URL = 'https://t.me/zain050';
 
 document.addEventListener('DOMContentLoaded', async () => {
@@ -548,7 +548,13 @@ function initProfessionalReader(item, isInteractiveHtml) {
             const doc = readerIframe.contentDocument;
             if (!doc || !doc.head || !doc.body) return;
 
+            const isDefaultPrefs = (prefs.theme === 'dark' && prefs.fontSize === 18 && prefs.lineHeightIdx === 1);
             let styleEl = doc.getElementById('mudhakkir-reader-override');
+            if (isDefaultPrefs) {
+                if (styleEl) styleEl.remove();
+                return;
+            }
+
             if (!styleEl) {
                 styleEl = doc.createElement('style');
                 styleEl.id = 'mudhakkir-reader-override';
@@ -571,19 +577,16 @@ function initProfessionalReader(item, isInteractiveHtml) {
                     color: ${palette.fg} !important;
                     font-size: ${prefs.fontSize}px !important;
                     line-height: ${lhVal} !important;
-                    transition: background-color 0.2s, color 0.2s;
-                }
-                p, li, div, span, td, article, section, blockquote {
-                    color: ${palette.fg} !important;
-                    line-height: ${lhVal} !important;
                 }
                 p, li, blockquote {
+                    color: ${palette.fg} !important;
                     font-size: ${prefs.fontSize}px !important;
+                    line-height: ${lhVal} !important;
                 }
                 h1, h2, h3, h4 { color: ${palette.accent} !important; }
             `;
         } catch {
-            // تجاهل الإطارات من نطاق خارجي (مثل معاينة PDF من Google Drive)
+            // تجاهل الإطارات من نطاق خارجي
         }
     }
 
@@ -634,7 +637,8 @@ function initProfessionalReader(item, isInteractiveHtml) {
         btnCloseToc.addEventListener('click', () => tocPanel.classList.add('hidden'));
     }
 
-    // شريط التقدم العام للصفحة
+    // شريط التقدم العام للصفحة عبر requestAnimationFrame
+    let pageScrollRaf = null;
     function updatePageProgress() {
         if (!progressBar) return;
         const scrollTop = window.scrollY || document.documentElement.scrollTop;
@@ -642,7 +646,13 @@ function initProfessionalReader(item, isInteractiveHtml) {
         const pct = docHeight > 0 ? Math.min(100, Math.max(0, (scrollTop / docHeight) * 100)) : 0;
         progressBar.style.width = `${pct.toFixed(1)}%`;
     }
-    window.addEventListener('scroll', updatePageProgress, { passive: true });
+    window.addEventListener('scroll', () => {
+        if (pageScrollRaf) return;
+        pageScrollRaf = requestAnimationFrame(() => {
+            pageScrollRaf = null;
+            updatePageProgress();
+        });
+    }, { passive: true });
     updatePageProgress();
 
     // بناء الفهرس المتزامن ومراقبة التمرير داخل المحتوى التفاعلي أو الصفحة
@@ -705,21 +715,27 @@ function initProfessionalReader(item, isInteractiveHtml) {
                     tocButtons.push({ heading: h, btn });
                 });
 
+                let iframeScrollRaf = null;
+                let tocDebounce = null;
                 win.addEventListener('scroll', () => {
-                    // تحديث شريط التقدم حسب التمرير داخل المادة التفاعلية
-                    if (progressBar) {
-                        const maxScroll = doc.documentElement.scrollHeight - win.innerHeight;
-                        const pct = maxScroll > 0 ? Math.min(100, Math.max(0, (win.scrollY / maxScroll) * 100)) : 0;
-                        progressBar.style.width = `${pct.toFixed(1)}%`;
+                    if (!iframeScrollRaf) {
+                        iframeScrollRaf = requestAnimationFrame(() => {
+                            iframeScrollRaf = null;
+                            if (progressBar) {
+                                const maxScroll = doc.documentElement.scrollHeight - win.innerHeight;
+                                const pct = maxScroll > 0 ? Math.min(100, Math.max(0, (win.scrollY / maxScroll) * 100)) : 0;
+                                progressBar.style.width = `${pct.toFixed(1)}%`;
+                            }
+                        });
                     }
-                    // تظليل العنوان الحالي في الفهرس
-                    let currentIdx = 0;
-                    tocButtons.forEach((entry, i) => {
-                        if (entry.heading.getBoundingClientRect().top <= 120) {
-                            currentIdx = i;
-                        }
-                    });
-                    tocButtons.forEach((entry, i) => entry.btn.classList.toggle('active', i === currentIdx));
+                    clearTimeout(tocDebounce);
+                    tocDebounce = setTimeout(() => {
+                        let currentIdx = 0;
+                        tocButtons.forEach((entry, i) => {
+                            if (entry.heading.getBoundingClientRect().top <= 120) currentIdx = i;
+                        });
+                        tocButtons.forEach((entry, i) => entry.btn.classList.toggle('active', i === currentIdx));
+                    }, 150);
                 }, { passive: true });
             } else {
                 buildPageFallbackToc();

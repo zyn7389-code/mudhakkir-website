@@ -98,12 +98,19 @@ async function initPdfReader(item) {
     const proxyUrl = `/api/proxy-pdf/${encodeURIComponent(item.id)}`;
     const sourceUrl = rawPdf.trim().startsWith('/') ? directUrl : proxyUrl;
 
+    const pdfInitParams = (url) => ({
+        url,
+        cMapUrl: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/cmaps/',
+        cMapPacked: true,
+        standardFontDataUrl: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/standard_fonts/'
+    });
+
     let pdfDoc = null;
     try {
-        pdfDoc = await pdfjsLib.getDocument({ url: sourceUrl }).promise;
+        pdfDoc = await pdfjsLib.getDocument(pdfInitParams(sourceUrl)).promise;
     } catch (e) {
         try {
-            pdfDoc = await pdfjsLib.getDocument({ url: directUrl }).promise;
+            pdfDoc = await pdfjsLib.getDocument(pdfInitParams(directUrl)).promise;
         } catch (err2) {
             console.error('PDF load failed:', err2);
             if (loadingMsg) loadingMsg.innerHTML = 'تعذر عرض الملف مباشرة داخل المتصفح. <a href="' + directUrl + '" class="btn btn-primary btn-sm" download>اضغط هنا لتحميل PDF</a>';
@@ -121,6 +128,7 @@ async function initPdfReader(item) {
     async function renderAllPages() {
         pagesContainer.innerHTML = '';
         pageCanvases.length = 0;
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
 
         for (let num = 1; num <= totalPages; num++) {
             const page = await pdfDoc.getPage(num);
@@ -128,12 +136,18 @@ async function initPdfReader(item) {
             const canvas = document.createElement('canvas');
             canvas.className = 'pdf-page-canvas';
             canvas.id = `pdf-page-${num}`;
-            canvas.width = vp.width;
-            canvas.height = vp.height;
+            canvas.width = Math.floor(vp.width * dpr);
+            canvas.height = Math.floor(vp.height * dpr);
+            canvas.style.width = `${Math.floor(vp.width)}px`;
+            canvas.style.height = `${Math.floor(vp.height)}px`;
             pagesContainer.appendChild(canvas);
             pageCanvases.push(canvas);
             const ctx = canvas.getContext('2d');
-            await page.render({ canvasContext: ctx, viewport: vp }).promise;
+            await page.render({
+                canvasContext: ctx,
+                viewport: vp,
+                transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : null
+            }).promise;
         }
     }
 
@@ -164,13 +178,18 @@ async function initPdfReader(item) {
     }
 
     if (viewport) {
+        let scrollRaf = null;
         viewport.addEventListener('scroll', () => {
-            const vTop = viewport.getBoundingClientRect().top;
-            let active = 1;
-            pageCanvases.forEach((c, idx) => {
-                if (c.getBoundingClientRect().top - vTop <= 180) active = idx + 1;
+            if (scrollRaf) return;
+            scrollRaf = requestAnimationFrame(() => {
+                scrollRaf = null;
+                const vTop = viewport.getBoundingClientRect().top;
+                let active = 1;
+                pageCanvases.forEach((c, idx) => {
+                    if (c.getBoundingClientRect().top - vTop <= 180) active = idx + 1;
+                });
+                updatePageIndicator(active);
             });
-            updatePageIndicator(active);
         }, { passive: true });
     }
 

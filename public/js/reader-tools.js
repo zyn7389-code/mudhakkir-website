@@ -83,9 +83,13 @@ window.initMudhakkirQuoteTools = function(item, getDocsCallback) {
     function bindDoc(doc) {
         if (!doc || doc._mudhakkirToolsBound) return;
         doc._mudhakkirToolsBound = true;
+        let selDebounce = null;
         doc.addEventListener('mouseup', () => checkSelection(doc));
         doc.addEventListener('touchend', () => setTimeout(() => checkSelection(doc), 120));
-        doc.addEventListener('selectionchange', () => checkSelection(doc));
+        doc.addEventListener('selectionchange', () => {
+            clearTimeout(selDebounce);
+            selDebounce = setTimeout(() => checkSelection(doc), 150);
+        });
         doc.addEventListener('copy', (e) => {
             try {
                 const sel = doc.getSelection ? doc.getSelection().toString().trim() : '';

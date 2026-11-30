@@ -9,8 +9,14 @@
   "display": "standalone",
   "orientation": "portrait-primary",
   "theme_color": "#4A0E2E",
-  "background_color": "#18090f",
+  "background_color": "#4A0E2E",
   "icons": [
+    {
+      "src": "/assets/icon-maskable.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
     {
       "src": "/assets/logo.jpg",
       "sizes": "192x192",

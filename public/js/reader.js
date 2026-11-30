@@ -83,7 +83,13 @@ function initFullscreenReader(item) {
             const doc = readerIframe.contentDocument;
             if (!doc || !doc.head || !doc.body) return;
 
+            const isDefaultPrefs = (prefs.theme === 'dark' && prefs.fontSize === 18 && prefs.lineHeightIdx === 1);
             let styleEl = doc.getElementById('mudhakkir-reader-override');
+            if (isDefaultPrefs) {
+                if (styleEl) styleEl.remove();
+                return;
+            }
+
             if (!styleEl) {
                 styleEl = doc.createElement('style');
                 styleEl.id = 'mudhakkir-reader-override';
@@ -107,14 +113,11 @@ function initFullscreenReader(item) {
                     font-size: ${prefs.fontSize}px !important;
                     line-height: ${lhVal} !important;
                     padding-bottom: 90px !important;
-                    transition: background-color 0.2s, color 0.2s;
-                }
-                p, li, div, span, td, article, section, blockquote {
-                    color: ${palette.fg} !important;
-                    line-height: ${lhVal} !important;
                 }
                 p, li, blockquote {
+                    color: ${palette.fg} !important;
                     font-size: ${prefs.fontSize}px !important;
+                    line-height: ${lhVal} !important;
                 }
                 h1, h2, h3, h4 { color: ${palette.accent} !important; }
             `;
@@ -197,17 +200,27 @@ function initFullscreenReader(item) {
                     tocButtons.push({ heading: h, btn });
                 });
 
+                let scrollRaf = null;
+                let tocDebounce = null;
                 win.addEventListener('scroll', () => {
-                    if (progressBar) {
-                        const maxScroll = doc.documentElement.scrollHeight - win.innerHeight;
-                        const pct = maxScroll > 0 ? Math.min(100, Math.max(0, (win.scrollY / maxScroll) * 100)) : 0;
-                        progressBar.style.width = `${pct.toFixed(1)}%`;
+                    if (!scrollRaf) {
+                        scrollRaf = requestAnimationFrame(() => {
+                            scrollRaf = null;
+                            if (progressBar) {
+                                const maxScroll = doc.documentElement.scrollHeight - win.innerHeight;
+                                const pct = maxScroll > 0 ? Math.min(100, Math.max(0, (win.scrollY / maxScroll) * 100)) : 0;
+                                progressBar.style.width = `${pct.toFixed(1)}%`;
+                            }
+                        });
                     }
-                    let currentIdx = 0;
-                    tocButtons.forEach((entry, i) => {
-                        if (entry.heading.getBoundingClientRect().top <= 120) currentIdx = i;
-                    });
-                    tocButtons.forEach((entry, i) => entry.btn.classList.toggle('active', i === currentIdx));
+                    clearTimeout(tocDebounce);
+                    tocDebounce = setTimeout(() => {
+                        let currentIdx = 0;
+                        tocButtons.forEach((entry, i) => {
+                            if (entry.heading.getBoundingClientRect().top <= 120) currentIdx = i;
+                        });
+                        tocButtons.forEach((entry, i) => entry.btn.classList.toggle('active', i === currentIdx));
+                    }, 150);
                 }, { passive: true });
             } else if (tocList) {
                 tocList.innerHTML = '<p class="text-muted" style="font-size: 0.85rem;">لا توجد عناوين فرعية في هذا الملف</p>';

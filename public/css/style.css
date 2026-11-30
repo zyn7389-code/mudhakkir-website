@@ -2873,48 +2873,6 @@ img {
     transform: translateX(-50%) scale(1.04);
 }
 
-/* أوضاع القراءة على صفحة المادة */
-body[data-reader-theme="day"] .item-detail-card,
-body[data-reader-theme="day"] .embedded-reader-section {
-    background: #ffffff;
-    color: #1f1f1f;
-    border-color: #e0d6da;
-}
-
-body[data-reader-theme="day"] .item-detail-title,
-body[data-reader-theme="day"] .sub-section-title,
-body[data-reader-theme="day"] .box-subtitle {
-    color: #4A0E2E;
-}
-
-body[data-reader-theme="day"] .item-description-text,
-body[data-reader-theme="day"] .info-value {
-    color: #2c2c2c;
-}
-
-body[data-reader-theme="sepia"] .item-detail-card,
-body[data-reader-theme="sepia"] .embedded-reader-section {
-    background: #f5ecd8;
-    color: #3b2b1d;
-    border-color: #d8c7a3;
-}
-
-body[data-reader-theme="sepia"] .item-detail-title,
-body[data-reader-theme="sepia"] .sub-section-title,
-body[data-reader-theme="sepia"] .box-subtitle {
-    color: #4A0E2E;
-}
-
-body[data-reader-theme="sepia"] .item-description-text,
-body[data-reader-theme="sepia"] .info-value {
-    color: #3b2b1d;
-}
-
-.item-description-text {
-    font-size: var(--reader-font-size, 1.05rem);
-    line-height: var(--reader-line-height, 1.9);
-}
-
 @media (max-width: 768px) {
     .reader-workspace {
         flex-direction: column;
@@ -2966,25 +2924,6 @@ body[data-reader-theme="sepia"] .info-value {
     color: var(--gold);
     border-color: rgba(247, 186, 7, 0.5);
     background: rgba(247, 186, 7, 0.1);
-}
-
-/* وضع الأبيض العادي في صفحة المادة */
-body[data-reader-theme="white"] .item-detail-card,
-body[data-reader-theme="white"] .embedded-reader-section {
-    background: #ffffff;
-    color: #111111;
-    border-color: #dcdcdc;
-}
-
-body[data-reader-theme="white"] .item-detail-title,
-body[data-reader-theme="white"] .sub-section-title,
-body[data-reader-theme="white"] .box-subtitle {
-    color: #4A0E2E;
-}
-
-body[data-reader-theme="white"] .item-description-text,
-body[data-reader-theme="white"] .info-value {
-    color: #111111;
 }
 
 /* شريط التحديد بأربعة إجراءات */

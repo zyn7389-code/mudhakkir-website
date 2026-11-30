@@ -4,7 +4,7 @@
  * مع استبعاد مسارات الإدارة وطلبات التعديل تماماً للأمان.
  */
 
-const CACHE_NAME = 'mudhakkir-pwa-v6';
+const CACHE_NAME = 'mudhakkir-pwa-v7';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -24,6 +24,7 @@ const STATIC_ASSETS = [
   '/js/pdf-reader.js',
   '/js/reader-tools.js',
   '/js/speaker.js',
+  '/assets/icon-maskable.svg',
   '/assets/logo.jpg',
   '/assets/default-cover.svg',
   '/assets/default-speaker.svg'
@@ -83,7 +84,7 @@ self.addEventListener('fetch', (event) => {
       caches.match(event.request).then((cached) => {
         if (cached) return cached;
         return fetch(event.request).then((res) => {
-          if (res && res.ok) {
+          if (res && res.status === 200) {
             const clone = res.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
           }
