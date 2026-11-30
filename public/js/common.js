@@ -801,6 +801,20 @@ document.addEventListener('DOMContentLoaded', () => {
     setupMobileMenu();
     initStudyTimeTracker();
 
+    // زر «اقتباساتي وتظليلاتي» العام في الترويسة وقائمة الحساب
+    const openSavedQuotesHandler = () => {
+        const authModal = document.getElementById('auth-modal');
+        if (authModal) authModal.classList.add('hidden');
+        if (typeof window.openMudhakkirSavedQuotesModal === 'function') {
+            window.openMudhakkirSavedQuotesModal();
+        }
+    };
+    const btnGlobalQuotes = document.getElementById('btn-global-quotes');
+    if (btnGlobalQuotes) btnGlobalQuotes.addEventListener('click', openSavedQuotesHandler);
+    document.querySelectorAll('.btn-open-saved-quotes').forEach(btn => {
+        btn.addEventListener('click', openSavedQuotesHandler);
+    });
+
     // تسجيل Service Worker لتجربة التطبيق التقدمي (PWA)
     if ('serviceWorker' in navigator) {
         navigator.serviceWorker.register('/service-worker.js').catch(() => {});

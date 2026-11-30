@@ -83,7 +83,7 @@ function initFullscreenReader(item) {
             const doc = readerIframe.contentDocument;
             if (!doc || !doc.head || !doc.body) return;
 
-            const isDefaultPrefs = (prefs.theme === 'dark' && prefs.fontSize === 18 && prefs.lineHeightIdx === 1);
+            const isDefaultPrefs = (prefs.fontSize === 18 && prefs.lineHeightIdx === 1);
             let styleEl = doc.getElementById('mudhakkir-reader-override');
             if (isDefaultPrefs) {
                 if (styleEl) styleEl.remove();
@@ -97,53 +97,29 @@ function initFullscreenReader(item) {
             }
 
             const lhVal = LINE_HEIGHTS[prefs.lineHeightIdx].val;
-            const palette = prefs.theme === 'white'
-                ? { bg: '#ffffff', fg: '#111111', accent: '#4A0E2E' }
-                : prefs.theme === 'day'
-                    ? { bg: '#faf6f8', fg: '#1f1f1f', accent: '#4A0E2E' }
-                    : prefs.theme === 'sepia'
-                        ? { bg: '#f5ecd8', fg: '#3b2b1d', accent: '#4A0E2E' }
-                        : { bg: '#18090f', fg: '#f4eaed', accent: '#f7ba07' };
-
             styleEl.textContent = `
                 html, body {
-                    background: ${palette.bg} !important;
-                    background-color: ${palette.bg} !important;
-                    color: ${palette.fg} !important;
                     font-size: ${prefs.fontSize}px !important;
                     line-height: ${lhVal} !important;
                     padding-bottom: 90px !important;
                 }
                 p, li, blockquote {
-                    color: ${palette.fg} !important;
                     font-size: ${prefs.fontSize}px !important;
                     line-height: ${lhVal} !important;
                 }
-                h1, h2, h3, h4 { color: ${palette.accent} !important; }
             `;
         } catch {}
     }
 
     function saveAndApplyPrefs() {
         localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
-        document.body.setAttribute('data-reader-theme', prefs.theme);
         const lh = LINE_HEIGHTS[prefs.lineHeightIdx];
 
-        document.querySelectorAll('[data-theme-btn]').forEach(btn => {
-            btn.classList.toggle('active', btn.getAttribute('data-theme-btn') === prefs.theme);
-        });
         if (fontValEl) fontValEl.textContent = toArabicNumerals(prefs.fontSize);
         if (btnLineHeight) btnLineHeight.textContent = `↕ تباعد: ${lh.label}`;
 
         applyPrefsToIframe();
     }
-
-    document.querySelectorAll('[data-theme-btn]').forEach(btn => {
-        btn.addEventListener('click', () => {
-            prefs.theme = btn.getAttribute('data-theme-btn');
-            saveAndApplyPrefs();
-        });
-    });
 
     const btnFontDec = document.getElementById('btn-font-dec');
     const btnFontInc = document.getElementById('btn-font-inc');

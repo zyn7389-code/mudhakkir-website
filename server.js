@@ -138,6 +138,16 @@ app.get('/sitemap.xml', (req, res) => {
   res.send(xml);
 });
 
+// تقديم ملفات PDF المحلية في /pdfs/* بترويسة inline للقراءة الفورية بعارض المتصفح الأصلي
+app.use('/pdfs', express.static(path.join(PUBLIC_DIR, 'pdfs'), {
+  setHeaders: (res, filePath) => {
+    if (filePath.toLowerCase().endsWith('.pdf')) {
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', 'inline');
+    }
+  }
+}));
+
 // تقديم الملفات الثابتة
 app.use(express.static(PUBLIC_DIR));
 app.use('/uploads', express.static(UPLOADS_DIR));
@@ -854,6 +864,7 @@ app.get('/api/proxy-pdf/:id', async (req, res) => {
       const localPath = path.join(__dirname, safePath.startsWith('pdfs/') ? path.join('public', safePath) : safePath);
       if (fs.existsSync(localPath)) {
         res.setHeader('Content-Type', 'application/pdf');
+        res.setHeader('Content-Disposition', 'inline');
         return res.sendFile(localPath);
       }
       return res.status(404).json({ error: 'الملف غير موجود' });

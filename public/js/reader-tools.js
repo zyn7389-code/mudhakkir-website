@@ -1,33 +1,302 @@
 /**
- * مُذَكِّر - أدوات التحديد والاقتباس والتظليل والمحفوظات المشتركة (item.html و reader.html)
+ * مُذَكِّر - أدوات التحديد والاقتباس والتظليل والمحفوظات المشتركة
  */
 
-window.initMudhakkirQuoteTools = function(item, getDocsCallback) {
+(function () {
     const HIGHLIGHTS_KEY = 'mudhakkir_highlights';
     const QUOTES_KEY = 'mudhakkir_saved_quotes';
 
-    // إنشاء شريط التحديد العائم بأربعة أزرار
-    let actionBar = document.getElementById('mudhakkir-selection-bar');
-    if (!actionBar) {
-        actionBar = document.createElement('div');
-        actionBar.id = 'mudhakkir-selection-bar';
-        actionBar.className = 'quote-selection-bar hidden';
-        actionBar.innerHTML = `
-            <button type="button" class="quote-sel-btn" id="qbtn-copy">📋 نسخ مع المصدر</button>
-            <button type="button" class="quote-sel-btn" id="qbtn-image">🖼️ مشاركة كصورة</button>
-            <button type="button" class="quote-sel-btn" id="qbtn-highlight">🖍️ تظليل</button>
-            <button type="button" class="quote-sel-btn" id="qbtn-save">🔖 حفظ في محفوظاتي</button>
+    function getHighlights() {
+        try { return JSON.parse(localStorage.getItem(HIGHLIGHTS_KEY) || '[]'); } catch { return []; }
+    }
+    function saveHighlights(list) {
+        localStorage.setItem(HIGHLIGHTS_KEY, JSON.stringify(list));
+    }
+    function getSavedQuotes() {
+        try { return JSON.parse(localStorage.getItem(QUOTES_KEY) || '[]'); } catch { return []; }
+    }
+    function saveSavedQuotes(list) {
+        localStorage.setItem(QUOTES_KEY, JSON.stringify(list));
+    }
+
+    function wrapArabicText(ctx, text, maxWidth) {
+        const paragraphs = String(text || '').split(/\n+/);
+        const lines = [];
+        paragraphs.forEach(p => {
+            const words = p.trim().split(/\s+/);
+            let line = '';
+            for (let i = 0; i < words.length; i++) {
+                const test = line ? `${line} ${words[i]}` : words[i];
+                if (ctx.measureText(test).width > maxWidth && line) {
+                    lines.push(line);
+                    line = words[i];
+                } else {
+                    line = test;
+                }
+            }
+            if (line) lines.push(line);
+        });
+        return lines;
+    }
+
+    let cachedLogoPromise = null;
+    function loadLogoImage() {
+        if (cachedLogoPromise) return cachedLogoPromise;
+        cachedLogoPromise = new Promise(resolve => {
+            const img = new Image();
+            img.crossOrigin = 'anonymous';
+            img.onload = () => resolve(img);
+            img.onerror = () => resolve(null);
+            img.src = '/assets/logo.jpg';
+        });
+        return cachedLogoPromise;
+    }
+
+    async function openMudhakkirQuoteImageModal(quoteText, meta = {}) {
+        let modal = document.getElementById('mudhakkir-quote-img-modal');
+        if (!modal) {
+            modal = document.createElement('div');
+            modal.id = 'mudhakkir-quote-img-modal';
+            modal.className = 'modal-overlay';
+            document.body.appendChild(modal);
+        }
+
+        const logoImg = await loadLogoImage();
+
+        const canvas = document.createElement('canvas');
+        const width = 1080;
+        const ctx = canvas.getContext('2d');
+        ctx.font = 'bold 34px "ThmanyahSerifText", Arial, sans-serif';
+        const lines = wrapArabicText(ctx, String(quoteText || '').slice(0, 650), width - 180);
+        const lineHeight = 58;
+        const height = Math.max(720, 390 + lines.length * lineHeight);
+        canvas.width = width;
+        canvas.height = height;
+
+        // خلفية متدرجة عنابية فاخرة
+        const grad = ctx.createLinearGradient(0, 0, width, height);
+        grad.addColorStop(0, '#2b071a');
+        grad.addColorStop(0.55, '#4A0E2E');
+        grad.addColorStop(1, '#18090f');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, width, height);
+
+        // إطار ذهبي أنيق
+        ctx.strokeStyle = '#f7ba07';
+        ctx.lineWidth = 5;
+        ctx.strokeRect(36, 36, width - 72, height - 72);
+
+        // علامة اقتباس زخرفية
+        ctx.fillStyle = 'rgba(247, 186, 7, 0.25)';
+        ctx.font = 'bold 120px Georgia, serif';
+        ctx.textAlign = 'right';
+        ctx.fillText('«', width - 80, 145);
+
+        // النص المقتبس
+        ctx.fillStyle = '#faf5f7';
+        ctx.font = '34px "ThmanyahSerifText", Arial, sans-serif';
+        ctx.direction = 'rtl';
+        ctx.textAlign = 'right';
+        let y = 195;
+        lines.forEach(line => {
+            ctx.fillText(line, width - 90, y);
+            y += lineHeight;
+        });
+
+        // فاصل ذهبي
+        ctx.strokeStyle = 'rgba(247, 186, 7, 0.5)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(90, height - 185);
+        ctx.lineTo(width - 90, height - 185);
+        ctx.stroke();
+
+        // عنوان المادة واسم الشيخ
+        const itemTitle = meta.title || 'مادة علمية';
+        const speakerName = meta.speaker || 'مكتبة مُذَكِّر';
+
+        ctx.fillStyle = '#f7ba07';
+        ctx.font = 'bold 28px "ThmanyahSerifText", Arial, sans-serif';
+        ctx.textAlign = 'right';
+        ctx.fillText(itemTitle, width - 90, height - 124);
+
+        ctx.fillStyle = '#e0cdd4';
+        ctx.font = '24px "ThmanyahSerifText", Arial, sans-serif';
+        ctx.fillText(`🎙️ ${speakerName}`, width - 90, height - 78);
+
+        // الشعار الأصلي داخل دائرة بإطار ذهبي + اسم الموقع في الأسفل يساراً
+        if (logoImg) {
+            const cx = 128;
+            const cy = height - 110;
+            const r = 38;
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(cx, cy, r, 0, Math.PI * 2);
+            ctx.closePath();
+            ctx.clip();
+            ctx.drawImage(logoImg, cx - r, cy - r, r * 2, r * 2);
+            ctx.restore();
+
+            ctx.beginPath();
+            ctx.arc(cx, cy, r, 0, Math.PI * 2);
+            ctx.strokeStyle = '#f7ba07';
+            ctx.lineWidth = 3;
+            ctx.stroke();
+
+            ctx.fillStyle = '#f7ba07';
+            ctx.font = 'bold 25px "ThmanyahSerifText", Arial, sans-serif';
+            ctx.textAlign = 'left';
+            ctx.fillText('مكتبة مُذَكِّر', 180, height - 102);
+        } else {
+            ctx.fillStyle = '#f7ba07';
+            ctx.font = 'bold 26px "ThmanyahSerifText", Arial, sans-serif';
+            ctx.textAlign = 'left';
+            ctx.fillText('مكتبة مُذَكِّر', 90, height - 98);
+        }
+
+        const dataUrl = canvas.toDataURL('image/png');
+
+        modal.innerHTML = `
+            <div class="modal-box" style="max-width: 520px; text-align: center;">
+                <button class="modal-close-btn" id="qimg-close">&times;</button>
+                <h3 class="modal-title" style="margin-bottom: 12px;">🖼️ بطاقة الاقتباس</h3>
+                <img src="${dataUrl}" alt="بطاقة اقتباس مذكر" style="width: 100%; border-radius: 10px; border: 1px solid rgba(247,186,7,0.4); margin-bottom: 14px;">
+                <div style="display: flex; gap: 10px; justify-content: center; flex-wrap: wrap;">
+                    <a href="${dataUrl}" download="mudhakkir-quote.png" class="btn btn-primary">💾 حفظ الصورة PNG</a>
+                    <button type="button" class="btn btn-outline" id="qimg-share">📤 مشاركة</button>
+                </div>
+            </div>
         `;
-        document.body.appendChild(actionBar);
+        modal.classList.remove('hidden');
+
+        document.getElementById('qimg-close').onclick = () => modal.classList.add('hidden');
+        modal.onclick = (e) => { if (e.target === modal) modal.classList.add('hidden'); };
+        document.getElementById('qimg-share').onclick = async () => {
+            try {
+                const blob = await (await fetch(dataUrl)).blob();
+                const file = new File([blob], 'mudhakkir-quote.png', { type: 'image/png' });
+                if (navigator.canShare && navigator.canShare({ files: [file] })) {
+                    await navigator.share({
+                        files: [file],
+                        title: itemTitle,
+                        text: `${itemTitle} — مكتبة مُذَكِّر`
+                    });
+                    return;
+                }
+            } catch {}
+            const a = document.createElement('a');
+            a.href = dataUrl;
+            a.download = 'mudhakkir-quote.png';
+            a.click();
+            showToast('تم تنزيل بطاقة الاقتباس لمشاركتها 🖼️', 'success');
+        };
     }
 
-    let currentSelectionText = '';
-    let currentSelectionRange = null;
-    let currentSelectionDoc = document;
+    window.openMudhakkirQuoteImageModal = openMudhakkirQuoteImageModal;
 
-    function getItemPageUrl() {
-        return `${window.location.origin}/item.html?id=${encodeURIComponent(item.id)}`;
-    }
+    window.openMudhakkirSavedQuotesModal = function () {
+        let modal = document.getElementById('mudhakkir-saved-quotes-modal');
+        if (!modal) {
+            modal = document.createElement('div');
+            modal.id = 'mudhakkir-saved-quotes-modal';
+            modal.className = 'modal-overlay';
+            document.body.appendChild(modal);
+        }
+
+        function renderList() {
+            const quotes = getSavedQuotes().map(q => ({ ...q, kind: 'quote' }));
+            const highlights = getHighlights().map(h => ({ ...h, kind: 'highlight' }));
+            const all = [...quotes, ...highlights].sort((a, b) => new Date(b.date) - new Date(a.date));
+
+            const bodyHtml = all.length === 0
+                ? '<p class="text-muted" style="text-align: center; padding: 24px 0;">لا توجد اقتباسات أو تظليلات محفوظة بعد. حدّد أي نص داخل المادة لحفظه أو تظليله.</p>'
+                : all.map(entry => `
+                    <div class="saved-quote-card">
+                        <div class="saved-quote-meta">
+                            <span>${entry.kind === 'highlight' ? '🖍️ تظليل' : '🔖 اقتباس'} • ${escapeHtml(entry.itemTitle || '')}</span>
+                            <span>${formatArabicDate(entry.date) || ''}</span>
+                        </div>
+                        <p class="saved-quote-text">«${escapeHtml(entry.text)}»</p>
+                        <div class="saved-quote-actions">
+                            <button type="button" class="btn-card-action sq-copy" data-id="${entry.id}" data-kind="${entry.kind}">📋 نسخ</button>
+                            <button type="button" class="btn-card-action sq-img" data-id="${entry.id}" data-kind="${entry.kind}">🖼️ صورة</button>
+                            <a href="item.html?id=${encodeURIComponent(entry.itemId)}" class="btn-card-action">📖 المادة</a>
+                            <button type="button" class="btn-card-action sq-del" data-id="${entry.id}" data-kind="${entry.kind}" style="color: #ff8585;">🗑️ حذف</button>
+                        </div>
+                    </div>
+                `).join('');
+
+            modal.innerHTML = `
+                <div class="modal-box" style="max-width: 620px; max-height: 85vh; overflow-y: auto;">
+                    <button class="modal-close-btn" id="sq-modal-close">&times;</button>
+                    <h3 class="modal-title" style="margin-bottom: 12px;">🔖 اقتباساتي وتظليلاتي المحفوظة</h3>
+                    <div class="saved-quotes-list">${bodyHtml}</div>
+                </div>
+            `;
+
+            document.getElementById('sq-modal-close').onclick = () => modal.classList.add('hidden');
+            modal.onclick = (e) => { if (e.target === modal) modal.classList.add('hidden'); };
+
+            modal.querySelectorAll('.sq-copy').forEach(btn => {
+                btn.onclick = () => {
+                    const found = all.find(x => x.id === btn.dataset.id);
+                    if (found) {
+                        const fallbackUrl = `${window.location.origin}/item.html?id=${encodeURIComponent(found.itemId)}`;
+                        copyText(`${found.text}\n\nالمصدر: ${found.itemTitle || 'مادة علمية'} — مكتبة مُذَكِّر\n${found.url || fallbackUrl}`, 'تم نسخ الاقتباس 📋');
+                    }
+                };
+            });
+            modal.querySelectorAll('.sq-img').forEach(btn => {
+                btn.onclick = () => {
+                    const found = all.find(x => x.id === btn.dataset.id);
+                    if (found) {
+                        openMudhakkirQuoteImageModal(found.text, {
+                            title: found.itemTitle,
+                            speaker: found.speaker
+                        });
+                    }
+                };
+            });
+            modal.querySelectorAll('.sq-del').forEach(btn => {
+                btn.onclick = () => {
+                    if (btn.dataset.kind === 'highlight') {
+                        saveHighlights(getHighlights().filter(h => h.id !== btn.dataset.id));
+                    } else {
+                        saveSavedQuotes(getSavedQuotes().filter(q => q.id !== btn.dataset.id));
+                    }
+                    renderList();
+                    showToast('تم الحذف من المحفوظات', 'info');
+                };
+            });
+        }
+
+        renderList();
+        modal.classList.remove('hidden');
+    };
+
+    window.initMudhakkirQuoteTools = function (item) {
+        // إنشاء شريط التحديد العائم بأربعة أزرار
+        let actionBar = document.getElementById('mudhakkir-selection-bar');
+        if (!actionBar) {
+            actionBar = document.createElement('div');
+            actionBar.id = 'mudhakkir-selection-bar';
+            actionBar.className = 'quote-selection-bar hidden';
+            actionBar.innerHTML = `
+                <button type="button" class="quote-sel-btn" id="qbtn-copy">📋 نسخ مع المصدر</button>
+                <button type="button" class="quote-sel-btn" id="qbtn-image">🖼️ مشاركة كصورة</button>
+                <button type="button" class="quote-sel-btn" id="qbtn-highlight">🖍️ تظليل</button>
+                <button type="button" class="quote-sel-btn" id="qbtn-save">🔖 حفظ في محفوظاتي</button>
+            `;
+            document.body.appendChild(actionBar);
+        }
+
+        let currentSelectionText = '';
+        let currentSelectionRange = null;
+        let currentSelectionDoc = document;
+
+        function getItemPageUrl() {
+            return `${window.location.origin}/item.html?id=${encodeURIComponent(item.id)}`;
+        }
 
     function formatQuoteWithSource(text) {
         return `${text.trim()}\n\nالمصدر: ${item.title || 'مادة علمية'} — مكتبة مُذَكِّر\n${getItemPageUrl()}`;
@@ -126,150 +395,16 @@ window.initMudhakkirQuoteTools = function(item, getDocsCallback) {
     };
 
     // === 2. مشاركة كصورة (Canvas) ===
-    function wrapArabicText(ctx, text, maxWidth) {
-        const paragraphs = text.split(/\n+/);
-        const lines = [];
-        paragraphs.forEach(p => {
-            const words = p.trim().split(/\s+/);
-            let line = '';
-            for (const w of words) {
-                const test = line ? `${line} ${w}` : w;
-                if (ctx.measureText(test).width > maxWidth && line) {
-                    lines.push(line);
-                    line = w;
-                } else {
-                    line = test;
-                }
-            }
-            if (line) lines.push(line);
-        });
-        return lines;
-    }
-
-    function openQuoteImageModal(quoteText) {
-        let modal = document.getElementById('mudhakkir-quote-img-modal');
-        if (!modal) {
-            modal = document.createElement('div');
-            modal.id = 'mudhakkir-quote-img-modal';
-            modal.className = 'modal-overlay';
-            document.body.appendChild(modal);
-        }
-
-        const canvas = document.createElement('canvas');
-        const width = 1080;
-        const ctx = canvas.getContext('2d');
-        ctx.font = 'bold 34px "ThmanyahSerifText", Arial, sans-serif';
-        const lines = wrapArabicText(ctx, quoteText.slice(0, 650), width - 180);
-        const lineHeight = 58;
-        const height = Math.max(720, 380 + lines.length * lineHeight);
-        canvas.width = width;
-        canvas.height = height;
-
-        // خلفية متدرجة عنابية فاخرة
-        const grad = ctx.createLinearGradient(0, 0, width, height);
-        grad.addColorStop(0, '#2b071a');
-        grad.addColorStop(0.55, '#4A0E2E');
-        grad.addColorStop(1, '#18090f');
-        ctx.fillStyle = grad;
-        ctx.fillRect(0, 0, width, height);
-
-        // إطار ذهبي أنيق
-        ctx.strokeStyle = '#f7ba07';
-        ctx.lineWidth = 5;
-        ctx.strokeRect(36, 36, width - 72, height - 72);
-
-        // علامة اقتباس زخرفية
-        ctx.fillStyle = 'rgba(247, 186, 7, 0.25)';
-        ctx.font = 'bold 120px Georgia, serif';
-        ctx.textAlign = 'right';
-        ctx.fillText('«', width - 80, 145);
-
-        // النص المقتبس
-        ctx.fillStyle = '#faf5f7';
-        ctx.font = '34px "ThmanyahSerifText", Arial, sans-serif';
-        ctx.direction = 'rtl';
-        ctx.textAlign = 'right';
-        let y = 195;
-        lines.forEach(line => {
-            ctx.fillText(line, width - 90, y);
-            y += lineHeight;
-        });
-
-        // فاصل ذهبي
-        ctx.strokeStyle = 'rgba(247, 186, 7, 0.5)';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(90, height - 175);
-        ctx.lineTo(width - 90, height - 175);
-        ctx.stroke();
-
-        // عنوان المادة واسم الشيخ + مكتبة مُذَكِّر
-        ctx.fillStyle = '#f7ba07';
-        ctx.font = 'bold 28px "ThmanyahSerifText", Arial, sans-serif';
-        ctx.textAlign = 'right';
-        ctx.fillText(item.title || 'مادة علمية', width - 90, height - 120);
-
-        ctx.fillStyle = '#e0cdd4';
-        ctx.font = '24px "ThmanyahSerifText", Arial, sans-serif';
-        ctx.fillText(`🎙️ ${item.speaker || 'مكتبة مُذَكِّر'}`, width - 90, height - 76);
-
-        ctx.fillStyle = '#f7ba07';
-        ctx.font = 'bold 26px "ThmanyahSerifText", Arial, sans-serif';
-        ctx.textAlign = 'left';
-        ctx.fillText('مكتبة مُذَكِّر', 90, height - 92);
-
-        const dataUrl = canvas.toDataURL('image/png');
-
-        modal.innerHTML = `
-            <div class="modal-box" style="max-width: 520px; text-align: center;">
-                <button class="modal-close-btn" id="qimg-close">&times;</button>
-                <h3 class="modal-title" style="margin-bottom: 12px;">🖼️ بطاقة الاقتباس</h3>
-                <img src="${dataUrl}" alt="بطاقة اقتباس مذكر" style="width: 100%; border-radius: 10px; border: 1px solid rgba(247,186,7,0.4); margin-bottom: 14px;">
-                <div style="display: flex; gap: 10px; justify-content: center; flex-wrap: wrap;">
-                    <a href="${dataUrl}" download="mudhakkir-quote.png" class="btn btn-primary">💾 حفظ الصورة PNG</a>
-                    <button type="button" class="btn btn-outline" id="qimg-share">📤 مشاركة</button>
-                </div>
-            </div>
-        `;
-        modal.classList.remove('hidden');
-
-        document.getElementById('qimg-close').onclick = () => modal.classList.add('hidden');
-        modal.onclick = (e) => { if (e.target === modal) modal.classList.add('hidden'); };
-        document.getElementById('qimg-share').onclick = async () => {
-            try {
-                const blob = await (await fetch(dataUrl)).blob();
-                const file = new File([blob], 'mudhakkir-quote.png', { type: 'image/png' });
-                if (navigator.canShare && navigator.canShare({ files: [file] })) {
-                    await navigator.share({
-                        files: [file],
-                        title: item.title || 'مكتبة مُذَكِّر',
-                        text: `${item.title || ''} — مكتبة مُذَكِّر`
-                    });
-                    return;
-                }
-            } catch {}
-            const a = document.createElement('a');
-            a.href = dataUrl;
-            a.download = 'mudhakkir-quote.png';
-            a.click();
-            showToast('تم تنزيل بطاقة الاقتباس لمشاركتها 🖼️', 'success');
-        };
-    }
-
     document.getElementById('qbtn-image').onclick = () => {
         if (!currentSelectionText) return;
-        openQuoteImageModal(currentSelectionText);
+        openMudhakkirQuoteImageModal(currentSelectionText, {
+            title: item.title,
+            speaker: item.speaker
+        });
         actionBar.classList.add('hidden');
     };
 
     // === 3. تظليل النص وحفظه في localStorage ===
-    function getHighlights() {
-        try { return JSON.parse(localStorage.getItem(HIGHLIGHTS_KEY) || '[]'); } catch { return []; }
-    }
-    function saveHighlights(list) {
-        localStorage.setItem(HIGHLIGHTS_KEY, JSON.stringify(list));
-    }
-
     function attachHighlightClick(markEl, hlId) {
         markEl.title = 'انقر لإزالة التظليل';
         markEl.addEventListener('click', (e) => {
@@ -339,13 +474,6 @@ window.initMudhakkirQuoteTools = function(item, getDocsCallback) {
     };
 
     // === 4. حفظ في محفوظاتي ===
-    function getSavedQuotes() {
-        try { return JSON.parse(localStorage.getItem(QUOTES_KEY) || '[]'); } catch { return []; }
-    }
-    function saveSavedQuotes(list) {
-        localStorage.setItem(QUOTES_KEY, JSON.stringify(list));
-    }
-
     document.getElementById('qbtn-save').onclick = () => {
         if (!currentSelectionText) return;
         const quotes = getSavedQuotes();
@@ -364,81 +492,9 @@ window.initMudhakkirQuoteTools = function(item, getDocsCallback) {
     };
 
     // === لوحة المحفوظات (الاقتباسات + التظليلات) ===
-    function openSavedQuotesModal() {
-        let modal = document.getElementById('mudhakkir-saved-quotes-modal');
-        if (!modal) {
-            modal = document.createElement('div');
-            modal.id = 'mudhakkir-saved-quotes-modal';
-            modal.className = 'modal-overlay';
-            document.body.appendChild(modal);
-        }
-
-        function renderList() {
-            const quotes = getSavedQuotes().map(q => ({ ...q, kind: 'quote' }));
-            const highlights = getHighlights().map(h => ({ ...h, kind: 'highlight' }));
-            const all = [...quotes, ...highlights].sort((a, b) => new Date(b.date) - new Date(a.date));
-
-            const bodyHtml = all.length === 0
-                ? '<p class="text-muted" style="text-align: center; padding: 24px 0;">لا توجد اقتباسات أو تظليلات محفوظة بعد. حدّد أي نص داخل المادة لحفظه أو تظليله.</p>'
-                : all.map(entry => `
-                    <div class="saved-quote-card">
-                        <div class="saved-quote-meta">
-                            <span>${entry.kind === 'highlight' ? '🖍️ تظليل' : '🔖 اقتباس'} • ${escapeHtml(entry.itemTitle || '')}</span>
-                            <span>${formatArabicDate(entry.date) || ''}</span>
-                        </div>
-                        <p class="saved-quote-text">«${escapeHtml(entry.text)}»</p>
-                        <div class="saved-quote-actions">
-                            <button type="button" class="btn-card-action sq-copy" data-id="${entry.id}" data-kind="${entry.kind}">📋 نسخ</button>
-                            <button type="button" class="btn-card-action sq-img" data-id="${entry.id}" data-kind="${entry.kind}">🖼️ صورة</button>
-                            <a href="item.html?id=${encodeURIComponent(entry.itemId)}" class="btn-card-action">📖 المادة</a>
-                            <button type="button" class="btn-card-action sq-del" data-id="${entry.id}" data-kind="${entry.kind}" style="color: #ff8585;">🗑️ حذف</button>
-                        </div>
-                    </div>
-                `).join('');
-
-            modal.innerHTML = `
-                <div class="modal-box" style="max-width: 620px; max-height: 85vh; overflow-y: auto;">
-                    <button class="modal-close-btn" id="sq-modal-close">&times;</button>
-                    <h3 class="modal-title" style="margin-bottom: 12px;">🔖 اقتباساتي وتظليلاتي المحفوظة</h3>
-                    <div class="saved-quotes-list">${bodyHtml}</div>
-                </div>
-            `;
-
-            document.getElementById('sq-modal-close').onclick = () => modal.classList.add('hidden');
-            modal.onclick = (e) => { if (e.target === modal) modal.classList.add('hidden'); };
-
-            modal.querySelectorAll('.sq-copy').forEach(btn => {
-                btn.onclick = () => {
-                    const found = all.find(x => x.id === btn.dataset.id);
-                    if (found) copyText(`${found.text}\n\nالمصدر: ${found.itemTitle} — مكتبة مُذَكِّر\n${found.url || getItemPageUrl()}`, 'تم نسخ الاقتباس 📋');
-                };
-            });
-            modal.querySelectorAll('.sq-img').forEach(btn => {
-                btn.onclick = () => {
-                    const found = all.find(x => x.id === btn.dataset.id);
-                    if (found) openQuoteImageModal(found.text);
-                };
-            });
-            modal.querySelectorAll('.sq-del').forEach(btn => {
-                btn.onclick = () => {
-                    if (btn.dataset.kind === 'highlight') {
-                        saveHighlights(getHighlights().filter(h => h.id !== btn.dataset.id));
-                    } else {
-                        saveSavedQuotes(getSavedQuotes().filter(q => q.id !== btn.dataset.id));
-                    }
-                    renderList();
-                    showToast('تم الحذف من المحفوظات', 'info');
-                };
-            });
-        }
-
-        renderList();
-        modal.classList.remove('hidden');
-    }
-
     const btnTbSaved = document.getElementById('btn-tb-saved');
     if (btnTbSaved) {
-        btnTbSaved.addEventListener('click', openSavedQuotesModal);
+        btnTbSaved.addEventListener('click', window.openMudhakkirSavedQuotesModal);
     }
 
     bindDoc(document);
@@ -451,3 +507,4 @@ window.initMudhakkirQuoteTools = function(item, getDocsCallback) {
         }
     };
 };
+})();

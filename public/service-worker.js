@@ -4,7 +4,7 @@
  * مع استبعاد مسارات الإدارة وطلبات التعديل تماماً للأمان.
  */
 
-const CACHE_NAME = 'mudhakkir-pwa-v7';
+const CACHE_NAME = 'mudhakkir-pwa-v8';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -24,7 +24,8 @@ const STATIC_ASSETS = [
   '/js/pdf-reader.js',
   '/js/reader-tools.js',
   '/js/speaker.js',
-  '/assets/icon-maskable.svg',
+  '/assets/icon-192.png',
+  '/assets/icon-512.png',
   '/assets/logo.jpg',
   '/assets/default-cover.svg',
   '/assets/default-speaker.svg'

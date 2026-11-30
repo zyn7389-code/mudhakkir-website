@@ -528,14 +528,10 @@ function initProfessionalReader(item, isInteractiveHtml) {
 
     function saveAndApplyPrefs() {
         localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
-        document.body.setAttribute('data-reader-theme', prefs.theme);
         document.documentElement.style.setProperty('--reader-font-size', `${prefs.fontSize}px`);
         const lh = LINE_HEIGHTS[prefs.lineHeightIdx];
         document.documentElement.style.setProperty('--reader-line-height', String(lh.val));
 
-        document.querySelectorAll('[data-theme-btn]').forEach(btn => {
-            btn.classList.toggle('active', btn.getAttribute('data-theme-btn') === prefs.theme);
-        });
         if (fontValEl) fontValEl.textContent = toArabicNumerals(prefs.fontSize);
         if (btnLineHeight) btnLineHeight.textContent = `↕ تباعد: ${lh.label}`;
 
@@ -548,7 +544,7 @@ function initProfessionalReader(item, isInteractiveHtml) {
             const doc = readerIframe.contentDocument;
             if (!doc || !doc.head || !doc.body) return;
 
-            const isDefaultPrefs = (prefs.theme === 'dark' && prefs.fontSize === 18 && prefs.lineHeightIdx === 1);
+            const isDefaultPrefs = (prefs.fontSize === 18 && prefs.lineHeightIdx === 1);
             let styleEl = doc.getElementById('mudhakkir-reader-override');
             if (isDefaultPrefs) {
                 if (styleEl) styleEl.remove();
@@ -562,28 +558,15 @@ function initProfessionalReader(item, isInteractiveHtml) {
             }
 
             const lhVal = LINE_HEIGHTS[prefs.lineHeightIdx].val;
-            const palette = prefs.theme === 'white'
-                ? { bg: '#ffffff', fg: '#111111', accent: '#4A0E2E' }
-                : prefs.theme === 'day'
-                    ? { bg: '#faf6f8', fg: '#1f1f1f', accent: '#4A0E2E' }
-                    : prefs.theme === 'sepia'
-                        ? { bg: '#f5ecd8', fg: '#3b2b1d', accent: '#4A0E2E' }
-                        : { bg: '#18090f', fg: '#f4eaed', accent: '#f7ba07' };
-
             styleEl.textContent = `
                 html, body {
-                    background: ${palette.bg} !important;
-                    background-color: ${palette.bg} !important;
-                    color: ${palette.fg} !important;
                     font-size: ${prefs.fontSize}px !important;
                     line-height: ${lhVal} !important;
                 }
                 p, li, blockquote {
-                    color: ${palette.fg} !important;
                     font-size: ${prefs.fontSize}px !important;
                     line-height: ${lhVal} !important;
                 }
-                h1, h2, h3, h4 { color: ${palette.accent} !important; }
             `;
         } catch {
             // تجاهل الإطارات من نطاق خارجي
@@ -591,12 +574,6 @@ function initProfessionalReader(item, isInteractiveHtml) {
     }
 
     // ربط أزرار شريط الأدوات
-    document.querySelectorAll('[data-theme-btn]').forEach(btn => {
-        btn.addEventListener('click', () => {
-            prefs.theme = btn.getAttribute('data-theme-btn');
-            saveAndApplyPrefs();
-        });
-    });
 
     const btnFontDec = document.getElementById('btn-font-dec');
     const btnFontInc = document.getElementById('btn-font-inc');
