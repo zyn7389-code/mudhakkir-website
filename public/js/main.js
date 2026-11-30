@@ -91,7 +91,7 @@ function createItemCard(item) {
     const hasPdf = rawPdf || (isHtmlPdf ? rawHtml : null);
 
     const openHtmlTarget = hasHtml ? `reader.html?id=${item.id}` : `item.html?id=${item.id}`;
-    const openPdfTarget = hasPdf ? getMaterialFileUrl(hasPdf, 'preview') : null;
+    const openPdfTarget = hasPdf ? `pdf-reader.html?id=${item.id}` : null;
     const isSaved = isItemSaved(item.id);
 
     card.innerHTML = `

@@ -2968,5 +2968,107 @@ body[data-reader-theme="sepia"] .info-value {
     background: rgba(247, 186, 7, 0.1);
 }
 
+/* وضع الأبيض العادي في صفحة المادة */
+body[data-reader-theme="white"] .item-detail-card,
+body[data-reader-theme="white"] .embedded-reader-section {
+    background: #ffffff;
+    color: #111111;
+    border-color: #dcdcdc;
+}
+
+body[data-reader-theme="white"] .item-detail-title,
+body[data-reader-theme="white"] .sub-section-title,
+body[data-reader-theme="white"] .box-subtitle {
+    color: #4A0E2E;
+}
+
+body[data-reader-theme="white"] .item-description-text,
+body[data-reader-theme="white"] .info-value {
+    color: #111111;
+}
+
+/* شريط التحديد بأربعة إجراءات */
+.quote-selection-bar {
+    position: fixed;
+    bottom: 76px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 965;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 10px;
+    background: rgba(24, 9, 15, 0.96);
+    border: 1.5px solid var(--gold);
+    border-radius: 999px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+    max-width: calc(100vw - 20px);
+    overflow-x: auto;
+    white-space: nowrap;
+}
+
+.quote-sel-btn {
+    background: rgba(247, 186, 7, 0.14);
+    color: var(--gold);
+    border: 1px solid rgba(247, 186, 7, 0.35);
+    border-radius: 999px;
+    padding: 6px 12px;
+    font-family: var(--font);
+    font-size: 0.8rem;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 0.15s;
+}
+
+.quote-sel-btn:hover {
+    background: var(--gold);
+    color: #2b071a;
+}
+
+mark.mudhakkir-highlight {
+    background: rgba(247, 186, 7, 0.35);
+    color: inherit;
+    padding: 1px 3px;
+    border-radius: 3px;
+    cursor: pointer;
+}
+
+.saved-quotes-list {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.saved-quote-card {
+    background: rgba(0, 0, 0, 0.25);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px;
+    text-align: right;
+}
+
+.saved-quote-meta {
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.78rem;
+    color: var(--gold);
+    margin-bottom: 6px;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.saved-quote-text {
+    font-size: 0.92rem;
+    line-height: 1.75;
+    color: var(--text);
+    margin: 0 0 10px;
+}
+
+.saved-quote-actions {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
 
 

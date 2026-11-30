@@ -170,9 +170,10 @@
             <!-- شريط أدوات القراءة العائم -->
             <div class="reader-floating-toolbar" id="reader-toolbar" role="toolbar" aria-label="أدوات القراءة">
                 <div class="reader-tb-group" title="وضع القراءة">
+                    <button type="button" class="reader-tb-btn" data-theme-btn="white" title="أبيض عادي">⬜ أبيض</button>
                     <button type="button" class="reader-tb-btn" data-theme-btn="day" title="الوضع النهاري">☀️ نهاري</button>
-                    <button type="button" class="reader-tb-btn" data-theme-btn="dark" title="الوضع الليلي">🌙 ليلي</button>
                     <button type="button" class="reader-tb-btn" data-theme-btn="sepia" title="الوضع الورقي الدافئ">📜 ورقي</button>
+                    <button type="button" class="reader-tb-btn" data-theme-btn="dark" title="الوضع الليلي">🌙 ليلي</button>
                 </div>
                 <span class="reader-tb-divider"></span>
                 <div class="reader-tb-group" title="حجم الخط">
@@ -184,13 +185,9 @@
                 <div class="reader-tb-group">
                     <button type="button" class="reader-tb-btn" id="btn-line-height" title="تباعد الأسطر">↕ تباعد: متوازن</button>
                     <button type="button" class="reader-tb-btn" id="btn-tb-toc" title="فهرس المادة">📑</button>
+                    <button type="button" class="reader-tb-btn" id="btn-tb-saved" title="الاقتباسات والتظليلات المحفوظة">🔖 المحفوظات</button>
                 </div>
             </div>
-
-            <!-- زر نسخ الاقتباس العائم عند التحديد -->
-            <button type="button" class="quote-copy-fab hidden" id="btn-copy-quote-fab">
-                📋 نسخ الاقتباس مع المصدر
-            </button>
 
             <!-- قسم التعليقات والمناقشات حول المادة العلمية -->
             <div class="comments-section" id="comments-section">
@@ -306,6 +303,7 @@
     <div class="toast-container" id="toast-container"></div>
 
     <script src="js/common.js"></script>
+    <script src="js/reader-tools.js"></script>
     <script src="js/item.js"></script>
 </body>
 </html>

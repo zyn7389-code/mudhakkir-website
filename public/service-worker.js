@@ -4,13 +4,14 @@
  * مع استبعاد مسارات الإدارة وطلبات التعديل تماماً للأمان.
  */
 
-const CACHE_NAME = 'mudhakkir-pwa-v5';
+const CACHE_NAME = 'mudhakkir-pwa-v6';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
   '/library.html',
   '/item.html',
   '/reader.html',
+  '/pdf-reader.html',
   '/speaker.html',
   '/404.html',
   '/manifest.json',
@@ -20,6 +21,8 @@ const STATIC_ASSETS = [
   '/js/library.js',
   '/js/item.js',
   '/js/reader.js',
+  '/js/pdf-reader.js',
+  '/js/reader-tools.js',
   '/js/speaker.js',
   '/assets/logo.jpg',
   '/assets/default-cover.svg',

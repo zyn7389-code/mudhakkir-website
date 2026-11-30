@@ -59,7 +59,7 @@ function initFullscreenReader(item) {
     try {
         const saved = JSON.parse(localStorage.getItem(PREFS_KEY) || 'null');
         if (saved && typeof saved === 'object') {
-            prefs.theme = ['day', 'dark', 'sepia'].includes(saved.theme) ? saved.theme : 'dark';
+            prefs.theme = ['white', 'day', 'dark', 'sepia'].includes(saved.theme) ? saved.theme : 'dark';
             prefs.fontSize = Math.min(26, Math.max(14, parseInt(saved.fontSize, 10) || 18));
             prefs.lineHeightIdx = (saved.lineHeightIdx >= 0 && saved.lineHeightIdx < LINE_HEIGHTS.length) ? saved.lineHeightIdx : 1;
         }
@@ -73,9 +73,9 @@ function initFullscreenReader(item) {
     const btnCloseToc = document.getElementById('btn-close-toc');
     const fontValEl = document.getElementById('reader-font-val');
     const btnLineHeight = document.getElementById('btn-line-height');
-    const quoteFab = document.getElementById('btn-copy-quote-fab');
-
-    let activeSelectionText = '';
+    const quoteTools = typeof window.initMudhakkirQuoteTools === 'function'
+        ? window.initMudhakkirQuoteTools(item)
+        : null;
 
     function applyPrefsToIframe() {
         if (!readerIframe) return;
@@ -91,11 +91,13 @@ function initFullscreenReader(item) {
             }
 
             const lhVal = LINE_HEIGHTS[prefs.lineHeightIdx].val;
-            const palette = prefs.theme === 'day'
-                ? { bg: '#ffffff', fg: '#1f1f1f', accent: '#4A0E2E' }
-                : prefs.theme === 'sepia'
-                    ? { bg: '#f5ecd8', fg: '#3b2b1d', accent: '#4A0E2E' }
-                    : { bg: '#18090f', fg: '#f4eaed', accent: '#f7ba07' };
+            const palette = prefs.theme === 'white'
+                ? { bg: '#ffffff', fg: '#111111', accent: '#4A0E2E' }
+                : prefs.theme === 'day'
+                    ? { bg: '#faf6f8', fg: '#1f1f1f', accent: '#4A0E2E' }
+                    : prefs.theme === 'sepia'
+                        ? { bg: '#f5ecd8', fg: '#3b2b1d', accent: '#4A0E2E' }
+                        : { bg: '#18090f', fg: '#f4eaed', accent: '#f7ba07' };
 
             styleEl.textContent = `
                 html, body {
@@ -169,72 +171,6 @@ function initFullscreenReader(item) {
     if (btnTbToc && tocPanel) btnTbToc.addEventListener('click', () => tocPanel.classList.toggle('hidden'));
     if (btnCloseToc && tocPanel) btnCloseToc.addEventListener('click', () => tocPanel.classList.add('hidden'));
 
-    // === نسخ الاقتباس مع المصدر ===
-    function formatQuoteWithSource(text) {
-        const itemPageUrl = `${window.location.origin}/item.html?id=${encodeURIComponent(item.id)}`;
-        return `${text.trim()}\n\nالمصدر: ${item.title || 'مادة علمية'} — مكتبة مُذَكِّر\n${itemPageUrl}`;
-    }
-
-    function checkSelectionInDoc(targetDoc) {
-        try {
-            const sel = targetDoc.getSelection ? targetDoc.getSelection().toString().trim() : '';
-            if (sel.length >= 8) {
-                activeSelectionText = sel;
-                if (quoteFab) quoteFab.classList.remove('hidden');
-            } else {
-                activeSelectionText = '';
-                if (quoteFab) quoteFab.classList.add('hidden');
-            }
-        } catch {}
-    }
-
-    function handleCopyWithSource(e, targetDoc) {
-        try {
-            const sel = targetDoc.getSelection ? targetDoc.getSelection().toString().trim() : '';
-            if (sel.length >= 8 && e.clipboardData) {
-                e.preventDefault();
-                e.clipboardData.setData('text/plain', formatQuoteWithSource(sel));
-                showToast('تم نسخ الاقتباس مع ذكر المصدر والرابط 📋', 'success');
-            }
-        } catch {}
-    }
-
-    function copyTextFallback(text) {
-        const ta = document.createElement('textarea');
-        ta.value = text;
-        ta.setAttribute('readonly', '');
-        ta.style.position = 'fixed';
-        ta.style.opacity = '0';
-        document.body.appendChild(ta);
-        ta.select();
-        const ok = document.execCommand('copy');
-        document.body.removeChild(ta);
-        return ok;
-    }
-
-    if (quoteFab) {
-        quoteFab.addEventListener('click', async () => {
-            if (!activeSelectionText) return;
-            const formatted = formatQuoteWithSource(activeSelectionText);
-            try {
-                if (navigator.clipboard && navigator.clipboard.writeText) {
-                    await navigator.clipboard.writeText(formatted);
-                } else if (!copyTextFallback(formatted)) {
-                    throw new Error('fallback failed');
-                }
-                showToast('تم نسخ الاقتباس مع ذكر المصدر والرابط 📋', 'success');
-                quoteFab.classList.add('hidden');
-            } catch {
-                if (copyTextFallback(formatted)) {
-                    showToast('تم نسخ الاقتباس مع ذكر المصدر والرابط 📋', 'success');
-                    quoteFab.classList.add('hidden');
-                } else {
-                    showToast('تعذر النسخ التلقائي، استخدم Ctrl+C للنسخ مع المصدر', 'info');
-                }
-            }
-        });
-    }
-
     function setupIframeReader() {
         if (!readerIframe) return;
         try {
@@ -277,13 +213,7 @@ function initFullscreenReader(item) {
                 tocList.innerHTML = '<p class="text-muted" style="font-size: 0.85rem;">لا توجد عناوين فرعية في هذا الملف</p>';
             }
 
-            if (!doc._mudhakkirCopyBound) {
-                doc._mudhakkirCopyBound = true;
-                doc.addEventListener('mouseup', () => checkSelectionInDoc(doc));
-                doc.addEventListener('touchend', () => setTimeout(() => checkSelectionInDoc(doc), 120));
-                doc.addEventListener('selectionchange', () => checkSelectionInDoc(doc));
-                doc.addEventListener('copy', (e) => handleCopyWithSource(e, doc));
-            }
+            if (quoteTools) quoteTools.bindIframeDoc(doc);
         } catch {}
     }
 

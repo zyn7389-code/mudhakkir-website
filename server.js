@@ -832,6 +832,51 @@ app.get('/api/files/:id', (req, res) => {
 });
 
 /**
+ * GET /api/proxy-pdf/:id
+ * تمرير آمن لملفات PDF المرتبطة بمادة منشورة لعرضها داخل قارئ PDF.js بدون مشاكل CORS
+ */
+app.get('/api/proxy-pdf/:id', async (req, res) => {
+  try {
+    const file = getMaterialById(req.params.id);
+    if (!file) return res.status(404).json({ error: 'المادة غير موجودة' });
+
+    const rawPdf = file.pdfUrl || file.pdfFile || file.fileUrl || file.url || file.filename;
+    if (!rawPdf || typeof rawPdf !== 'string') {
+      return res.status(404).json({ error: 'لا يوجد ملف PDF لهذه المادة' });
+    }
+
+    let targetUrl = rawPdf.trim();
+    const driveMatch = targetUrl.match(/(?:file\/d\/|uc\?[^\s]*id=|open\?id=|document\/d\/|[?&]id=)([a-zA-Z0-9_-]+)/);
+    if (driveMatch && driveMatch[1]) {
+      targetUrl = `https://drive.google.com/uc?export=download&id=${driveMatch[1]}`;
+    } else if (!/^https?:\/\//i.test(targetUrl)) {
+      const safePath = targetUrl.startsWith('/') ? targetUrl.slice(1) : `uploads/${path.basename(targetUrl)}`;
+      const localPath = path.join(__dirname, safePath.startsWith('pdfs/') ? path.join('public', safePath) : safePath);
+      if (fs.existsSync(localPath)) {
+        res.setHeader('Content-Type', 'application/pdf');
+        return res.sendFile(localPath);
+      }
+      return res.status(404).json({ error: 'الملف غير موجود' });
+    }
+
+    const response = await fetch(targetUrl, {
+      redirect: 'follow',
+      headers: { 'User-Agent': 'Mudhakkir-PDF-Reader/1.0' }
+    });
+    if (!response.ok) {
+      return res.status(response.status).json({ error: 'تعذر جلب ملف PDF' });
+    }
+    const buf = Buffer.from(await response.arrayBuffer());
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', 'inline');
+    res.send(buf);
+  } catch (err) {
+    console.error('PDF proxy error:', err);
+    res.status(500).json({ error: 'تعذر تحميل ملف PDF' });
+  }
+});
+
+/**
  * GET /api/render-html/:fileId
  * جلب وعرض ملفات HTML المرفوعة على Google Drive كصفحات ويب تفاعلية حقيقية
  * بدلاً من عرض الأكواد والرموز في وضع المعاينة
