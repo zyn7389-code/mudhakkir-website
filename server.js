@@ -342,17 +342,45 @@ function writeAdminConfig(cfg) {
   }
 }
 
-/** قراءة إعدادات GitHub للنشر التلقائي الدائم */
+/** قراءة إعدادات GitHub للنشر التلقائي (الأولوية القصوى لمتغيرات البيئة في Vercel) */
 function readGitHubConfig() {
+  const envToken = (process.env.GITHUB_TOKEN || '').trim();
+  const envOwner = (process.env.GITHUB_OWNER || '').trim();
+  const envRepo = (process.env.GITHUB_REPO || '').trim();
+  const envBranch = (process.env.GITHUB_BRANCH || '').trim();
+
+  if (envToken && envOwner && envRepo) {
+    return {
+      owner: envOwner,
+      repo: envRepo,
+      token: envToken,
+      branch: envBranch || 'main',
+      source: 'env'
+    };
+  }
+
   try {
     if (fs.existsSync(GITHUB_CONFIG_FILE)) {
       const raw = fs.readFileSync(GITHUB_CONFIG_FILE, 'utf-8');
-      return JSON.parse(raw);
+      const parsed = JSON.parse(raw) || {};
+      return {
+        owner: (envOwner || parsed.owner || '').trim(),
+        repo: (envRepo || parsed.repo || '').trim(),
+        token: (envToken || parsed.token || '').trim(),
+        branch: (envBranch || parsed.branch || 'main').trim(),
+        source: 'file'
+      };
     }
   } catch (err) {
     console.error('Error reading github config:', err);
   }
-  return { owner: '', repo: '', token: '' };
+  return {
+    owner: envOwner,
+    repo: envRepo,
+    token: envToken,
+    branch: envBranch || 'main',
+    source: (envToken || envOwner || envRepo) ? 'env' : 'none'
+  };
 }
 
 /** حفظ إعدادات GitHub للنشر التلقائي الدائم */
@@ -446,32 +474,49 @@ function requireAdmin(req, res, next) {
   return res.status(401).json({ error: 'غير مصرح - يلزم صلاحيات المدير الموثقة' });
 }
 
-/** استخراج بيانات ربط GitHub للتحديث التلقائي */
+/** استخراج بيانات ربط GitHub للتحديث التلقائي (الأولوية القصوى لمتغيرات البيئة) */
 function extractGitHubCreds(req) {
+  const envToken = (process.env.GITHUB_TOKEN || '').trim();
+  const envOwner = (process.env.GITHUB_OWNER || '').trim();
+  const envRepo = (process.env.GITHUB_REPO || '').trim();
+  const envBranch = (process.env.GITHUB_BRANCH || '').trim();
+
+  if (envToken && envOwner && envRepo) {
+    return {
+      token: envToken,
+      owner: envOwner,
+      repo: envRepo,
+      branch: envBranch || 'main',
+      source: 'env'
+    };
+  }
+
   const ghSaved = readGitHubConfig();
-  const token = (req.headers['x-github-token'] || ghSaved.token || process.env.GITHUB_TOKEN || '').trim();
-  const owner = (req.headers['x-github-owner'] || ghSaved.owner || process.env.GITHUB_OWNER || '').trim();
-  const repo = (req.headers['x-github-repo'] || ghSaved.repo || process.env.GITHUB_REPO || '').trim();
-  return { token, owner, repo };
+  const token = (envToken || req.headers['x-github-token'] || ghSaved.token || '').trim();
+  const owner = (envOwner || req.headers['x-github-owner'] || ghSaved.owner || '').trim();
+  const repo = (envRepo || req.headers['x-github-repo'] || ghSaved.repo || '').trim();
+  const branch = (envBranch || ghSaved.branch || 'main').trim();
+  return { token, owner, repo, branch, source: ghSaved.source || 'file' };
 }
 
 /** مزامنة ملف data/files.json مباشرة مع مستودع GitHub */
-function syncFilesJsonToGitHub({ owner, repo, token, content, message }) {
+function syncFilesJsonToGitHub({ owner, repo, token, branch, content, message }) {
   return new Promise((resolve) => {
     if (!owner || !repo || !token) {
       return resolve({ success: false, skipped: true, reason: 'بيانات GitHub غير متوفرة' });
     }
 
-    const path = 'data/files.json';
+    const filePath = 'data/files.json';
     const baseHeaders = {
       'User-Agent': 'Mudhakkir-Website-AutoSync',
       'Authorization': `Bearer ${token}`,
       'Accept': 'application/vnd.github+json',
     };
+    const branchQuery = branch ? `?ref=${encodeURIComponent(branch)}` : '';
 
     const getOptions = {
       hostname: 'api.github.com',
-      path: `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${path}`,
+      path: `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${filePath}${branchQuery}`,
       method: 'GET',
       headers: baseHeaders,
     };
@@ -493,11 +538,12 @@ function syncFilesJsonToGitHub({ owner, repo, token, content, message }) {
           message: message || 'تحديث تلقائي لمكتبة مُذَكِّر',
           content: contentBase64,
           sha: sha || undefined,
+          branch: branch || undefined,
         });
 
         const putOptions = {
           hostname: 'api.github.com',
-          path: `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${path}`,
+          path: `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${filePath}`,
           method: 'PUT',
           headers: {
             ...baseHeaders,
@@ -1124,15 +1170,18 @@ app.get('/api/github-config', (req, res) => {
   const isAdmin = isRequestAdmin(req);
 
   if (!isAdmin) {
-    return res.json({ configured: isConfigured });
+    return res.json({ configured: isConfigured, enabled: isConfigured });
   }
 
+  // لا نرسل قيمة GITHUB_TOKEN الحقيقية إلى الواجهة الأمامية أبداً لحمايته
   res.json({
     configured: isConfigured,
+    enabled: isConfigured,
+    source: cfg.source || 'file',
     owner: cfg.owner || '',
     repo: cfg.repo || '',
-    hasToken: Boolean(cfg.token),
-    token: cfg.token || ''
+    branch: cfg.branch || 'main',
+    hasToken: Boolean(cfg.token)
   });
 });
 

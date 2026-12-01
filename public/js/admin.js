@@ -140,6 +140,8 @@ async function checkAuth() {
 }
 
 // === إعدادات الربط مع GitHub ===
+let serverGitHubStatus = null;
+
 function getGitHubConfig() {
     try {
         const raw = localStorage.getItem(GH_CONFIG_KEY);
@@ -150,6 +152,9 @@ function getGitHubConfig() {
 }
 
 function getGitHubHeaders() {
+    if (serverGitHubStatus && serverGitHubStatus.source === 'env' && serverGitHubStatus.configured) {
+        return {};
+    }
     const cfg = getGitHubConfig();
     if (!cfg) return {};
     const headers = {};
@@ -161,42 +166,64 @@ function getGitHubHeaders() {
 
 function updateGitHubUI() {
     const cfg = getGitHubConfig();
+    const ghEnvNotice = document.getElementById('gh-env-notice');
     if (!ghStatusBadge) return;
 
-    if (cfg && cfg.token && cfg.owner && cfg.repo) {
-        ghStatusBadge.textContent = `✅ النشر التلقائي متصل ومفعّل (${cfg.owner}/${cfg.repo})`;
+    const isServerConfigured = Boolean(serverGitHubStatus && (serverGitHubStatus.configured || serverGitHubStatus.enabled));
+    const isLocalConfigured = Boolean(cfg && cfg.token && cfg.owner && cfg.repo);
+
+    if (isServerConfigured || isLocalConfigured) {
+        const owner = (serverGitHubStatus && serverGitHubStatus.owner) || (cfg && cfg.owner) || '';
+        const repo = (serverGitHubStatus && serverGitHubStatus.repo) || (cfg && cfg.repo) || '';
+        const branch = (serverGitHubStatus && serverGitHubStatus.branch) || (cfg && cfg.branch) || '';
+        const repoLabel = owner && repo ? ` (${owner}/${repo}${branch ? ' • ' + branch : ''})` : '';
+
+        ghStatusBadge.textContent = `✅ النشر التلقائي مفعل${repoLabel}`;
         ghStatusBadge.style.background = 'rgba(39, 174, 96, 0.2)';
         ghStatusBadge.style.color = '#2ecc71';
         ghStatusBadge.style.borderColor = '#27ae60';
-        if (ghOwnerInput && !ghOwnerInput.value) ghOwnerInput.value = cfg.owner;
-        if (ghRepoInput && !ghRepoInput.value) ghRepoInput.value = cfg.repo;
-        if (ghTokenInput && !ghTokenInput.value) ghTokenInput.value = cfg.token;
+
+        if (ghOwnerInput && !ghOwnerInput.value && owner) ghOwnerInput.value = owner;
+        if (ghRepoInput && !ghRepoInput.value && repo) ghRepoInput.value = repo;
+        if (ghTokenInput) {
+            if (isServerConfigured && serverGitHubStatus.source === 'env') {
+                ghTokenInput.value = '';
+                ghTokenInput.placeholder = '•••••••• (محفوظ بأمان في متغيرات Vercel)';
+            } else if (!ghTokenInput.value && cfg && cfg.token) {
+                ghTokenInput.value = cfg.token;
+            }
+        }
+        if (ghEnvNotice) {
+            ghEnvNotice.classList.toggle('hidden', !(isServerConfigured && serverGitHubStatus.source === 'env'));
+        }
     } else {
         ghStatusBadge.textContent = '⚠️ النشر التلقائي غير مفعل';
         ghStatusBadge.style.background = 'rgba(231, 76, 60, 0.2)';
         ghStatusBadge.style.color = '#e74c3c';
         ghStatusBadge.style.borderColor = '#c0392b';
+        if (ghEnvNotice) ghEnvNotice.classList.add('hidden');
     }
 }
 
 async function initGitHubSyncUI() {
-    // 1. مزامنة الإعدادات فورياً مع الخادم حتى لا تُفقد عند مسح الكاش أو فتح نافذة خاصة
+    // 1. التحقق من حالة الربط من الخادم (متغيرات البيئة في Vercel أولاً، ثم الملف المحلي)
     try {
-        const adminHeaders = getAdminAuthHeaders();
-        const user = typeof getLoggedInUser === 'function' ? getLoggedInUser() : null;
         const headers = getAdminAuthHeaders();
-
         const res = await fetch('/api/github-config', { headers });
         if (res.ok) {
             const serverData = await res.json();
-            if (serverData && serverData.configured) {
-                const currentLocal = getGitHubConfig() || {};
-                const merged = {
-                    owner: serverData.owner || currentLocal.owner || '',
-                    repo: serverData.repo || currentLocal.repo || '',
-                    token: serverData.token || currentLocal.token || ''
-                };
-                localStorage.setItem(GH_CONFIG_KEY, JSON.stringify(merged));
+            serverGitHubStatus = serverData || null;
+            if (serverData && (serverData.configured || serverData.enabled)) {
+                if (serverData.source !== 'env') {
+                    const currentLocal = getGitHubConfig() || {};
+                    const merged = {
+                        owner: serverData.owner || currentLocal.owner || '',
+                        repo: serverData.repo || currentLocal.repo || '',
+                        branch: serverData.branch || currentLocal.branch || 'main',
+                        token: currentLocal.token || ''
+                    };
+                    localStorage.setItem(GH_CONFIG_KEY, JSON.stringify(merged));
+                }
             } else {
                 // إذا كان المتصفح يملك الإعدادات مسبقاً، نرفعها فوراً للخادم ليحفظها للأبد
                 const localCfg = getGitHubConfig();
