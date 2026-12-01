@@ -777,12 +777,11 @@ uploadForm.addEventListener('submit', async (e) => {
             });
         }
 
-        progressFill.style.width = '100%';
-        progressText.textContent = '١٠٠٪ تم الحفظ بنجاح!';
-
-        const result = await response.json();
+        const result = await response.json().catch(() => ({}));
 
         if (response.ok) {
+            progressFill.style.width = '100%';
+            progressText.textContent = '١٠٠٪ تم الحفظ بنجاح!';
             showToast(result.message || 'تمت إضافة المادة بنجاح', 'success');
             uploadForm.reset();
             setTimeout(() => {
@@ -791,7 +790,7 @@ uploadForm.addEventListener('submit', async (e) => {
             }, 1000);
             loadAdminData();
         } else {
-            showToast(result.error || 'فشل في حفظ المادة', 'error');
+            showToast(result.error || result.message || `فشل في حفظ المادة (${response.status})`, 'error');
             progressContainer.classList.add('hidden');
         }
     } catch (err) {
@@ -850,16 +849,16 @@ function setupEditModal() {
                     body: JSON.stringify(payload)
                 });
 
-                const data = await res.json();
+                const data = await res.json().catch(() => ({}));
                 if (res.ok) {
                     showToast(data.message || 'تم حفظ التعديلات بنجاح', 'success');
                     editModal.classList.add('hidden');
                     loadAdminData();
                 } else {
-                    showToast(data.error || 'فشل حفظ التعديلات', 'error');
+                    showToast(data.error || data.message || `فشل حفظ التعديلات (${res.status})`, 'error');
                 }
-            } catch {
-                showToast('تعذر الاتصال بالخادم لتحديث البيانات', 'error');
+            } catch (err) {
+                showToast(err && err.message ? err.message : 'تعذر الاتصال بالخادم لتحديث البيانات', 'error');
             }
         });
     }
@@ -904,15 +903,15 @@ window.deleteMaterial = async function(id, title) {
             }
         });
 
-        const data = await response.json();
+        const data = await response.json().catch(() => ({}));
         if (response.ok) {
             showToast(data.message || 'تم حذف المادة بنجاح', 'success');
             loadAdminData();
         } else {
-            showToast(data.error || 'فشل في حذف المادة', 'error');
+            showToast(data.error || data.message || `فشل في حذف المادة (${response.status})`, 'error');
         }
-    } catch {
-        showToast('تعذر الاتصال بالخادم لحذف المادة', 'error');
+    } catch (err) {
+        showToast(err && err.message ? err.message : 'تعذر الاتصال بالخادم لحذف المادة', 'error');
     }
 };
 

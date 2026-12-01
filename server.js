@@ -39,7 +39,9 @@ const PORT = process.env.PORT || 3000;
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '770213958';
 const SESSION_SECRET = process.env.SESSION_SECRET || crypto.createHash('sha256').update(`${ADMIN_PASSWORD}::mudhakkir_hmac_v1`).digest('hex');
 
+const IS_VERCEL = Boolean(process.env.VERCEL);
 const DATA_FILE = path.join(__dirname, 'data', 'files.json');
+const TMP_DATA_FILE = '/tmp/mudhakkir_files.json';
 const STATS_FILE = path.join(__dirname, 'data', 'stats.json');
 const COMMENTS_FILE = path.join(__dirname, 'data', 'comments.json');
 const ADMIN_CONFIG_FILE = path.join(__dirname, 'data', 'admin_config.json');
@@ -47,35 +49,38 @@ const GITHUB_CONFIG_FILE = path.join(__dirname, 'data', 'github_config.json');
 const UPLOADS_DIR = path.join(__dirname, 'uploads');
 const PUBLIC_DIR = path.join(__dirname, 'public');
 
-// إنشاء المجلدات إذا لم تكن موجودة
-[path.join(__dirname, 'data'), UPLOADS_DIR, PUBLIC_DIR].forEach((dir) => {
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
+// إنشاء المجلدات والملفات المحلية عند التشغيل خارج بيئة Vercel للقراءة فقط
+if (!IS_VERCEL) {
+  try {
+    [path.join(__dirname, 'data'), UPLOADS_DIR, PUBLIC_DIR].forEach((dir) => {
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+    });
+
+    if (!fs.existsSync(DATA_FILE)) {
+      fs.writeFileSync(DATA_FILE, '[]', 'utf-8');
+    }
+
+    if (!fs.existsSync(STATS_FILE)) {
+      const initialStats = {
+        totalVisitors: 0,
+        registeredUsers: 0,
+        totalReadingSeconds: 0,
+        pageViews: 0,
+        materialsReadCount: {},
+        dailyVisits: {},
+        recentSessions: []
+      };
+      fs.writeFileSync(STATS_FILE, JSON.stringify(initialStats, null, 2), 'utf-8');
+    }
+
+    if (!fs.existsSync(COMMENTS_FILE)) {
+      fs.writeFileSync(COMMENTS_FILE, '{}', 'utf-8');
+    }
+  } catch (err) {
+    console.warn('Local initialization warning:', err.message);
   }
-});
-
-// إنشاء ملف البيانات إذا لم يكن موجوداً
-if (!fs.existsSync(DATA_FILE)) {
-  fs.writeFileSync(DATA_FILE, '[]', 'utf-8');
-}
-
-// إنشاء ملف الإحصائيات إذا لم يكن موجوداً (إحصائيات حقيقية تبدأ من الصفر تماماً)
-if (!fs.existsSync(STATS_FILE)) {
-  const initialStats = {
-    totalVisitors: 0,
-    registeredUsers: 0,
-    totalReadingSeconds: 0,
-    pageViews: 0,
-    materialsReadCount: {},
-    dailyVisits: {},
-    recentSessions: []
-  };
-  fs.writeFileSync(STATS_FILE, JSON.stringify(initialStats, null, 2), 'utf-8');
-}
-
-// إنشاء ملف التعليقات إذا لم يكن موجوداً
-if (!fs.existsSync(COMMENTS_FILE)) {
-  fs.writeFileSync(COMMENTS_FILE, '{}', 'utf-8');
 }
 
 // ──────────────────────────────────────────────
@@ -156,25 +161,42 @@ app.use('/uploads', express.static(UPLOADS_DIR));
 // دوال إدارة البيانات المحلية (files.json)
 // ──────────────────────────────────────────────
 
-/** قراءة بيانات المواد من ملف files.json محلياً */
+let memoryFilesCache = null;
+
+/** قراءة بيانات المواد (من الذاكرة أو /tmp على Vercel، أو files.json محلياً) */
 function readFilesData() {
+  if (IS_VERCEL && Array.isArray(memoryFilesCache)) {
+    return [...memoryFilesCache];
+  }
+  const sourcePath = (IS_VERCEL && fs.existsSync(TMP_DATA_FILE)) ? TMP_DATA_FILE : DATA_FILE;
   try {
-    let raw = fs.readFileSync(DATA_FILE, 'utf-8');
+    let raw = fs.readFileSync(sourcePath, 'utf-8');
     if (raw.charCodeAt(0) === 0xFEFF) {
       raw = raw.slice(1);
     }
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : (parsed ? [parsed] : []);
+    const list = Array.isArray(parsed) ? parsed : (parsed ? [parsed] : []);
+    if (IS_VERCEL) memoryFilesCache = list;
+    return list;
   } catch (err) {
     console.error('Error reading files data:', err);
-    return [];
+    return Array.isArray(memoryFilesCache) ? [...memoryFilesCache] : [];
   }
 }
 
-/** كتابة بيانات المواد إلى ملف files.json محلياً */
+/** كتابة بيانات المواد (في الذاكرة و/tmp على Vercel دون إسقاط الطلب، أو محلياً) */
 function writeFilesData(data) {
+  memoryFilesCache = Array.isArray(data) ? data : [];
+  if (IS_VERCEL) {
+    try {
+      fs.writeFileSync(TMP_DATA_FILE, JSON.stringify(memoryFilesCache, null, 2), 'utf-8');
+    } catch (err) {
+      console.warn('Vercel /tmp write warning:', err.message);
+    }
+    return true;
+  }
   try {
-    fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2), 'utf-8');
+    fs.writeFileSync(DATA_FILE, JSON.stringify(memoryFilesCache, null, 2), 'utf-8');
     return true;
   } catch (err) {
     console.error('Error writing files data:', err);
@@ -499,80 +521,125 @@ function extractGitHubCreds(req) {
   return { token, owner, repo, branch, source: ghSaved.source || 'file' };
 }
 
-/** مزامنة ملف data/files.json مباشرة مع مستودع GitHub */
-function syncFilesJsonToGitHub({ owner, repo, token, branch, content, message }) {
-  return new Promise((resolve) => {
-    if (!owner || !repo || !token) {
-      return resolve({ success: false, skipped: true, reason: 'بيانات GitHub غير متوفرة' });
+/** رفع أو تحديث أي ملف في مستودع GitHub عبر API */
+async function uploadFileToGitHub({ owner, repo, token, branch, repoPath, base64Content, message }) {
+  if (!owner || !repo || !token) {
+    return { success: false, skipped: true, reason: 'بيانات GitHub غير متوفرة في متغيرات البيئة' };
+  }
+
+  const encodedPath = repoPath.split('/').map(encodeURIComponent).join('/');
+  const branchQuery = branch ? `?ref=${encodeURIComponent(branch)}` : '';
+  const apiUrl = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodedPath}`;
+  const headers = {
+    'User-Agent': 'Mudhakkir-Website-AutoSync',
+    'Authorization': `Bearer ${token}`,
+    'Accept': 'application/vnd.github+json',
+    'Content-Type': 'application/json',
+  };
+
+  let sha = null;
+  let existingContent = null;
+  const getRes = await fetch(`${apiUrl}${branchQuery}`, { method: 'GET', headers });
+  if (getRes.ok) {
+    const parsed = await getRes.json().catch(() => null);
+    if (parsed) {
+      sha = parsed.sha || null;
+      existingContent = parsed.content || null;
     }
+  } else if (getRes.status !== 404) {
+    const errText = await getRes.text().catch(() => '');
+    return { success: false, statusCode: getRes.status, error: `GitHub GET ${repoPath} (${getRes.status}): ${errText}` };
+  }
 
+  const payload = {
+    message: message || `تحديث ${repoPath}`,
+    content: base64Content,
+  };
+  if (sha) payload.sha = sha;
+  if (branch) payload.branch = branch;
+
+  const putRes = await fetch(apiUrl, {
+    method: 'PUT',
+    headers,
+    body: JSON.stringify(payload),
+  });
+
+  if (putRes.ok) {
+    return { success: true, statusCode: putRes.status, existingContent };
+  }
+  const errBody = await putRes.text().catch(() => '');
+  return { success: false, statusCode: putRes.status, error: `GitHub PUT ${repoPath} (${putRes.status}): ${errBody}` };
+}
+
+/** مزامنة ملف data/files.json مباشرة مع مستودع GitHub مع قراءة أحدث نسخة و sha أولاً */
+async function syncFilesJsonToGitHub({ owner, repo, token, branch, content, message, transformLatest }) {
+  const envFallback = extractGitHubCreds({});
+  const finalOwner = owner || envFallback.owner;
+  const finalRepo = repo || envFallback.repo;
+  const finalToken = token || envFallback.token;
+  const finalBranch = branch || envFallback.branch || 'main';
+
+  if (!finalOwner || !finalRepo || !finalToken) {
+    return { success: false, skipped: true, reason: 'بيانات GitHub غير متوفرة' };
+  }
+
+  try {
     const filePath = 'data/files.json';
-    const baseHeaders = {
+    const branchQuery = finalBranch ? `?ref=${encodeURIComponent(finalBranch)}` : '';
+    const apiUrl = `https://api.github.com/repos/${encodeURIComponent(finalOwner)}/${encodeURIComponent(finalRepo)}/contents/${filePath}`;
+    const headers = {
       'User-Agent': 'Mudhakkir-Website-AutoSync',
-      'Authorization': `Bearer ${token}`,
+      'Authorization': `Bearer ${finalToken}`,
       'Accept': 'application/vnd.github+json',
-    };
-    const branchQuery = branch ? `?ref=${encodeURIComponent(branch)}` : '';
-
-    const getOptions = {
-      hostname: 'api.github.com',
-      path: `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${filePath}${branchQuery}`,
-      method: 'GET',
-      headers: baseHeaders,
+      'Content-Type': 'application/json',
     };
 
-    const getReq = https.request(getOptions, (res) => {
-      let getData = '';
-      res.on('data', chunk => getData += chunk);
-      res.on('end', () => {
-        let sha = null;
-        if (res.statusCode === 200) {
+    let sha = null;
+    let finalArray = Array.isArray(content) ? content : [];
+
+    const getRes = await fetch(`${apiUrl}${branchQuery}`, { method: 'GET', headers });
+    if (getRes.ok) {
+      const parsed = await getRes.json().catch(() => null);
+      if (parsed) {
+        sha = parsed.sha || null;
+        if (typeof transformLatest === 'function' && parsed.content) {
           try {
-            const parsed = JSON.parse(getData);
-            sha = parsed.sha;
+            const decoded = Buffer.from(parsed.content, 'base64').toString('utf-8');
+            const latestParsed = JSON.parse(decoded);
+            if (Array.isArray(latestParsed)) {
+              finalArray = transformLatest(latestParsed);
+            }
           } catch {}
         }
+      }
+    } else if (getRes.status !== 404) {
+      const errText = await getRes.text().catch(() => '');
+      return { success: false, statusCode: getRes.status, error: `GitHub GET data/files.json (${getRes.status}): ${errText}` };
+    }
 
-        const contentBase64 = Buffer.from(JSON.stringify(content, null, 2), 'utf-8').toString('base64');
-        const payload = JSON.stringify({
-          message: message || 'تحديث تلقائي لمكتبة مُذَكِّر',
-          content: contentBase64,
-          sha: sha || undefined,
-          branch: branch || undefined,
-        });
+    const contentBase64 = Buffer.from(JSON.stringify(finalArray, null, 2), 'utf-8').toString('base64');
+    const payload = {
+      message: message || 'تحديث تلقائي لمكتبة مُذَكِّر',
+      content: contentBase64,
+    };
+    if (sha) payload.sha = sha;
+    if (finalBranch) payload.branch = finalBranch;
 
-        const putOptions = {
-          hostname: 'api.github.com',
-          path: `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${filePath}`,
-          method: 'PUT',
-          headers: {
-            ...baseHeaders,
-            'Content-Type': 'application/json',
-            'Content-Length': Buffer.byteLength(payload),
-          },
-        };
-
-        const putReq = https.request(putOptions, (putRes) => {
-          let putData = '';
-          putRes.on('data', chunk => putData += chunk);
-          putRes.on('end', () => {
-            if (putRes.statusCode === 200 || putRes.statusCode === 201) {
-              resolve({ success: true, statusCode: putRes.statusCode });
-            } else {
-              resolve({ success: false, statusCode: putRes.statusCode, error: putData });
-            }
-          });
-        });
-
-        putReq.on('error', (err) => resolve({ success: false, error: err.message }));
-        putReq.write(payload);
-        putReq.end();
-      });
+    const putRes = await fetch(apiUrl, {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify(payload),
     });
 
-    getReq.on('error', (err) => resolve({ success: false, error: err.message }));
-    getReq.end();
-  });
+    if (putRes.ok) {
+      writeFilesData(finalArray);
+      return { success: true, statusCode: putRes.status };
+    }
+    const putErr = await putRes.text().catch(() => '');
+    return { success: false, statusCode: putRes.status, error: `GitHub PUT data/files.json (${putRes.status}): ${putErr}` };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
 }
 
 // ──────────────────────────────────────────────
@@ -587,16 +654,21 @@ const fileFilter = (req, file, cb) => {
   }
 };
 
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    cb(null, UPLOADS_DIR);
-  },
-  filename: (req, file, cb) => {
-    const ext = path.extname(file.originalname).toLowerCase();
-    const uniqueName = `${uuidv4()}${ext}`;
-    cb(null, uniqueName);
-  },
-});
+const storage = IS_VERCEL
+  ? multer.memoryStorage()
+  : multer.diskStorage({
+      destination: (req, file, cb) => {
+        try {
+          if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+        } catch {}
+        cb(null, UPLOADS_DIR);
+      },
+      filename: (req, file, cb) => {
+        const ext = path.extname(file.originalname).toLowerCase();
+        const uniqueName = `${uuidv4()}${ext}`;
+        cb(null, uniqueName);
+      },
+    });
 
 const upload = multer({
   storage,
@@ -611,11 +683,18 @@ const uploadMiddleware = (req, res, next) => {
   if (contentType.includes('application/json')) {
     return next();
   }
-  return upload.fields([
+  const runMulter = upload.fields([
     { name: 'htmlFile', maxCount: 1 },
     { name: 'pdfFile', maxCount: 1 },
     { name: 'file', maxCount: 1 },
-  ])(req, res, next);
+  ]);
+  return runMulter(req, res, (err) => {
+    if (err) {
+      console.error('Multer upload error:', err);
+      return res.status(400).json({ error: err.message || 'فشل معالجة الملف المرفوع' });
+    }
+    return next();
+  });
 };
 
 // ──────────────────────────────────────────────
@@ -1346,19 +1425,45 @@ app.post('/api/upload', requireAdmin, uploadMiddleware, async (req, res) => {
     const finalSpeakerImage = (speakerImage || speakerImageUrl || '').trim();
     const finalSpeakerBio = (speakerBio || '').trim();
 
-    // إذا تم رفع ملفات محلية عبر Multer
+    const ghCreds = extractGitHubCreds(req);
+
+    // إذا تم رفع ملفات عبر Multer (من القرص محلياً أو من الذاكرة إلى GitHub على Vercel)
     if (req.files) {
+      const handleUploadedFile = async (f) => {
+        const ext = path.extname(f.originalname || '').toLowerCase();
+        if (f.buffer) {
+          if (!ghCreds.token || !ghCreds.owner || !ghCreds.repo) {
+            throw new Error('رفع الملفات المباشر على Vercel يتطلب ضبط متغيرات GitHub (GITHUB_TOKEN, GITHUB_OWNER, GITHUB_REPO)');
+          }
+          const uniqueName = `${uuidv4()}${ext}`;
+          const isPdf = ext === '.pdf';
+          const repoPath = isPdf ? `public/pdfs/${uniqueName}` : `uploads/${uniqueName}`;
+          const upRes = await uploadFileToGitHub({
+            ...ghCreds,
+            repoPath,
+            base64Content: f.buffer.toString('base64'),
+            message: `رفع ملف: ${title.trim()} (${uniqueName})`,
+          });
+          if (!upRes.success) {
+            throw new Error(upRes.error || 'فشل رفع الملف إلى مستودع GitHub');
+          }
+          return { isPdf, value: isPdf ? `/pdfs/${uniqueName}` : uniqueName };
+        }
+        return { isPdf: ext === '.pdf', value: f.filename };
+      };
+
       if (req.files.htmlFile && req.files.htmlFile[0]) {
-        finalHtmlUrl = req.files.htmlFile[0].filename;
+        const uploaded = await handleUploadedFile(req.files.htmlFile[0]);
+        finalHtmlUrl = uploaded.value;
       }
       if (req.files.pdfFile && req.files.pdfFile[0]) {
-        finalPdfUrl = req.files.pdfFile[0].filename;
+        const uploaded = await handleUploadedFile(req.files.pdfFile[0]);
+        finalPdfUrl = uploaded.value;
       }
       if (req.files.file && req.files.file[0]) {
-        const f = req.files.file[0];
-        const ext = path.extname(f.originalname).toLowerCase();
-        if (ext === '.pdf') finalPdfUrl = f.filename;
-        else finalHtmlUrl = f.filename;
+        const uploaded = await handleUploadedFile(req.files.file[0]);
+        if (uploaded.isPdf) finalPdfUrl = uploaded.value;
+        else finalHtmlUrl = uploaded.value;
       }
     }
 
@@ -1396,14 +1501,20 @@ app.post('/api/upload', requireAdmin, uploadMiddleware, async (req, res) => {
     writeFilesData(files);
 
     // مزامنة تلقائية مع مستودع GitHub
-    const ghCreds = extractGitHubCreds(req);
     let ghSync = null;
     if (ghCreds.token && ghCreds.owner && ghCreds.repo) {
       ghSync = await syncFilesJsonToGitHub({
         ...ghCreds,
         content: files,
         message: `إضافة مادة: ${fileEntry.title}`,
+        transformLatest: (latest) => [fileEntry, ...latest.filter((item) => item.id !== fileEntry.id)],
       });
+      if (!ghSync.success && IS_VERCEL) {
+        return res.status(502).json({
+          error: ghSync.error || 'فشل تحديث ملف data/files.json في مستودع GitHub',
+          file: fileEntry,
+        });
+      }
     }
 
     res.status(201).json({
@@ -1415,7 +1526,7 @@ app.post('/api/upload', requireAdmin, uploadMiddleware, async (req, res) => {
     });
   } catch (err) {
     console.error('Upload handler error:', err);
-    res.status(500).json({ error: 'حدث خطأ أثناء معالجة إضافة المادة' });
+    res.status(500).json({ error: err.message || 'حدث خطأ أثناء معالجة إضافة المادة' });
   }
 });
 
@@ -1489,7 +1600,20 @@ app.put('/api/files/:id', requireAdmin, async (req, res) => {
         ...ghCreds,
         content: files,
         message: `تعديل مادة: ${current.title}`,
+        transformLatest: (latest) => {
+          const idx = latest.findIndex((f) => f.id === req.params.id);
+          if (idx === -1) return [current, ...latest];
+          const updated = [...latest];
+          updated[idx] = current;
+          return updated;
+        },
       });
+      if (!ghSync.success && IS_VERCEL) {
+        return res.status(502).json({
+          error: ghSync.error || 'فشل تحديث ملف data/files.json في مستودع GitHub',
+          file: current,
+        });
+      }
     }
 
     res.json({
@@ -1501,7 +1625,7 @@ app.put('/api/files/:id', requireAdmin, async (req, res) => {
     });
   } catch (err) {
     console.error('Update error:', err);
-    res.status(500).json({ error: 'حدث خطأ أثناء تحديث بيانات المادة' });
+    res.status(500).json({ error: err.message || 'حدث خطأ أثناء تحديث بيانات المادة' });
   }
 });
 
@@ -1520,20 +1644,22 @@ app.delete('/api/files/:id', requireAdmin, async (req, res) => {
 
     const [removed] = files.splice(index, 1);
 
-    // حذف الملفات المحلية إن كانت موجودة في uploads
-    [removed.htmlFile, removed.pdfFile, removed.filename].forEach((file) => {
-      if (file && !file.startsWith('http://') && !file.startsWith('https://')) {
-        try {
-          const safeName = path.basename(file);
-          const fullPath = path.join(UPLOADS_DIR, safeName);
-          if (fs.existsSync(fullPath)) {
-            fs.unlinkSync(fullPath);
+    // حذف الملفات المحلية إن كانت موجودة في uploads (خارج بيئة Vercel للقراءة فقط)
+    if (!IS_VERCEL) {
+      [removed.htmlFile, removed.pdfFile, removed.filename].forEach((file) => {
+        if (file && !file.startsWith('http://') && !file.startsWith('https://')) {
+          try {
+            const safeName = path.basename(file);
+            const fullPath = path.join(UPLOADS_DIR, safeName);
+            if (fs.existsSync(fullPath)) {
+              fs.unlinkSync(fullPath);
+            }
+          } catch (e) {
+            console.warn('Failed to unlink local file:', e.message);
           }
-        } catch (e) {
-          console.warn('Failed to unlink local file:', e.message);
         }
-      }
-    });
+      });
+    }
 
     writeFilesData(files);
 
@@ -1545,7 +1671,14 @@ app.delete('/api/files/:id', requireAdmin, async (req, res) => {
         ...ghCreds,
         content: files,
         message: `حذف مادة: ${removed.title}`,
+        transformLatest: (latest) => latest.filter((f) => f.id !== req.params.id),
       });
+      if (!ghSync.success && IS_VERCEL) {
+        return res.status(502).json({
+          error: ghSync.error || 'فشل تحديث ملف data/files.json في مستودع GitHub بعد الحذف',
+          file: removed,
+        });
+      }
     }
 
     res.json({
@@ -1557,7 +1690,7 @@ app.delete('/api/files/:id', requireAdmin, async (req, res) => {
     });
   } catch (err) {
     console.error('Delete error:', err);
-    res.status(500).json({ error: 'حدث خطأ أثناء حذف المادة' });
+    res.status(500).json({ error: err.message || 'حدث خطأ أثناء حذف المادة' });
   }
 });
 
