@@ -193,46 +193,103 @@ function getMaterialById(id) {
   return files.find((f) => f.id === id) || null;
 }
 
-/** قراءة بيانات إحصائيات الزوار الفعلية والدقيقة */
-function readStatsData() {
-  const zeroStats = {
-    totalVisitors: 0,
-    registeredUsers: 0,
-    totalReadingSeconds: 0,
-    pageViews: 0,
-    materialsReadCount: {},
-    dailyVisits: {},
-    recentSessions: []
+/** إعدادات Upstash Redis REST API للإحصائيات الدائمة على Vercel */
+const REDIS_REST_URL = (process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL || '').replace(/\/+$/, '');
+const REDIS_REST_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN || '';
+const STATS_REDIS_KEY = 'mudhakkir:analytics';
+
+function hasRedisConfig() {
+  return Boolean(REDIS_REST_URL && REDIS_REST_TOKEN);
+}
+
+function normalizeStats(parsed) {
+  const data = parsed && typeof parsed === 'object' ? parsed : {};
+  return {
+    totalVisitors: Number(data.totalVisitors) || 0,
+    registeredUsers: Number(data.registeredUsers) || 0,
+    totalReadingSeconds: Number(data.totalReadingSeconds) || 0,
+    pageViews: Number(data.pageViews) || 0,
+    materialsReadCount: (data.materialsReadCount && typeof data.materialsReadCount === 'object') ? data.materialsReadCount : {},
+    dailyVisits: (data.dailyVisits && typeof data.dailyVisits === 'object') ? data.dailyVisits : {},
+    recentSessions: Array.isArray(data.recentSessions) ? data.recentSessions : [],
+    knownVisitors: (data.knownVisitors && typeof data.knownVisitors === 'object') ? data.knownVisitors : {}
   };
+}
+
+/** قراءة بيانات إحصائيات الزوار (من Upstash Redis أو الملف المحلي) */
+function readStatsData() {
   try {
     if (!fs.existsSync(STATS_FILE)) {
-      return zeroStats;
+      return normalizeStats(null);
     }
     const raw = fs.readFileSync(STATS_FILE, 'utf-8');
-    const parsed = JSON.parse(raw);
-    return {
-      totalVisitors: parsed.totalVisitors || 0,
-      registeredUsers: parsed.registeredUsers || 0,
-      totalReadingSeconds: parsed.totalReadingSeconds || 0,
-      pageViews: parsed.pageViews || 0,
-      materialsReadCount: parsed.materialsReadCount || {},
-      dailyVisits: parsed.dailyVisits || {},
-      recentSessions: Array.isArray(parsed.recentSessions) ? parsed.recentSessions : []
-    };
+    return normalizeStats(JSON.parse(raw));
   } catch (err) {
-    console.error('Error reading stats:', err);
-    return zeroStats;
+    console.error('Error reading local stats:', err);
+    return normalizeStats(null);
   }
 }
 
-/** حفظ بيانات إحصائيات الزوار */
+/** حفظ بيانات إحصائيات الزوار محلياً */
 function writeStatsData(stats) {
   try {
     fs.writeFileSync(STATS_FILE, JSON.stringify(stats, null, 2), 'utf-8');
     return true;
   } catch (err) {
-    console.warn('Stats write error:', err.message);
+    console.warn('Local stats write error:', err.message);
     return false;
+  }
+}
+
+async function readStatsDataAsync() {
+  if (!hasRedisConfig()) {
+    return readStatsData();
+  }
+  try {
+    const res = await fetch(REDIS_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${REDIS_REST_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(['GET', STATS_REDIS_KEY])
+    });
+    if (!res.ok) {
+      throw new Error(`Redis GET failed: ${res.status}`);
+    }
+    const payload = await res.json();
+    if (!payload || payload.result === null || payload.result === undefined) {
+      return normalizeStats(null);
+    }
+    const parsed = typeof payload.result === 'string' ? JSON.parse(payload.result) : payload.result;
+    return normalizeStats(parsed);
+  } catch (err) {
+    console.error('Redis read stats error:', err.message);
+    return readStatsData();
+  }
+}
+
+async function writeStatsDataAsync(stats) {
+  const normalized = normalizeStats(stats);
+  if (!hasRedisConfig()) {
+    return writeStatsData(normalized);
+  }
+  try {
+    const res = await fetch(REDIS_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${REDIS_REST_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(['SET', STATS_REDIS_KEY, JSON.stringify(normalized)])
+    });
+    if (!res.ok) {
+      throw new Error(`Redis SET failed: ${res.status}`);
+    }
+    return true;
+  } catch (err) {
+    console.error('Redis write stats error:', err.message);
+    return writeStatsData(normalized);
   }
 }
 
@@ -560,20 +617,10 @@ app.get('/api/export-data', (req, res) => {
  * GET /api/home
  * بيانات الصفحة الرئيسية: الإحصاءات، المجالات، أحدث الإضافات، والسلاسل
  */
-app.get('/api/home', (req, res) => {
+app.get('/api/home', async (req, res) => {
   try {
     const files = getAllMaterials();
-    const stats = readStatsData();
-
-    // تسجيل زيادة في الزيارات وعدد الصفحات
-    stats.pageViews = (stats.pageViews || 0) + 1;
-    if (req.query.visit === '1') {
-      stats.totalVisitors = (stats.totalVisitors || 0) + 1;
-      const today = new Date().toISOString().slice(0, 10);
-      stats.dailyVisits = stats.dailyVisits || {};
-      stats.dailyVisits[today] = (stats.dailyVisits[today] || 0) + 1;
-    }
-    writeStatsData(stats);
+    const stats = await readStatsDataAsync();
 
     const categoriesMap = {};
     const speakersSet = new Set();
@@ -621,22 +668,37 @@ app.get('/api/home', (req, res) => {
 
 /**
  * POST /api/stats/track
- * تسجيل حركة الزوار، وقت القراءة، وقراءة المواد
+ * تسجيل حركة الزوار، تصفح الصفحات، وقت القراءة، وقراءة المواد
  */
-app.post('/api/stats/track', (req, res) => {
+app.post('/api/stats/track', async (req, res) => {
   try {
-    const { type, durationSeconds, itemId, itemTitle, path: pagePath } = req.body || {};
-    const stats = readStatsData();
+    const { type, durationSeconds, itemId, itemTitle, path: pagePath, visitorId, isNewVisitor } = req.body || {};
+    const stats = await readStatsDataAsync();
 
-    if (type === 'visit') {
-      stats.totalVisitors = (stats.totalVisitors || 0) + 1;
-      const today = new Date().toISOString().slice(0, 10);
-      stats.dailyVisits = stats.dailyVisits || {};
-      stats.dailyVisits[today] = (stats.dailyVisits[today] || 0) + 1;
+    if (type === 'pageview' || type === 'visit') {
+      stats.pageViews = (stats.pageViews || 0) + 1;
+
+      const cleanVisitorId = typeof visitorId === 'string' ? visitorId.trim().slice(0, 80) : '';
+      const isUniqueNew = Boolean(isNewVisitor) || (cleanVisitorId && !stats.knownVisitors[cleanVisitorId]);
+
+      if (type === 'visit' || isUniqueNew) {
+        stats.totalVisitors = (stats.totalVisitors || 0) + 1;
+        const today = new Date().toISOString().slice(0, 10);
+        stats.dailyVisits = stats.dailyVisits || {};
+        stats.dailyVisits[today] = (stats.dailyVisits[today] || 0) + 1;
+      }
+
+      if (cleanVisitorId) {
+        const keys = Object.keys(stats.knownVisitors);
+        if (keys.length > 5000) {
+          delete stats.knownVisitors[keys[0]];
+        }
+        stats.knownVisitors[cleanVisitorId] = true;
+      }
     }
 
-    if (type === 'heartbeat' && typeof durationSeconds === 'number' && durationSeconds > 0 && durationSeconds <= 300) {
-      stats.totalReadingSeconds = (stats.totalReadingSeconds || 0) + durationSeconds;
+    if ((type === 'heartbeat' || type === 'session_end') && typeof durationSeconds === 'number' && durationSeconds > 0 && durationSeconds <= 600) {
+      stats.totalReadingSeconds = (stats.totalReadingSeconds || 0) + Math.round(durationSeconds);
     }
 
     if (type === 'register') {
@@ -652,11 +714,11 @@ app.post('/api/stats/track', (req, res) => {
       if (itemTitle) stats.materialsReadCount[itemId].title = itemTitle;
     }
 
-    if (type === 'session_end' || type === 'read_item') {
+    if (type === 'read_item' || (type === 'session_end' && typeof durationSeconds === 'number' && durationSeconds >= 10)) {
       stats.recentSessions = stats.recentSessions || [];
       stats.recentSessions.unshift({
         date: new Date().toISOString(),
-        durationSeconds: durationSeconds || 60,
+        durationSeconds: Math.round(durationSeconds || 60),
         page: itemTitle || pagePath || 'تصفح عام',
         type: type === 'read_item' ? 'مطالعة مادة' : 'جلسة تصفح'
       });
@@ -665,8 +727,8 @@ app.post('/api/stats/track', (req, res) => {
       }
     }
 
-    writeStatsData(stats);
-    res.json({ success: true, totalVisitors: stats.totalVisitors });
+    await writeStatsDataAsync(stats);
+    res.json({ success: true, totalVisitors: stats.totalVisitors, pageViews: stats.pageViews });
   } catch (err) {
     res.status(500).json({ error: 'Failed to record tracking' });
   }
@@ -676,9 +738,9 @@ app.post('/api/stats/track', (req, res) => {
  * GET /api/stats/admin
  * جلب تفاصيل إحصائية الزوار الشاملة للوحة التحكم
  */
-app.get('/api/stats/admin', requireAdmin, (req, res) => {
+app.get('/api/stats/admin', requireAdmin, async (req, res) => {
   try {
-    const stats = readStatsData();
+    const stats = await readStatsDataAsync();
 
     const topMaterials = Object.keys(stats.materialsReadCount || {}).map((id) => ({
       id,
@@ -710,18 +772,10 @@ app.get('/api/stats/admin', requireAdmin, (req, res) => {
  * POST /api/stats/reset
  * تصفير الإحصائيات وبدء الرصد الفعلي من الصفر للمدير
  */
-app.post('/api/stats/reset', requireAdmin, (req, res) => {
+app.post('/api/stats/reset', requireAdmin, async (req, res) => {
   try {
-    const cleanStats = {
-      totalVisitors: 0,
-      registeredUsers: 0,
-      totalReadingSeconds: 0,
-      pageViews: 0,
-      materialsReadCount: {},
-      dailyVisits: {},
-      recentSessions: []
-    };
-    writeStatsData(cleanStats);
+    const cleanStats = normalizeStats(null);
+    await writeStatsDataAsync(cleanStats);
     res.json({ success: true, message: 'تم تصفير الإحصائيات بنجاح وبدء العد الفعلي الدقيق' });
   } catch (err) {
     res.status(500).json({ error: 'تعذر تصفير الإحصائيات' });

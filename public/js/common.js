@@ -424,6 +424,24 @@ function toggleSaveItem(id, title, btn) {
     }
 }
 
+const VISITOR_ID_KEY = 'mudhakkir_visitor_id';
+
+function getMudhakkirVisitorMeta() {
+    let visitorId = '';
+    let isNewVisitor = false;
+    try {
+        visitorId = localStorage.getItem(VISITOR_ID_KEY) || '';
+        if (!visitorId) {
+            visitorId = 'v_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 10);
+            localStorage.setItem(VISITOR_ID_KEY, visitorId);
+            isNewVisitor = true;
+        }
+    } catch {
+        visitorId = 'v_anon';
+    }
+    return { visitorId, isNewVisitor };
+}
+
 function recordReadHistory(itemId, title) {
     try {
         let history = JSON.parse(localStorage.getItem(READING_HISTORY_KEY) || '[]');
@@ -436,15 +454,20 @@ function recordReadHistory(itemId, title) {
         if (history.length > 50) history = history.slice(0, 50);
         localStorage.setItem(READING_HISTORY_KEY, JSON.stringify(history));
 
+        window.__mudhakkirCurrentItem = { id: itemId, title: title || 'مادة علمية' };
+        const { visitorId } = getMudhakkirVisitorMeta();
+
         // تسجيل قراءة المادة لإحصائية الزوار لدى المدير
         fetch('/api/stats/track', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
+            keepalive: true,
             body: JSON.stringify({
                 type: 'read_item',
                 itemId,
                 itemTitle: title,
-                durationSeconds: 60
+                visitorId,
+                path: window.location.pathname
             })
         }).catch(() => {});
     } catch {
@@ -533,16 +556,25 @@ function getNextStudyRank(totalMinutes) {
 }
 
 let sessionSeconds = 0;
+let unsentReadingSeconds = 0;
 let currentRankId = null;
 
 function initStudyTimeTracker() {
-    // 1. تسجيل زيارة عامة للموقع إن لم تُسجل في هذه الجلسة
-    if (!sessionStorage.getItem('mudhakkir_visit_recorded')) {
-        sessionStorage.setItem('mudhakkir_visit_recorded', '1');
+    const isAdminPage = window.location.pathname.includes('admin');
+
+    // 1. تسجيل كل تصفح صفحة عامة فوراً مع معرّف زائر فريد في localStorage
+    if (!isAdminPage) {
+        const { visitorId, isNewVisitor } = getMudhakkirVisitorMeta();
         fetch('/api/stats/track', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ type: 'visit', path: window.location.pathname })
+            keepalive: true,
+            body: JSON.stringify({
+                type: 'pageview',
+                visitorId,
+                isNewVisitor,
+                path: window.location.pathname
+            })
         }).catch(() => {});
     }
 
@@ -574,6 +606,7 @@ function initStudyTimeTracker() {
     setInterval(() => {
         if (document.hidden) return;
         sessionSeconds++;
+        unsentReadingSeconds++;
         totalSeconds++;
         localStorage.setItem(STUDY_SECONDS_KEY, totalSeconds);
 
@@ -588,16 +621,49 @@ function initStudyTimeTracker() {
         updateTrackerUI(sessionSeconds, totalSeconds, rank);
     }, 1000);
 
-    // 5. إرسال نبضة مزامنة دورية للخادم كل 30 ثانية لتسجيل وقت القراءة العام للمدير
+    function flushReadingTime(useBeacon) {
+        if (isAdminPage || unsentReadingSeconds <= 0) return;
+        const durationToSend = Math.min(unsentReadingSeconds, 600);
+        unsentReadingSeconds = 0;
+
+        const activeItem = window.__mudhakkirCurrentItem || null;
+        const payload = JSON.stringify({
+            type: useBeacon ? 'session_end' : 'heartbeat',
+            durationSeconds: durationToSend,
+            itemId: activeItem ? activeItem.id : undefined,
+            itemTitle: activeItem ? activeItem.title : undefined,
+            path: window.location.pathname
+        });
+
+        if (useBeacon && navigator.sendBeacon) {
+            const blob = new Blob([payload], { type: 'application/json' });
+            navigator.sendBeacon('/api/stats/track', blob);
+            return;
+        }
+
+        fetch('/api/stats/track', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            keepalive: true,
+            body: payload
+        }).catch(() => {});
+    }
+
+    // 5. إرسال تحديث وقت القراءة الفعلي كل 30 ثانية وعند مغادرة الصفحة عبر sendBeacon
     setInterval(() => {
-        if (!document.hidden && sessionSeconds > 0) {
-            fetch('/api/stats/track', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ type: 'heartbeat', durationSeconds: 30 })
-            }).catch(() => {});
+        if (!document.hidden && unsentReadingSeconds > 0) {
+            flushReadingTime(false);
         }
     }, 30000);
+
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') {
+            flushReadingTime(true);
+        }
+    });
+    window.addEventListener('pagehide', () => {
+        flushReadingTime(true);
+    });
 }
 
 function updateTrackerUI(sessionSec, totalSec, rank) {
