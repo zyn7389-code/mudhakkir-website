@@ -522,9 +522,32 @@ function initProfessionalReader(item, isInteractiveHtml) {
     const btnCloseToc = document.getElementById('btn-close-toc');
     const fontValEl = document.getElementById('reader-font-val');
     const btnLineHeight = document.getElementById('btn-line-height');
-    const quoteTools = typeof window.initMudhakkirQuoteTools === 'function'
-        ? window.initMudhakkirQuoteTools(item)
-        : null;
+    const btnTbSaved = document.getElementById('btn-tb-saved');
+    const readerToolbar = document.getElementById('reader-toolbar');
+    const btnTbToggle = document.getElementById('btn-reader-tb-toggle');
+
+    if (btnTbSaved) {
+        btnTbSaved.textContent = isItemSaved(item.id) ? '⭐ محفوظة في مكتبتي' : '🤍 حفظ في محفوظاتي';
+        btnTbSaved.addEventListener('click', () => {
+            toggleSaveItem(item.id, item.title, btnTbSaved);
+        });
+    }
+
+    if (readerToolbar && btnTbToggle) {
+        const TB_COLLAPSE_KEY = 'mudhakkir_reader_tb_collapsed';
+        function applyToolbarCollapseState(collapsed) {
+            readerToolbar.classList.toggle('is-collapsed', collapsed);
+            btnTbToggle.setAttribute('aria-expanded', String(!collapsed));
+            btnTbToggle.textContent = collapsed ? '⚙️ أدوات القراءة' : '✕ إخفاء الأدوات';
+        }
+        let isCollapsed = localStorage.getItem(TB_COLLAPSE_KEY) === '1';
+        applyToolbarCollapseState(isCollapsed);
+        btnTbToggle.addEventListener('click', () => {
+            isCollapsed = !isCollapsed;
+            localStorage.setItem(TB_COLLAPSE_KEY, isCollapsed ? '1' : '0');
+            applyToolbarCollapseState(isCollapsed);
+        });
+    }
 
     function saveAndApplyPrefs() {
         localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
@@ -717,9 +740,6 @@ function initProfessionalReader(item, isInteractiveHtml) {
             } else {
                 buildPageFallbackToc();
             }
-
-            // تفعيل أدوات التحديد والاقتباس والتظليل داخل القارئ التفاعلي
-            if (quoteTools) quoteTools.bindIframeDoc(doc);
         } catch {
             buildPageFallbackToc();
         }

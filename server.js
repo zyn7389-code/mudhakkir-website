@@ -738,14 +738,23 @@ app.get('/api/export-data', (req, res) => {
   res.send(JSON.stringify(files, null, 2));
 });
 
+/** إرفاق عدد القراءات الفعلي من إحصائيات Redis/المحلي لكل مادة */
+function attachReadCounts(filesList, stats) {
+  const counts = (stats && stats.materialsReadCount) || {};
+  return (filesList || []).map((f) => ({
+    ...f,
+    readCount: Number((counts[f.id] && counts[f.id].views) || 0),
+  }));
+}
+
 /**
  * GET /api/home
  * بيانات الصفحة الرئيسية: الإحصاءات، المجالات، أحدث الإضافات، والسلاسل
  */
 app.get('/api/home', async (req, res) => {
   try {
-    const files = getAllMaterials();
     const stats = await readStatsDataAsync();
+    const files = attachReadCounts(getAllMaterials(), stats);
 
     const categoriesMap = {};
     const speakersSet = new Set();
@@ -911,10 +920,10 @@ app.post('/api/stats/reset', requireAdmin, async (req, res) => {
  * GET /api/files
  * جلب قائمة جميع الملفات مع دعم البحث والفلترة
  */
-app.get('/api/files', (req, res) => {
+app.get('/api/files', async (req, res) => {
   try {
     let files = getAllMaterials();
-    const { category, speaker, type, format, q } = req.query;
+    const { category, speaker, type, format, q, sort } = req.query;
 
     if (category && category !== 'all') {
       files = files.filter((f) => f.category === category);
@@ -940,7 +949,14 @@ app.get('/api/files', (req, res) => {
       );
     }
 
-    files.sort((a, b) => new Date(b.uploadDate) - new Date(a.uploadDate));
+    const stats = await readStatsDataAsync();
+    files = attachReadCounts(files, stats);
+
+    if (sort === 'popular') {
+      files.sort((a, b) => (b.readCount - a.readCount) || (new Date(b.uploadDate) - new Date(a.uploadDate)));
+    } else {
+      files.sort((a, b) => new Date(b.uploadDate) - new Date(a.uploadDate));
+    }
     res.json(files);
   } catch (err) {
     console.error('Files API error:', err);
@@ -1008,13 +1024,15 @@ app.get('/api/categories', (req, res) => {
  * GET /api/files/:id
  * جلب معلومات مادة واحدة بالمعرّف
  */
-app.get('/api/files/:id', (req, res) => {
+app.get('/api/files/:id', async (req, res) => {
   try {
     const file = getMaterialById(req.params.id);
     if (!file) {
       return res.status(404).json({ error: 'المادة غير موجودة' });
     }
-    res.json(file);
+    const stats = await readStatsDataAsync();
+    const [enriched] = attachReadCounts([file], stats);
+    res.json(enriched);
   } catch (err) {
     res.status(500).json({ error: 'تعذر جلب المادة المطلوبة' });
   }

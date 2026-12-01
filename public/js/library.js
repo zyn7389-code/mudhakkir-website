@@ -98,10 +98,12 @@ async function fetchLibraryItems() {
 function renderFilteredItems() {
     libraryGrid.innerHTML = '';
 
-    let itemsToDisplay = allLoadedItems;
-    if (activeTab === 'saved') {
+    let itemsToDisplay = [...allLoadedItems];
+    if (activeTab === 'popular') {
+        itemsToDisplay.sort((a, b) => (Number(b.readCount || 0) - Number(a.readCount || 0)) || (new Date(b.uploadDate) - new Date(a.uploadDate)));
+    } else if (activeTab === 'saved') {
         const savedIds = getSavedItemIds();
-        itemsToDisplay = allLoadedItems.filter(item => savedIds.includes(item.id));
+        itemsToDisplay = itemsToDisplay.filter(item => savedIds.includes(item.id));
     }
 
     resultsCountText.textContent = `تم العثور على ${toArabicNumerals(itemsToDisplay.length)} مادة علمية`;
@@ -166,6 +168,7 @@ function createLibraryCard(item) {
             </h3>
             <div class="item-badges">
                 <span class="badge-tag">📅 ${dateStr}</span>
+                <span class="badge-tag" title="عدد القراءات">👁️ ${toArabicNumerals(item.readCount || 0)} قراءة</span>
             </div>
             <p class="item-desc">${escapeHtml(description)}</p>
         </div>
@@ -226,17 +229,31 @@ function setupEventListeners() {
 
     resetBtn.addEventListener('click', resetAllFilters);
 
+    const tabPopular = document.getElementById('tab-popular');
+
     tabAll.addEventListener('click', () => {
         activeTab = 'all';
         tabAll.classList.add('active');
+        if (tabPopular) tabPopular.classList.remove('active');
         tabSaved.classList.remove('active');
         renderFilteredItems();
     });
+
+    if (tabPopular) {
+        tabPopular.addEventListener('click', () => {
+            activeTab = 'popular';
+            tabPopular.classList.add('active');
+            tabAll.classList.remove('active');
+            tabSaved.classList.remove('active');
+            renderFilteredItems();
+        });
+    }
 
     tabSaved.addEventListener('click', () => {
         activeTab = 'saved';
         tabSaved.classList.add('active');
         tabAll.classList.remove('active');
+        if (tabPopular) tabPopular.classList.remove('active');
         renderFilteredItems();
     });
 }
@@ -249,6 +266,8 @@ function resetAllFilters() {
     filterFormat.value = 'all';
     activeTab = 'all';
     tabAll.classList.add('active');
+    const tabPopular = document.getElementById('tab-popular');
+    if (tabPopular) tabPopular.classList.remove('active');
     tabSaved.classList.remove('active');
     fetchLibraryItems();
 }

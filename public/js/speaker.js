@@ -88,6 +88,7 @@ async function loadSpeakerItems(name) {
                     <div class="item-meta-row">
                         <span class="badge-tag">🔖 ${escapeHtml(type)}</span>
                         <span class="badge-tag">📅 ${dateStr}</span>
+                        <span class="badge-tag" title="عدد القراءات">👁️ ${toArabicNumerals(item.readCount || 0)} قراءة</span>
                     </div>
                     <h3 class="item-title">
                         <a href="item.html?id=${item.id}" style="color: inherit;">${escapeHtml(item.title)}</a>

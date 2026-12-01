@@ -45,10 +45,6 @@
                 <a href="https://t.me/zain050" target="_blank" rel="noopener noreferrer" class="nav-link">قناة التليجرام</a>
             </nav>
             <div class="header-actions">
-                <button type="button" class="user-btn btn-global-quotes" id="btn-global-quotes" title="اقتباساتي وتظليلاتي المحفوظة">
-                    <span class="user-icon">🔖</span>
-                    <span class="user-label">اقتباساتي</span>
-                </button>
                 <button class="user-btn" id="user-menu-btn" title="حسابي">
                     <span class="user-icon">👤</span>
                     <span class="user-label" id="user-btn-label">دخول / حساب</span>
@@ -123,6 +119,7 @@
                 <span id="results-count-text">جاري البحث في المكتبة...</span>
                 <div class="tab-filters">
                     <button class="tab-btn active" id="tab-all">جميع المواد</button>
+                    <button class="tab-btn" id="tab-popular">🔥 الأكثر قراءة</button>
                     <button class="tab-btn" id="tab-saved">⭐ مكتبتي المحفوظة</button>
                 </div>
             </div>
@@ -201,7 +198,6 @@
                         </div>
                     </div>
                     <div class="profile-actions" style="display: flex; flex-direction: column; gap: 8px;">
-                        <button type="button" class="btn btn-outline btn-block btn-open-saved-quotes">🔖 اقتباساتي وتظليلاتي</button>
                         <a href="library.html?view=saved" class="btn btn-outline btn-block">📚 مكتبتي المحفوظة</a>
                         <button class="btn btn-danger btn-block" id="user-logout-btn">تسجيل الخروج</button>
                     </div>
@@ -214,7 +210,6 @@
     <div class="toast-container" id="toast-container"></div>
 
     <script src="js/common.js"></script>
-    <script src="js/reader-tools.js"></script>
     <script src="js/library.js"></script>
 </body>
 </html>
