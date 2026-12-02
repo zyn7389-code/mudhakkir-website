@@ -64,6 +64,7 @@ const editSource = document.getElementById('edit-source');
 const editDesc = document.getElementById('edit-desc');
 const editPdfUrl = document.getElementById('edit-pdf-url');
 const editHtmlUrl = document.getElementById('edit-html-url');
+const editHtmlFile = document.getElementById('edit-html-file');
 const editCoverUrl = document.getElementById('edit-cover-url');
 const editSpeakerImageUrl = document.getElementById('edit-speaker-image-url');
 const editSpeakerBio = document.getElementById('edit-speaker-bio');
@@ -81,6 +82,7 @@ document.addEventListener('DOMContentLoaded', () => {
     setupEditModal();
     setupExportButton();
     initGitHubSyncUI();
+    setupSpeakerPhotoAutoFetch();
 
     const btnRefreshStats = document.getElementById('btn-refresh-stats');
     if (btnRefreshStats) {
@@ -823,6 +825,7 @@ function setupEditModal() {
             const adminHeaders = getAdminAuthHeaders();
             const ghHeaders = getGitHubHeaders();
 
+            const newHtmlFile = editHtmlFile && editHtmlFile.files ? editHtmlFile.files[0] : null;
             const payload = {
                 title: editTitle.value.trim(),
                 speaker: editSpeaker.value.trim(),
@@ -839,15 +842,32 @@ function setupEditModal() {
             };
 
             try {
-                const res = await fetch(`/api/files/${id}`, {
-                    method: 'PUT',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        ...getAdminAuthHeaders(),
-                        ...ghHeaders
-                    },
-                    body: JSON.stringify(payload)
-                });
+                let fetchOptions;
+                if (newHtmlFile) {
+                    const formData = new FormData();
+                    Object.entries(payload).forEach(([k, v]) => formData.append(k, v));
+                    formData.append('htmlFile', newHtmlFile);
+                    fetchOptions = {
+                        method: 'PUT',
+                        headers: {
+                            ...getAdminAuthHeaders(),
+                            ...ghHeaders
+                        },
+                        body: formData
+                    };
+                } else {
+                    fetchOptions = {
+                        method: 'PUT',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            ...getAdminAuthHeaders(),
+                            ...ghHeaders
+                        },
+                        body: JSON.stringify(payload)
+                    };
+                }
+
+                const res = await fetch(`/api/files/${id}`, fetchOptions);
 
                 const data = await res.json().catch(() => ({}));
                 if (res.ok) {
@@ -878,12 +898,102 @@ window.openEditModal = function(id) {
     editDesc.value = item.description || '';
     if (editPdfUrl) editPdfUrl.value = item.pdfUrl || item.pdfFile || '';
     if (editHtmlUrl) editHtmlUrl.value = item.htmlUrl || item.htmlFile || '';
+    if (editHtmlFile) editHtmlFile.value = '';
     if (editCoverUrl) editCoverUrl.value = item.coverImage || '';
-    if (editSpeakerImageUrl) editSpeakerImageUrl.value = item.speakerImage || '';
+    if (editSpeakerImageUrl) {
+        editSpeakerImageUrl.value = item.speakerImage || '';
+        editSpeakerImageUrl.dataset.autoFilled = '';
+    }
     if (editSpeakerBio) editSpeakerBio.value = item.speakerBio || '';
+    updateSpeakerPreviewEl(document.getElementById('edit-speaker-photo-preview'), item.speakerImage || '');
 
     editModal.classList.remove('hidden');
 };
+
+// === جلب صورة المقدّم تلقائياً ومعاينتها ===
+function updateSpeakerPreviewEl(previewEl, rawUrl) {
+    if (!previewEl) return;
+    const trimmed = (rawUrl || '').trim();
+    if (!trimmed) {
+        previewEl.classList.add('hidden');
+        previewEl.removeAttribute('src');
+        return;
+    }
+    const resolved = typeof resolveImageUrl === 'function' ? resolveImageUrl(trimmed, 'speaker') : trimmed;
+    previewEl.src = resolved || trimmed;
+    previewEl.classList.remove('hidden');
+    previewEl.onerror = () => previewEl.classList.add('hidden');
+}
+
+function setupSpeakerPhotoAutoFetch() {
+    const bindPair = ({ nameInput, urlInput, fetchBtn, previewEl }) => {
+        if (!nameInput || !urlInput) return;
+        let debounceTimer = null;
+
+        const runLookup = async (forceToast) => {
+            const name = nameInput.value.trim();
+            if (name.length < 2) {
+                if (forceToast) showToast('اكتب اسم المقدّم أولاً للبحث عن صورته', 'info');
+                return;
+            }
+            if (!forceToast && urlInput.value.trim() && urlInput.dataset.autoFilled !== '1') {
+                return;
+            }
+            if (fetchBtn) {
+                fetchBtn.disabled = true;
+                fetchBtn.dataset.origText = fetchBtn.textContent;
+                fetchBtn.textContent = 'جاري البحث...';
+            }
+            try {
+                const res = await fetch(`/api/speaker-photo?name=${encodeURIComponent(name)}`);
+                const data = await res.json().catch(() => ({}));
+                if (data && data.found && data.photoUrl) {
+                    urlInput.value = data.photoUrl;
+                    urlInput.dataset.autoFilled = '1';
+                    updateSpeakerPreviewEl(previewEl, data.photoUrl);
+                    if (forceToast) showToast('تم جلب صورة المقدّم تلقائياً ✅', 'success');
+                } else if (forceToast) {
+                    showToast('لم يُعثر على صورة تلقائية لهذا الاسم، يمكنك لصق الرابط يدوياً', 'info');
+                }
+            } catch {
+                if (forceToast) showToast('تعذر الاتصال بخدمة جلب الصورة', 'error');
+            } finally {
+                if (fetchBtn) {
+                    fetchBtn.disabled = false;
+                    if (fetchBtn.dataset.origText) fetchBtn.textContent = fetchBtn.dataset.origText;
+                }
+            }
+        };
+
+        nameInput.addEventListener('input', () => {
+            clearTimeout(debounceTimer);
+            debounceTimer = setTimeout(() => runLookup(false), 1000);
+        });
+
+        urlInput.addEventListener('input', () => {
+            urlInput.dataset.autoFilled = '';
+            updateSpeakerPreviewEl(previewEl, urlInput.value);
+        });
+
+        if (fetchBtn) {
+            fetchBtn.addEventListener('click', () => runLookup(true));
+        }
+    };
+
+    bindPair({
+        nameInput: document.getElementById('file-speaker'),
+        urlInput: fileSpeakerImageInput,
+        fetchBtn: document.getElementById('btn-fetch-speaker-photo'),
+        previewEl: document.getElementById('speaker-photo-preview')
+    });
+
+    bindPair({
+        nameInput: editSpeaker,
+        urlInput: editSpeakerImageUrl,
+        fetchBtn: document.getElementById('btn-edit-fetch-speaker-photo'),
+        previewEl: document.getElementById('edit-speaker-photo-preview')
+    });
+}
 
 // === حذف مادة ===
 window.deleteMaterial = async function(id, title) {

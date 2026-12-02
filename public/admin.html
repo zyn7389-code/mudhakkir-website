@@ -278,8 +278,12 @@
                         </div>
                         <div class="form-group">
                             <label for="file-speaker-image">رابط صورة المقدِّم (Google Drive أو رابط مباشر)</label>
-                            <input type="url" id="file-speaker-image" class="form-input" placeholder="https://drive.google.com/file/d/... أو رابط صورة المقدّم">
-                            <small class="form-hint">تظهر بجانب اسم المقدّم كحساب متكامل وتُعرض في صفحته الشخصية</small>
+                            <div style="display: flex; gap: 8px; align-items: center;">
+                                <img id="speaker-photo-preview" src="assets/default-speaker.svg" alt="معاينة صورة المقدّم" class="hidden" style="width: 38px; height: 38px; border-radius: 50%; object-fit: cover; border: 1.5px solid var(--gold); flex-shrink: 0;">
+                                <input type="url" id="file-speaker-image" class="form-input" placeholder="https://drive.google.com/file/d/... أو رابط صورة المقدّم" style="flex: 1;">
+                                <button type="button" id="btn-fetch-speaker-photo" class="btn btn-outline btn-sm" title="جلب صورة المقدّم تلقائياً" style="white-space: nowrap;">🔍 جلب الصورة تلقائيًا</button>
+                            </div>
+                            <small class="form-hint">تُجلب تلقائياً عند كتابة الاسم أو بالضغط على الزر، مع إمكانية التعديل أو المسح يدوياً.</small>
                         </div>
                     </div>
 
@@ -403,6 +407,8 @@
                     <div class="form-group">
                         <label>رابط الملف التفاعلي HTML (اختياري)</label>
                         <input type="url" id="edit-html-url" class="form-input" placeholder="https://drive.google.com/file/d/... أو رابط ويب">
+                        <input type="file" id="edit-html-file" class="form-input" accept=".html,.htm" style="margin-top: 6px; padding: 6px; font-size: 0.84rem;">
+                        <small class="form-hint">💡 اختر ملف HTML جديد من جهازك لاستبدال الملف التفاعلي الحالي مع الحفاظ على معرف المادة وعدّاد قراءاتها.</small>
                     </div>
                 </div>
                 <div class="form-group">
@@ -416,7 +422,11 @@
                     </div>
                     <div class="form-group">
                         <label>رابط صورة المقدّم (Google Drive أو مباشر)</label>
-                        <input type="url" id="edit-speaker-image-url" class="form-input" placeholder="https://drive.google.com/file/d/... أو رابط صورة المقدّم">
+                        <div style="display: flex; gap: 8px; align-items: center;">
+                            <img id="edit-speaker-photo-preview" src="assets/default-speaker.svg" alt="معاينة صورة المقدّم" class="hidden" style="width: 36px; height: 36px; border-radius: 50%; object-fit: cover; border: 1.5px solid var(--gold); flex-shrink: 0;">
+                            <input type="url" id="edit-speaker-image-url" class="form-input" placeholder="https://drive.google.com/file/d/... أو رابط صورة المقدّم" style="flex: 1;">
+                            <button type="button" id="btn-edit-fetch-speaker-photo" class="btn btn-outline btn-sm" title="جلب صورة المقدّم تلقائياً" style="white-space: nowrap;">🔍 جلب</button>
+                        </div>
                     </div>
                 </div>
                 <div class="form-group">

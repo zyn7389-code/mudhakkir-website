@@ -99,7 +99,7 @@ function resolveItemCover(item) {
         const drive = parseGoogleDriveUrl(pdfTarget);
         if (drive && drive.fileId) {
             // Google Drive thumbnail endpoint يُرجع الصفحة الأولى من ملف PDF كصورة فائقة الدقة والسرعة
-            return `https://drive.google.com/thumbnail?id=${drive.fileId}&sz=w800`;
+            return `https://drive.google.com/thumbnail?id=${drive.fileId}&sz=w1000`;
         }
     }
 
@@ -108,7 +108,7 @@ function resolveItemCover(item) {
     if (htmlTarget && typeof htmlTarget === 'string') {
         const drive = parseGoogleDriveUrl(htmlTarget);
         if (drive && drive.fileId) {
-            return `https://drive.google.com/thumbnail?id=${drive.fileId}&sz=w800`;
+            return `https://drive.google.com/thumbnail?id=${drive.fileId}&sz=w1000`;
         }
     }
 

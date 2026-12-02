@@ -1941,7 +1941,8 @@ img {
     position: relative;
     width: calc(100% + 48px);
     margin: -24px -24px 16px -24px;
-    height: 200px;
+    aspect-ratio: 3 / 4;
+    height: auto;
     overflow: hidden;
     border-radius: var(--radius) var(--radius) 0 0;
     background: linear-gradient(135deg, #32071d 0%, #4A0E2E 50%, #1f0512 100%);
@@ -2024,7 +2025,7 @@ img {
     box-shadow: 0 6px 24px rgba(0,0,0,0.4);
     border: 2px solid var(--border);
     background: #2b0c1b;
-    aspect-ratio: 16 / 11;
+    aspect-ratio: 3 / 4;
 }
 
 .item-cover-aside img {
