@@ -109,20 +109,17 @@ function resolveImageUrl(url, fallbackType = 'cover') {
 function resolveItemCover(item) {
     if (!item) return 'assets/default-cover.svg';
 
-    // 1. غلاف مخصص
-    if (item.coverImage && typeof item.coverImage === 'string' && item.coverImage.trim()) {
-        return resolveImageUrl(item.coverImage, 'cover');
+    // 1. غلاف مخصص (يدعم coverImage أو coverUrl ويحوّل روابط Google Drive تلقائياً)
+    const customCover = (item.coverImage && typeof item.coverImage === 'string' && item.coverImage.trim())
+        ? item.coverImage.trim()
+        : ((item.coverUrl && typeof item.coverUrl === 'string' && item.coverUrl.trim()) ? item.coverUrl.trim() : '');
+    if (customCover) {
+        return resolveImageUrl(customCover, 'cover');
     }
 
     // 2. الصفحة الأولى من ملف PDF (وهي الغلاف المصمم الجاهز في تفريغات المحاضرات والكتب)
-    const pdfTarget = item.pdfUrl || item.pdfFile || (item.type === 'pdf' ? item.filename : null);
-    if (pdfTarget && typeof pdfTarget === 'string') {
-        const drive = parseGoogleDriveUrl(pdfTarget);
-        if (drive && drive.fileId) {
-            // Google Drive thumbnail endpoint يُرجع الصفحة الأولى من ملف PDF كصورة فائقة الدقة والسرعة
-            return `https://drive.google.com/thumbnail?id=${drive.fileId}&sz=w1000`;
-        }
-    }
+    const pdfFallback = resolvePdfCoverFallback(item);
+    if (pdfFallback) return pdfFallback;
 
     // 3. فحص ملف HTML إن كان في جوجل درايف
     const htmlTarget = item.htmlUrl || item.htmlFile || (item.type === 'html' ? item.filename : null);
@@ -134,6 +131,29 @@ function resolveItemCover(item) {
     }
 
     return 'assets/default-cover.svg';
+}
+
+function resolvePdfCoverFallback(item) {
+    if (!item) return '';
+    const pdfTarget = item.pdfUrl || item.pdfFile || (item.type === 'pdf' ? item.filename : null);
+    if (pdfTarget && typeof pdfTarget === 'string') {
+        const drive = parseGoogleDriveUrl(pdfTarget);
+        if (drive && drive.fileId) {
+            return `https://drive.google.com/thumbnail?id=${drive.fileId}&sz=w1000`;
+        }
+    }
+    return '';
+}
+
+function handleCoverImgError(imgEl, pdfFallbackUrl) {
+    if (!imgEl) return;
+    if (pdfFallbackUrl && !imgEl.dataset.triedPdfFallback && imgEl.src !== pdfFallbackUrl) {
+        imgEl.dataset.triedPdfFallback = '1';
+        imgEl.src = pdfFallbackUrl;
+        return;
+    }
+    imgEl.onerror = null;
+    imgEl.src = 'assets/default-cover.svg';
 }
 
 // ==============================

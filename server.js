@@ -1024,92 +1024,71 @@ function cleanSpeakerNameForSearch(rawName) {
   return s || String(rawName || '').trim();
 }
 
-/** جلب صورة متحدث من ويكيبيديا العربية والإنجليزية و Wikimedia Commons */
+/** التحقق من صلاحية رابط الصورة الشخصية واستبعاد الأيقونات والخرائط وملفات SVG */
+function isValidPortraitUrl(url) {
+  if (!url || typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) return false;
+  const lower = trimmed.toLowerCase();
+  if (lower.endsWith('.svg') || lower.includes('.svg?') || lower.includes('/svg/')) return false;
+  const badPatterns = [
+    'flag_of', 'map_of', 'location_map', 'locator_map', 'coat_of_arms',
+    'emblem', 'commons-logo', 'wikimedia-logo', 'wikipedia-logo', 'wikidata',
+    'crystal_clear', 'nuvola_', 'ambox_', 'edit-clear', 'question_book',
+    'no_image', 'placeholder', 'default-speaker', 'blank.', 'spacer.',
+    '/icon', 'favicon', 'logo.'
+  ];
+  return !badPatterns.some((pat) => lower.includes(pat));
+}
+
+/** جلب قائمة صور مرشّحة للمتحدث من عدة مصادر مستقلة */
 async function findSpeakerPhoto({ name, bio, files }) {
   const rawName = String(name || '').trim();
-  if (!rawName || rawName.length < 2) return { found: false };
+  if (!rawName || rawName.length < 2) return { found: false, photos: [] };
 
   const cleanedName = cleanSpeakerNameForSearch(rawName);
   const normalizedRaw = rawName.toLowerCase().replace(/\s+/g, ' ');
   const normalizedCleaned = cleanedName.toLowerCase().replace(/\s+/g, ' ');
 
-  // 1. البحث في المواد المسجلة مسبقاً في المكتبة
-  const list = Array.isArray(files) ? files : getAllMaterials();
-  const existing = list.find((f) => {
-    const spkRaw = (f.speaker || '').trim().toLowerCase().replace(/\s+/g, ' ');
-    const spkClean = cleanSpeakerNameForSearch(f.speaker || '').toLowerCase();
-    const img = (f.speakerPhoto || f.speakerImage || '').trim();
-    return img && (spkRaw === normalizedRaw || (spkClean && spkClean === normalizedCleaned));
-  });
+  const photos = [];
+  const seenUrls = new Set();
+  const addCandidate = (url, source) => {
+    const cleanUrl = convertDriveToSpeakerThumb(url);
+    if (!cleanUrl || !isValidPortraitUrl(cleanUrl)) return;
+    const dedupKey = cleanUrl.split('#')[0];
+    if (seenUrls.has(dedupKey)) return;
+    seenUrls.add(dedupKey);
+    photos.push({ url: cleanUrl, source });
+  };
 
-  if (existing) {
-    return {
-      found: true,
-      photoUrl: convertDriveToSpeakerThumb(existing.speakerPhoto || existing.speakerImage),
-      source: 'library',
-    };
-  }
+  // 1. البحث في المواد المسجلة مسبقاً في المكتبة
+  try {
+    const list = Array.isArray(files) ? files : getAllMaterials();
+    list.forEach((f) => {
+      const spkRaw = (f.speaker || '').trim().toLowerCase().replace(/\s+/g, ' ');
+      const spkClean = cleanSpeakerNameForSearch(f.speaker || '').toLowerCase();
+      const img = (f.speakerPhoto || f.speakerImage || '').trim();
+      if (img && (spkRaw === normalizedRaw || (spkClean && spkClean === normalizedCleaned))) {
+        addCandidate(img, 'المكتبة');
+      }
+    });
+  } catch {}
 
   const headers = {
     'User-Agent': 'Mudhakkir-Library/1.0 (https://mudhakkir.vercel.app)',
     'Accept': 'application/json',
   };
 
-  async function fetchWikipediaImage(lang, query) {
-    if (!query || query.length < 2) return null;
+  const fetchWithTimeout = async (url, opts = {}, ms = 4500) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), ms);
     try {
-      const summaryUrl = `https://${lang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(query)}`;
-      const sumRes = await fetch(summaryUrl, { headers });
-      if (sumRes.ok) {
-        const sumData = await sumRes.json().catch(() => null);
-        const img = sumData && ((sumData.thumbnail && sumData.thumbnail.source) || (sumData.originalimage && sumData.originalimage.source));
-        if (img) return img;
-      }
-    } catch {}
-
-    try {
-      const searchUrl = `https://${lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&srlimit=1&format=json&origin=*`;
-      const searchRes = await fetch(searchUrl, { headers });
-      if (!searchRes.ok) return null;
-      const searchData = await searchRes.json().catch(() => null);
-      const firstHit = searchData && searchData.query && searchData.query.search && searchData.query.search[0];
-      if (!firstHit || !firstHit.title) return null;
-
-      const imgUrl = `https://${lang}.wikipedia.org/w/api.php?action=query&titles=${encodeURIComponent(firstHit.title)}&prop=pageimages&piprop=thumbnail|original&pithumbsize=500&format=json&origin=*`;
-      const imgRes = await fetch(imgUrl, { headers });
-      if (!imgRes.ok) return null;
-      const imgData = await imgRes.json().catch(() => null);
-      const pages = imgData && imgData.query && imgData.query.pages;
-      if (!pages) return null;
-      const page = Object.values(pages)[0];
-      return (page && ((page.thumbnail && page.thumbnail.source) || (page.original && page.original.source))) || null;
-    } catch {
-      return null;
+      return await fetch(url, { ...opts, signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
     }
-  }
+  };
 
-  async function fetchWikimediaCommonsImage(query) {
-    if (!query || query.length < 2) return null;
-    try {
-      const commonsUrl = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(query)}&gsrlimit=3&prop=imageinfo&iiprop=url|mime&iiurlwidth=500&format=json&origin=*`;
-      const res = await fetch(commonsUrl, { headers });
-      if (!res.ok) return null;
-      const data = await res.json().catch(() => null);
-      const pages = data && data.query && data.query.pages;
-      if (!pages) return null;
-      for (const page of Object.values(pages)) {
-        const info = page.imageinfo && page.imageinfo[0];
-        if (info && info.mime && info.mime.startsWith('image/') && !info.mime.includes('svg')) {
-          return info.thumburl || info.url || null;
-        }
-      }
-      return null;
-    } catch {
-      return null;
-    }
-  }
-
-  // بناء قائمة صيغ البحث: الاسم المنظف الكامل، الاسم + كلمات من النبذة، الاسم المختصر
   const words = cleanedName.split(/\s+/).filter(Boolean);
   const shortName = words.length > 2 ? `${words[0]} ${words[words.length - 1]}` : (words.length > 1 ? words.slice(0, 2).join(' ') : '');
   const bioKeywords = String(bio || '').trim().split(/\s+/).filter(w => w.length > 3).slice(0, 2).join(' ');
@@ -1118,22 +1097,110 @@ async function findSpeakerPhoto({ name, bio, files }) {
   if (bioKeywords) queries.push(`${cleanedName} ${bioKeywords}`);
   if (shortName && shortName !== cleanedName) queries.push(shortName);
 
-  for (const q of queries) {
-    const arPhoto = await fetchWikipediaImage('ar', q);
-    if (arPhoto) return { found: true, photoUrl: arPhoto, source: 'wikipedia-ar' };
+  async function collectWikipediaImages(lang, sourceLabel) {
+    for (const query of queries) {
+      if (!query || query.length < 2) continue;
+      try {
+        const summaryUrl = `https://${lang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(query)}`;
+        const sumRes = await fetchWithTimeout(summaryUrl, { headers });
+        if (sumRes.ok) {
+          const sumData = await sumRes.json().catch(() => null);
+          const img = sumData && ((sumData.thumbnail && sumData.thumbnail.source) || (sumData.originalimage && sumData.originalimage.source));
+          if (img) addCandidate(img, sourceLabel);
+        }
+      } catch {}
+
+      try {
+        const searchUrl = `https://${lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&srlimit=3&format=json&origin=*`;
+        const searchRes = await fetchWithTimeout(searchUrl, { headers });
+        if (!searchRes.ok) continue;
+        const searchData = await searchRes.json().catch(() => null);
+        const hits = (searchData && searchData.query && searchData.query.search) || [];
+        const titles = hits.map(h => h.title).filter(Boolean);
+        if (titles.length === 0) continue;
+
+        const imgUrl = `https://${lang}.wikipedia.org/w/api.php?action=query&titles=${encodeURIComponent(titles.join('|'))}&prop=pageimages&piprop=thumbnail|original&pithumbsize=500&format=json&origin=*`;
+        const imgRes = await fetchWithTimeout(imgUrl, { headers });
+        if (!imgRes.ok) continue;
+        const imgData = await imgRes.json().catch(() => null);
+        const pages = imgData && imgData.query && imgData.query.pages;
+        if (pages) {
+          Object.values(pages).forEach((page) => {
+            const img = page && ((page.thumbnail && page.thumbnail.source) || (page.original && page.original.source));
+            if (img) addCandidate(img, sourceLabel);
+          });
+        }
+      } catch {}
+    }
   }
 
-  for (const q of queries) {
-    const enPhoto = await fetchWikipediaImage('en', q);
-    if (enPhoto) return { found: true, photoUrl: enPhoto, source: 'wikipedia-en' };
-  }
+  // 2. ويكيبيديا العربية والإنجليزية
+  await collectWikipediaImages('ar', 'ويكيبيديا العربية');
+  await collectWikipediaImages('en', 'ويكيبيديا الإنجليزية');
 
-  const commonsPhoto = await fetchWikimediaCommonsImage(cleanedName);
-  if (commonsPhoto) {
-    return { found: true, photoUrl: commonsPhoto, source: 'wikimedia-commons' };
-  }
+  // 3. Wikimedia Commons
+  try {
+    const commonsUrl = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(cleanedName)}&gsrlimit=6&prop=imageinfo&iiprop=url|mime&iiurlwidth=500&format=json&origin=*`;
+    const res = await fetchWithTimeout(commonsUrl, { headers });
+    if (res.ok) {
+      const data = await res.json().catch(() => null);
+      const pages = data && data.query && data.query.pages;
+      if (pages) {
+        Object.values(pages).forEach((page) => {
+          const info = page.imageinfo && page.imageinfo[0];
+          if (info && info.mime && info.mime.startsWith('image/') && !info.mime.includes('svg')) {
+            addCandidate(info.thumburl || info.url, 'Wikimedia Commons');
+          }
+        });
+      }
+    }
+  } catch {}
 
-  return { found: false };
+  // 4. البحث العام على الويب (Bing Images)
+  try {
+    const webQuery = `${cleanedName}${bioKeywords ? ' ' + bioKeywords : ''}`;
+    const bingUrl = `https://www.bing.com/images/search?q=${encodeURIComponent(webQuery)}&form=HDRSC2&first=1`;
+    const bingRes = await fetchWithTimeout(bingUrl, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+        'Accept-Language': 'ar,en;q=0.9',
+      },
+    });
+    if (bingRes.ok) {
+      const html = await bingRes.text();
+      const matches = [...html.matchAll(/murl(?:&quot;|"):\s*(?:&quot;|")(https?:\/\/[^"&]+)(?:&quot;|")/g)];
+      for (const m of matches.slice(0, 8)) {
+        if (m[1]) addCandidate(m[1], 'بحث الويب');
+      }
+    }
+  } catch {}
+
+  // 5. مصغّرات يوتيوب باسم المتحدث + النبذة
+  try {
+    const ytQuery = `${cleanedName}${bioKeywords ? ' ' + bioKeywords : ''}`;
+    const ytUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(ytQuery)}`;
+    const ytRes = await fetchWithTimeout(ytUrl, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+        'Accept-Language': 'ar,en;q=0.9',
+      },
+    });
+    if (ytRes.ok) {
+      const ytHtml = await ytRes.text();
+      const avatarMatches = [...ytHtml.matchAll(/https:\/\/yt3\.ggpht\.com\/[a-zA-Z0-9_-]+(?:=s\d+[^"\\]*)?/g)];
+      for (const m of avatarMatches.slice(0, 4)) {
+        if (m[0]) addCandidate(m[0], 'YouTube');
+      }
+    }
+  } catch {}
+
+  const limited = photos.slice(0, 12);
+  return {
+    found: limited.length > 0,
+    photoUrl: limited[0] ? limited[0].url : '',
+    source: limited[0] ? limited[0].source : '',
+    photos: limited,
+  };
 }
 
 /**
@@ -1829,16 +1896,20 @@ app.put('/api/files/:id', requireAdmin, uploadMiddleware, async (req, res) => {
     if (originalSourceUrl !== undefined) current.originalSourceUrl = originalSourceUrl.trim();
     if (reviewStatus !== undefined) current.reviewStatus = reviewStatus.trim();
     if (featured !== undefined) current.featured = featured === true || featured === 'true';
-    if (pdfUrl !== undefined) {
+    if (pdfUrl !== undefined && (pdfUrl.trim() || !req.files)) {
       current.pdfUrl = pdfUrl.trim();
       current.pdfFile = pdfUrl.trim();
     }
-    if (htmlUrl !== undefined) {
+    if (htmlUrl !== undefined && (htmlUrl.trim() || !req.files)) {
       current.htmlUrl = htmlUrl.trim();
       current.htmlFile = htmlUrl.trim();
     }
     if (coverImage !== undefined || coverUrl !== undefined) {
-      current.coverImage = (coverImage !== undefined ? coverImage : coverUrl).trim();
+      const incomingCover = (coverImage !== undefined ? coverImage : coverUrl).trim();
+      if (incomingCover || !req.files) {
+        current.coverImage = incomingCover;
+        if (current.coverUrl !== undefined) current.coverUrl = incomingCover;
+      }
     }
     if (speakerImage !== undefined || speakerImageUrl !== undefined) {
       current.speakerImage = (speakerImage !== undefined ? speakerImage : speakerImageUrl).trim();

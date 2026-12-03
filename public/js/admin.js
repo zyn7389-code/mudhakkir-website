@@ -899,13 +899,18 @@ window.openEditModal = function(id) {
     if (editPdfUrl) editPdfUrl.value = item.pdfUrl || item.pdfFile || '';
     if (editHtmlUrl) editHtmlUrl.value = item.htmlUrl || item.htmlFile || '';
     if (editHtmlFile) editHtmlFile.value = '';
-    if (editCoverUrl) editCoverUrl.value = item.coverImage || '';
+    if (editCoverUrl) editCoverUrl.value = item.coverImage || item.coverUrl || '';
+    const existingSpeakerImg = item.speakerImage || item.speakerPhoto || '';
     if (editSpeakerImageUrl) {
-        editSpeakerImageUrl.value = item.speakerImage || '';
+        editSpeakerImageUrl.value = existingSpeakerImg;
         editSpeakerImageUrl.dataset.autoFilled = '';
     }
     if (editSpeakerBio) editSpeakerBio.value = item.speakerBio || '';
-    updateSpeakerPreviewEl(document.getElementById('edit-speaker-photo-preview'), item.speakerImage || '');
+    updateSpeakerPreviewEl(document.getElementById('edit-speaker-photo-preview'), existingSpeakerImg);
+    const editStatusEl = document.getElementById('edit-speaker-photo-status');
+    const editStripEl = document.getElementById('edit-speaker-photo-strip');
+    if (editStatusEl) editStatusEl.classList.add('hidden');
+    if (editStripEl) { editStripEl.innerHTML = ''; editStripEl.classList.add('hidden'); }
 
     editModal.classList.remove('hidden');
 };
@@ -929,20 +934,79 @@ function updateSpeakerPreviewEl(previewEl, rawUrl) {
 }
 
 function setupSpeakerPhotoAutoFetch() {
-    const bindPair = ({ nameInput, bioInput, urlInput, fetchBtn, previewEl }) => {
+    const bindPair = ({ nameInput, bioInput, urlInput, fetchBtn, previewEl, statusEl, stripEl }) => {
         if (!nameInput || !urlInput) return;
         let debounceTimer = null;
+        let candidates = [];
+        let candidateIdx = 0;
+        let lastQueryKey = '';
 
-        const runLookup = async (forceToast) => {
+        const renderCandidatesUI = () => {
+            if (!statusEl || !stripEl) return;
+            if (candidates.length === 0) {
+                statusEl.classList.add('hidden');
+                stripEl.classList.add('hidden');
+                stripEl.innerHTML = '';
+                return;
+            }
+            const active = candidates[candidateIdx];
+            statusEl.textContent = `صورة ${toArabicNumerals(candidateIdx + 1)} من ${toArabicNumerals(candidates.length)} — المصدر: ${active.source || 'ويب'}`;
+            statusEl.classList.remove('hidden');
+
+            stripEl.innerHTML = '';
+            candidates.forEach((cand, idx) => {
+                const thumbBtn = document.createElement('button');
+                thumbBtn.type = 'button';
+                thumbBtn.title = `اعتماد هذه الصورة (${cand.source || ''})`;
+                thumbBtn.style.cssText = `padding: 0; border-radius: 50%; width: 38px; height: 38px; flex-shrink: 0; cursor: pointer; overflow: hidden; background: #1c0a12; border: 2px solid ${idx === candidateIdx ? 'var(--gold)' : 'rgba(255,255,255,0.2)'}; transform: ${idx === candidateIdx ? 'scale(1.08)' : 'scale(1)'}; transition: all 0.15s;`;
+
+                const img = document.createElement('img');
+                img.src = cand.url;
+                img.alt = 'صورة مرشحة';
+                img.setAttribute('referrerpolicy', 'no-referrer');
+                img.style.cssText = 'width: 100%; height: 100%; object-fit: cover; display: block;';
+                img.onerror = () => { thumbBtn.style.display = 'none'; };
+
+                thumbBtn.appendChild(img);
+                thumbBtn.addEventListener('click', () => {
+                    candidateIdx = idx;
+                    urlInput.value = cand.url;
+                    urlInput.dataset.autoFilled = '1';
+                    updateSpeakerPreviewEl(previewEl, cand.url);
+                    renderCandidatesUI();
+                });
+                stripEl.appendChild(thumbBtn);
+            });
+            stripEl.classList.remove('hidden');
+        };
+
+        const applyCandidate = (idx) => {
+            if (!candidates[idx]) return;
+            candidateIdx = idx;
+            urlInput.value = candidates[idx].url;
+            urlInput.dataset.autoFilled = '1';
+            updateSpeakerPreviewEl(previewEl, candidates[idx].url);
+            renderCandidatesUI();
+        };
+
+        const runLookup = async (isButtonClick) => {
             const name = nameInput.value.trim();
             const bio = bioInput ? bioInput.value.trim() : '';
             if (name.length < 2) {
-                if (forceToast) showToast('اكتب اسم المقدّم أولاً للبحث عن صورته', 'info');
+                if (isButtonClick) showToast('اكتب اسم المقدّم أولاً للبحث عن صورته', 'info');
                 return;
             }
-            if (!forceToast && urlInput.value.trim() && urlInput.dataset.autoFilled !== '1') {
+            if (!isButtonClick && urlInput.value.trim() && urlInput.dataset.autoFilled !== '1') {
                 return;
             }
+
+            const queryKey = `${name}::${bio}`;
+            if (isButtonClick && queryKey === lastQueryKey && candidates.length > 1) {
+                const nextIdx = (candidateIdx + 1) % candidates.length;
+                applyCandidate(nextIdx);
+                return;
+            }
+
             if (fetchBtn) {
                 fetchBtn.disabled = true;
                 fetchBtn.dataset.origText = fetchBtn.textContent;
@@ -952,16 +1016,25 @@ function setupSpeakerPhotoAutoFetch() {
                 const qs = `name=${encodeURIComponent(name)}${bio ? `&bio=${encodeURIComponent(bio)}` : ''}`;
                 const res = await fetch(`/api/speaker-photo?${qs}`);
                 const data = await res.json().catch(() => ({}));
-                if (data && data.found && data.photoUrl) {
-                    urlInput.value = data.photoUrl;
-                    urlInput.dataset.autoFilled = '1';
-                    updateSpeakerPreviewEl(previewEl, data.photoUrl);
-                    if (forceToast) showToast('تم جلب صورة المقدّم تلقائياً ✅', 'success');
-                } else if (forceToast) {
-                    showToast('لم يُعثر على صورة تلقائية لهذا الاسم، يمكنك لصق الرابط يدوياً', 'info');
+                const list = Array.isArray(data.photos) && data.photos.length > 0
+                    ? data.photos
+                    : (data && data.found && data.photoUrl ? [{ url: data.photoUrl, source: data.source || 'ويب' }] : []);
+
+                if (list.length > 0) {
+                    candidates = list;
+                    lastQueryKey = queryKey;
+                    applyCandidate(0);
+                    if (isButtonClick) {
+                        showToast(`تم جلب ${toArabicNumerals(list.length)} صورة مرشحة — اضغط مجدداً للتنقّل بينها ✅`, 'success');
+                    }
+                } else {
+                    candidates = [];
+                    lastQueryKey = '';
+                    renderCandidatesUI();
+                    if (isButtonClick) showToast('لم يُعثر على صورة تلقائية لهذا الاسم، يمكنك لصق الرابط يدوياً', 'info');
                 }
             } catch {
-                if (forceToast) showToast('تعذر الاتصال بخدمة جلب الصورة', 'error');
+                if (isButtonClick) showToast('تعذر الاتصال بخدمة جلب الصورة', 'error');
             } finally {
                 if (fetchBtn) {
                     fetchBtn.disabled = false;
@@ -990,7 +1063,9 @@ function setupSpeakerPhotoAutoFetch() {
         bioInput: fileSpeakerBioInput,
         urlInput: fileSpeakerImageInput,
         fetchBtn: document.getElementById('btn-fetch-speaker-photo'),
-        previewEl: document.getElementById('speaker-photo-preview')
+        previewEl: document.getElementById('speaker-photo-preview'),
+        statusEl: document.getElementById('speaker-photo-status'),
+        stripEl: document.getElementById('speaker-photo-strip')
     });
 
     bindPair({
@@ -998,7 +1073,9 @@ function setupSpeakerPhotoAutoFetch() {
         bioInput: editSpeakerBio,
         urlInput: editSpeakerImageUrl,
         fetchBtn: document.getElementById('btn-edit-fetch-speaker-photo'),
-        previewEl: document.getElementById('edit-speaker-photo-preview')
+        previewEl: document.getElementById('edit-speaker-photo-preview'),
+        statusEl: document.getElementById('edit-speaker-photo-status'),
+        stripEl: document.getElementById('edit-speaker-photo-strip')
     });
 
     const btnSyncPhotos = document.getElementById('btn-sync-speaker-photos');

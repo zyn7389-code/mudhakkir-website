@@ -281,9 +281,11 @@
                             <div style="display: flex; gap: 8px; align-items: center;">
                                 <img id="speaker-photo-preview" src="assets/default-speaker.svg" alt="معاينة صورة المقدّم" referrerpolicy="no-referrer" class="hidden" style="width: 38px; height: 38px; border-radius: 50%; object-fit: cover; border: 1.5px solid var(--gold); flex-shrink: 0;">
                                 <input type="url" id="file-speaker-image" class="form-input" placeholder="https://drive.google.com/file/d/... أو رابط صورة المقدّم" style="flex: 1;">
-                                <button type="button" id="btn-fetch-speaker-photo" class="btn btn-outline btn-sm" title="جلب صورة المقدّم تلقائياً" style="white-space: nowrap;">🔍 جلب الصورة تلقائيًا</button>
+                                <button type="button" id="btn-fetch-speaker-photo" class="btn btn-outline btn-sm" title="جلب صورة المقدّم أو الانتقال لصورة أخرى" style="white-space: nowrap;">🔍 جلب الصورة / صورة أخرى</button>
                             </div>
-                            <small class="form-hint">تُجلب تلقائياً عند كتابة الاسم أو بالضغط على الزر، مع إمكانية التعديل أو المسح يدوياً.</small>
+                            <div id="speaker-photo-status" class="hidden" style="font-size: 0.78rem; color: var(--gold); margin-top: 5px;"></div>
+                            <div id="speaker-photo-strip" class="hidden" style="display: flex; gap: 6px; overflow-x: auto; padding: 6px 2px; margin-top: 4px;"></div>
+                            <small class="form-hint">تُجلب تلقائيًا أو بالضغط على الزر للتنقّل بين عدة مصادر، مع إمكانية النقر على أي صورة لاعتمادها.</small>
                         </div>
                     </div>
 
@@ -430,8 +432,10 @@
                         <div style="display: flex; gap: 8px; align-items: center;">
                             <img id="edit-speaker-photo-preview" src="assets/default-speaker.svg" alt="معاينة صورة المقدّم" referrerpolicy="no-referrer" class="hidden" style="width: 36px; height: 36px; border-radius: 50%; object-fit: cover; border: 1.5px solid var(--gold); flex-shrink: 0;">
                             <input type="url" id="edit-speaker-image-url" class="form-input" placeholder="https://drive.google.com/file/d/... أو رابط صورة المقدّم" style="flex: 1;">
-                            <button type="button" id="btn-edit-fetch-speaker-photo" class="btn btn-outline btn-sm" title="جلب صورة المقدّم تلقائياً" style="white-space: nowrap;">🔍 جلب</button>
+                            <button type="button" id="btn-edit-fetch-speaker-photo" class="btn btn-outline btn-sm" title="جلب صورة المقدّم أو الانتقال لصورة أخرى" style="white-space: nowrap;">🔍 جلب الصورة / صورة أخرى</button>
                         </div>
+                        <div id="edit-speaker-photo-status" class="hidden" style="font-size: 0.78rem; color: var(--gold); margin-top: 5px;"></div>
+                        <div id="edit-speaker-photo-strip" class="hidden" style="display: flex; gap: 6px; overflow-x: auto; padding: 6px 2px; margin-top: 4px;"></div>
                     </div>
                 </div>
                 <div class="form-group">

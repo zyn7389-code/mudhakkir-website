@@ -1941,7 +1941,8 @@ img {
     position: relative;
     width: calc(100% + 48px);
     margin: -24px -24px 16px -24px;
-    height: 245px;
+    aspect-ratio: 6 / 5;
+    height: auto;
     overflow: hidden;
     border-radius: var(--radius) var(--radius) 0 0;
     background: linear-gradient(135deg, #32071d 0%, #4A0E2E 50%, #1f0512 100%);

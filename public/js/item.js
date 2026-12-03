@@ -51,8 +51,10 @@ function renderItem(item) {
     // صورة الغلاف (الصفحة الأولى من ملف الـ PDF كغلاف مصمم جاهز تلقائياً أو الغلاف المخصص)
     const coverEl = document.getElementById('item-cover-img');
     if (coverEl) {
+        coverEl.setAttribute('referrerpolicy', 'no-referrer');
         coverEl.src = resolveItemCover(item);
-        coverEl.onerror = () => { coverEl.src = 'assets/default-cover.svg'; };
+        const pdfCoverFallback = resolvePdfCoverFallback(item);
+        coverEl.onerror = () => handleCoverImgError(coverEl, pdfCoverFallback);
     }
 
     const speakerLink = document.getElementById('item-speaker-link');

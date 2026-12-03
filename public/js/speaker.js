@@ -65,6 +65,7 @@ async function loadSpeakerItems(name) {
             const description = item.description || 'تفريغ محرَّر ومدقق كلمةً بكلمة على الأصل ومعد للمطالعة والتحميل.';
             
             const coverUrl = resolveItemCover(item);
+            const pdfCoverFallback = resolvePdfCoverFallback(item);
 
             const rawHtml = item.htmlUrl || item.htmlFile || (item.type === 'html' ? item.filename : null);
             const rawPdf = item.pdfUrl || item.pdfFile || (item.type === 'pdf' ? item.filename : null);
@@ -79,7 +80,7 @@ async function loadSpeakerItems(name) {
             card.innerHTML = `
                 <div class="item-card-cover-wrap">
                     <a href="item.html?id=${item.id}" style="display: block; width: 100%; height: 100%;">
-                        <img src="${coverUrl}" alt="${escapeHtml(item.title)}" class="item-card-cover" loading="lazy" onerror="this.src='assets/default-cover.svg'">
+                        <img src="${coverUrl}" alt="${escapeHtml(item.title)}" class="item-card-cover" loading="lazy" referrerpolicy="no-referrer" onerror="handleCoverImgError(this, '${escapeHtml(pdfCoverFallback)}')">
                     </a>
                     <span class="item-card-cover-status">✓ ${escapeHtml(status)}</span>
                     <span class="item-card-cover-badge">📁 ${escapeHtml(category)}</span>
