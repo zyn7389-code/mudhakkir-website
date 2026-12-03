@@ -74,8 +74,9 @@ function renderItem(item) {
 
     // المصدر الأصلي
     const sourceLink = document.getElementById('item-source-link');
-    if (item.originalSourceUrl) {
-        sourceLink.href = item.originalSourceUrl;
+    const safeSourceUrl = sanitizeUrl(item.originalSourceUrl, '');
+    if (safeSourceUrl) {
+        sourceLink.href = safeSourceUrl;
     } else {
         sourceLink.parentElement.style.display = 'none';
     }
@@ -107,6 +108,7 @@ function renderItem(item) {
     function buildPdfPreviewUrl(rawUrl) {
         if (!rawUrl || typeof rawUrl !== 'string') return null;
         const cleanUrl = rawUrl.trim();
+        if (!cleanUrl || cleanUrl.startsWith('//')) return null;
         // إذا كان رابط الـ PDF محلياً (/pdfs/... أو على نفس نطاق الموقع)، يُعرض مباشرةً دون gview
         if (cleanUrl.startsWith('/pdfs/') || cleanUrl.startsWith('/') || cleanUrl.startsWith(window.location.origin + '/')) {
             return cleanUrl;
@@ -117,8 +119,11 @@ function renderItem(item) {
         }
         const isNotDrive = !cleanUrl.includes('drive.google.com');
         const isExternalHttp = /^https?:\/\//i.test(cleanUrl);
-        if (isNotDrive && (isPdfOrGitHubReleaseUrl(cleanUrl) || isExternalHttp)) {
+        if (isNotDrive && isExternalHttp) {
             return `https://docs.google.com/gview?embedded=true&url=${encodeURIComponent(cleanUrl)}`;
+        }
+        if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(cleanUrl)) {
+            return null;
         }
         return getMaterialFileUrl(cleanUrl, 'preview');
     }
@@ -162,35 +167,47 @@ function renderItem(item) {
 
     if (hasHtml) {
         const htmlViewUrl = getMaterialFileUrl(hasHtml, 'html', true);
-        const safeInteractiveIframeSrc = isPdfOrGitHubReleaseUrl(htmlViewUrl) ? buildPdfPreviewUrl(htmlViewUrl) : htmlViewUrl;
+        const safeInteractiveIframeSrc = sanitizeUrl(
+            isPdfOrGitHubReleaseUrl(htmlViewUrl) ? buildPdfPreviewUrl(htmlViewUrl) : htmlViewUrl,
+            ''
+        );
         const readerPageUrl = `reader.html?id=${encodeURIComponent(item.id)}`;
         interactiveBtn.href = readerPageUrl;
         interactiveBtn.removeAttribute('target');
         interactiveBtn.style.display = 'inline-flex';
         fullscreenBtn.href = readerPageUrl;
         fullscreenBtn.removeAttribute('target');
-        readerIframe.src = safeInteractiveIframeSrc;
-        if (readerTitle) readerTitle.textContent = 'معاينة المطالعة التفاعلية داخل الموقع';
-        readerSection.style.display = 'block';
+        if (safeInteractiveIframeSrc) {
+            readerIframe.src = safeInteractiveIframeSrc;
+            if (readerTitle) readerTitle.textContent = 'معاينة المطالعة التفاعلية داخل الموقع';
+            readerSection.style.display = 'block';
+        } else {
+            readerSection.style.display = 'none';
+        }
         recordReadHistory(item.id, item.title);
     } else if (hasPdf) {
         interactiveBtn.style.display = 'none';
         const pdfReaderPageUrl = `pdf-reader.html?id=${encodeURIComponent(item.id)}`;
-        readerIframe.src = buildPdfPreviewUrl(hasPdf);
+        const safePdfSrc = sanitizeUrl(buildPdfPreviewUrl(hasPdf), '');
+        if (safePdfSrc) {
+            readerIframe.src = safePdfSrc;
+            if (readerTitle) readerTitle.textContent = 'معاينة وقراءة ملف الـ PDF داخل الموقع';
+            readerSection.style.display = 'block';
+        } else {
+            readerSection.style.display = 'none';
+        }
         fullscreenBtn.href = pdfReaderPageUrl;
         fullscreenBtn.removeAttribute('target');
         fullscreenBtn.removeAttribute('rel');
-        if (readerTitle) readerTitle.textContent = 'معاينة وقراءة ملف الـ PDF داخل الموقع';
-        readerSection.style.display = 'block';
         recordReadHistory(item.id, item.title);
     } else {
         interactiveBtn.style.display = 'none';
         readerSection.style.display = 'none';
     }
 
-    if (hasPdf) {
+    if (hasPdf && sanitizeUrl(pdfDownloadUrl, '')) {
         const pdfReaderPageUrl = `pdf-reader.html?id=${encodeURIComponent(item.id)}`;
-        pdfBtn.href = pdfDownloadUrl;
+        pdfBtn.href = sanitizeUrl(pdfDownloadUrl, '#');
         pdfBtn.setAttribute('download', '');
         pdfBtn.removeAttribute('target');
         pdfBtn.style.display = 'inline-flex';
@@ -274,13 +291,14 @@ function renderItem(item) {
         item.episodes.forEach(ep => {
             const epCard = document.createElement('div');
             epCard.className = 'episode-card';
+            const epUrl = sanitizeUrl(getMaterialFileUrl(ep.htmlUrl || ep.htmlFile || item.htmlUrl || item.htmlFile, 'html', true), '#');
             epCard.innerHTML = `
                 <div class="ep-info">
                     <span class="ep-num">${toArabicNumerals(ep.number || 1)}</span>
                     <span class="ep-title">${escapeHtml(ep.title)}</span>
                 </div>
                 <div class="ep-actions">
-                    <a href="${getMaterialFileUrl(ep.htmlUrl || ep.htmlFile || item.htmlUrl || item.htmlFile, 'html', true)}" class="btn btn-sm btn-primary">
+                    <a href="${escapeHtml(epUrl)}" class="btn btn-sm btn-primary">
                         فتح التفاعلي 🌐
                     </a>
                 </div>
@@ -323,8 +341,8 @@ function initComments(itemId) {
             if (nameEl) nameEl.textContent = user.name || 'طالب العلم';
             if (statusEl) statusEl.textContent = user.verified ? '✓ حساب موثق' : 'عضو مسجل';
             if (avatarEl) {
-                if (user.picture) {
-                    avatarEl.innerHTML = `<img src="${user.picture}" alt="${escapeHtml(user.name)}" style="width: 100%; height: 100%; border-radius: 50%; object-fit: cover;">`;
+                if (isSafeAvatarUrl(user.picture)) {
+                    avatarEl.innerHTML = `<img src="${escapeHtml(user.picture.trim())}" alt="${escapeHtml(user.name)}" style="width: 100%; height: 100%; border-radius: 50%; object-fit: cover;">`;
                 } else {
                     avatarEl.textContent = (user.name || 'ط')[0].toUpperCase();
                 }
@@ -373,8 +391,8 @@ function initComments(itemId) {
 
             commentsList.innerHTML = comments.map(c => {
                 const dateStr = formatArabicDate(c.createdAt) || 'مؤخراً';
-                const avatarContent = c.userAvatar
-                    ? `<img src="${c.userAvatar}" alt="${escapeHtml(c.userName)}" class="comment-item-avatar-img">`
+                const avatarContent = isSafeAvatarUrl(c.userAvatar)
+                    ? `<img src="${escapeHtml(c.userAvatar.trim())}" alt="${escapeHtml(c.userName)}" class="comment-item-avatar-img">`
                     : `<span>${escapeHtml((c.userName || 'ط')[0].toUpperCase())}</span>`;
 
                 const verifiedBadge = c.isGoogle
@@ -382,13 +400,13 @@ function initComments(itemId) {
                     : '';
 
                 const adminDeleteBtn = isAdmin ? `
-                    <button type="button" class="btn-comment-delete" onclick="deleteComment('${itemId}', '${c.id}')" title="حذف التعليق كمدير">
+                    <button type="button" class="btn-comment-delete" data-item-id="${escapeHtml(itemId)}" data-comment-id="${escapeHtml(c.id)}" title="حذف التعليق كمدير">
                         🗑️
                     </button>
                 ` : '';
 
                 return `
-                    <div class="comment-item" id="comment-${c.id}">
+                    <div class="comment-item" id="comment-${escapeHtml(c.id)}">
                         <div class="comment-item-avatar">
                             ${avatarContent}
                         </div>
@@ -410,6 +428,12 @@ function initComments(itemId) {
                     </div>
                 `;
             }).join('');
+
+            commentsList.querySelectorAll('.btn-comment-delete').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    deleteComment(btn.dataset.itemId, btn.dataset.commentId);
+                });
+            });
         } catch (err) {
             console.error('Failed to load comments:', err);
             commentsList.innerHTML = '<p class="text-muted" style="text-align: center;">تعذر تحميل التعليقات</p>';

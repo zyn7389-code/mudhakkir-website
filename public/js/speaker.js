@@ -32,7 +32,7 @@ async function loadSpeakerItems(name) {
         const avatarEl = document.getElementById('speaker-avatar-circle') || document.querySelector('.speaker-avatar-circle');
         if (speakerWithImg && (speakerWithImg.speakerPhoto || speakerWithImg.speakerImage) && avatarEl) {
             const resolvedImg = resolveSpeakerPhotoUrl(speakerWithImg.speakerPhoto || speakerWithImg.speakerImage);
-            avatarEl.innerHTML = `<img src="${resolvedImg}" alt="${escapeHtml(name)}" referrerpolicy="no-referrer" style="width: 100%; height: 100%; border-radius: 50%; object-fit: cover;" onerror="this.outerHTML='🎙️'">`;
+            avatarEl.innerHTML = `<img src="${escapeHtml(resolvedImg)}" alt="${escapeHtml(name)}" referrerpolicy="no-referrer" style="width: 100%; height: 100%; border-radius: 50%; object-fit: cover;" onerror="this.outerHTML='🎙️'">`;
         }
         const speakerWithBio = items.find(i => i.speakerBio);
         if (speakerWithBio && speakerWithBio.speakerBio) {
@@ -90,36 +90,62 @@ async function loadSpeakerItems(name) {
 
                 <div class="item-actions">
                     ${hasHtml ? `
-                        <a href="${openHtmlTarget}" class="btn-item btn-item-interactive" onclick="recordReadHistory('${item.id}', '${escapeHtml(item.title)}')">
+                        <a href="${escapeHtml(openHtmlTarget)}" class="btn-item btn-item-interactive">
                             🌐 تفاعلي
                         </a>
                     ` : `
-                        <a href="item.html?id=${item.id}" class="btn-item btn-item-interactive">
+                        <a href="item.html?id=${encodeURIComponent(item.id)}" class="btn-item btn-item-interactive">
                             📖 صفحة المادة
                         </a>
                     `}
                     ${hasPdf ? `
-                        <a href="${openPdfTarget}" class="btn-item btn-item-pdf" onclick="event.stopPropagation();">
+                        <a href="${escapeHtml(openPdfTarget)}" class="btn-item btn-item-pdf">
                             📕 PDF
                         </a>
                     ` : ''}
                 </div>
                 <div class="item-card-footer-actions">
-                    <button type="button" class="btn-fav-toggle" onclick="event.stopPropagation(); toggleSaveItem('${item.id}', '${escapeHtml(item.title)}', this)">
+                    <button type="button" class="btn-fav-toggle">
                         ${isSaved ? '⭐ محفوظة في مكتبتي' : '🤍 حفظ في مكتبتي'}
                     </button>
                     <div class="item-card-quick-tools">
                         ${hasPdf ? `
-                            <a href="${getMaterialFileUrl(hasPdf, 'download')}" download target="_blank" rel="noopener noreferrer" class="btn-card-action" title="تحميل ملف PDF" onclick="event.stopPropagation();">
+                            <a href="${escapeHtml(sanitizeUrl(getMaterialFileUrl(hasPdf, 'download'), '#'))}" download target="_blank" rel="noopener noreferrer" class="btn-card-action js-pdf-download" title="تحميل ملف PDF">
                                 📕 تحميل PDF
                             </a>
                         ` : ''}
-                        <button type="button" class="btn-card-action" title="مشاركة رابط المادة" onclick="shareMaterialCard(event, '${item.id}', '${escapeHtml(item.title)}')">
+                        <button type="button" class="btn-card-action js-share-btn" title="مشاركة رابط المادة">
                             🔗 مشاركة
                         </button>
                     </div>
                 </div>
             `;
+
+            if (hasHtml) {
+                const interactiveLink = card.querySelector('.btn-item-interactive');
+                if (interactiveLink) {
+                    interactiveLink.addEventListener('click', () => recordReadHistory(item.id, item.title));
+                }
+            }
+            const pdfLink = card.querySelector('.btn-item-pdf');
+            if (pdfLink) {
+                pdfLink.addEventListener('click', (e) => e.stopPropagation());
+            }
+            const favBtn = card.querySelector('.btn-fav-toggle');
+            if (favBtn) {
+                favBtn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    toggleSaveItem(item.id, item.title, favBtn);
+                });
+            }
+            const pdfDownloadLink = card.querySelector('.js-pdf-download');
+            if (pdfDownloadLink) {
+                pdfDownloadLink.addEventListener('click', (e) => e.stopPropagation());
+            }
+            const shareBtn = card.querySelector('.js-share-btn');
+            if (shareBtn) {
+                shareBtn.addEventListener('click', (e) => shareMaterialCard(e, item.id, item.title));
+            }
 
             grid.appendChild(card);
         });

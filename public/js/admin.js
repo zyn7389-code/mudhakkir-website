@@ -149,7 +149,11 @@ let serverGitHubStatus = null;
 
 function getGitHubConfig() {
     try {
-        const raw = localStorage.getItem(GH_CONFIG_KEY);
+        // إزالة أي بقايا سابقة للتوكن من localStorage للأمان
+        if (localStorage.getItem(GH_CONFIG_KEY)) {
+            localStorage.removeItem(GH_CONFIG_KEY);
+        }
+        const raw = sessionStorage.getItem(GH_CONFIG_KEY);
         return raw ? JSON.parse(raw) : null;
     } catch {
         return null;
@@ -227,7 +231,7 @@ async function initGitHubSyncUI() {
                         branch: serverData.branch || currentLocal.branch || 'main',
                         token: currentLocal.token || ''
                     };
-                    localStorage.setItem(GH_CONFIG_KEY, JSON.stringify(merged));
+                    sessionStorage.setItem(GH_CONFIG_KEY, JSON.stringify(merged));
                 }
             } else {
                 // إذا كان المتصفح يملك الإعدادات مسبقاً، نرفعها فوراً للخادم ليحفظها للأبد
@@ -378,7 +382,7 @@ async function initGitHubSyncUI() {
 
                 if (ghRes.status === 200) {
                     const ghConfigObj = { owner, repo, token };
-                    localStorage.setItem(GH_CONFIG_KEY, JSON.stringify(ghConfigObj));
+                    sessionStorage.setItem(GH_CONFIG_KEY, JSON.stringify(ghConfigObj));
 
                     // حفظ دائم على الخادم لعدم ضياع الربط أبداً
                     fetch('/api/github-config', {
@@ -432,7 +436,7 @@ async function initGitHubSyncUI() {
 
                     const data = await res.json().catch(() => ({}));
                     if (res.ok) {
-                        localStorage.setItem(GH_CONFIG_KEY, JSON.stringify({ owner, repo, token }));
+                        sessionStorage.setItem(GH_CONFIG_KEY, JSON.stringify({ owner, repo, token }));
                         updateGitHubUI();
                         if (ghSetupForm) ghSetupForm.classList.add('hidden');
                         showToast('تم الاتصال بمستودع GitHub بنجاح! النشر التلقائي مفعّل الآن ✅', 'success');
@@ -451,6 +455,7 @@ async function initGitHubSyncUI() {
 
     if (btnClearGh) {
         btnClearGh.addEventListener('click', () => {
+            sessionStorage.removeItem(GH_CONFIG_KEY);
             localStorage.removeItem(GH_CONFIG_KEY);
             if (ghOwnerInput) ghOwnerInput.value = '';
             if (ghRepoInput) ghRepoInput.value = '';
@@ -649,14 +654,14 @@ function renderFilesTable(files) {
         const coverImg = resolveImageUrl(item.coverImage, 'cover');
         const speakerImg = item.speakerImage ? resolveImageUrl(item.speakerImage, 'speaker') : null;
         const speakerAvatarHtml = speakerImg
-            ? `<img src="${speakerImg}" class="speaker-avatar-tiny" style="width: 22px; height: 22px;" alt="${escapeHtml(item.speaker)}">`
+            ? `<img src="${escapeHtml(speakerImg)}" class="speaker-avatar-tiny" style="width: 22px; height: 22px;" alt="${escapeHtml(item.speaker)}">`
             : `🎙️`;
 
         tr.innerHTML = `
             <td>
                 <div style="display: flex; align-items: center; gap: 10px;">
-                    <img src="${coverImg}" style="width: 44px; height: 32px; object-fit: cover; border-radius: 4px; border: 1px solid var(--border);" onerror="this.src='assets/default-cover.svg'">
-                    <a href="item.html?id=${item.id}" target="_blank" style="color: var(--gold); font-weight: 700;">
+                    <img src="${escapeHtml(coverImg)}" style="width: 44px; height: 32px; object-fit: cover; border-radius: 4px; border: 1px solid var(--border);" onerror="this.src='assets/default-cover.svg'">
+                    <a href="item.html?id=${encodeURIComponent(item.id)}" target="_blank" style="color: var(--gold); font-weight: 700;">
                         ${escapeHtml(item.title)}
                     </a>
                 </div>
@@ -672,14 +677,24 @@ function renderFilesTable(files) {
             <td><span class="item-status-badge">✓ ${escapeHtml(item.reviewStatus || 'مراجَع')}</span></td>
             <td>${formatsText}</td>
             <td style="white-space: nowrap;">
-                <button class="btn btn-sm btn-outline" onclick="openEditModal('${item.id}')" style="margin-inline-end: 6px;">
+                <button type="button" class="btn btn-sm btn-outline js-edit-material" data-id="${escapeHtml(item.id)}" style="margin-inline-end: 6px;">
                     ✏️ تعديل
                 </button>
-                <button class="btn btn-sm btn-danger" onclick="deleteMaterial('${item.id}', '${escapeHtml(item.title)}')">
+                <button type="button" class="btn btn-sm btn-danger js-delete-material" data-id="${escapeHtml(item.id)}">
                     🗑️ حذف
                 </button>
             </td>
         `;
+
+        const editBtn = tr.querySelector('.js-edit-material');
+        if (editBtn) {
+            editBtn.addEventListener('click', () => openEditModal(item.id));
+        }
+        const deleteBtn = tr.querySelector('.js-delete-material');
+        if (deleteBtn) {
+            deleteBtn.addEventListener('click', () => deleteMaterial(item.id, item.title));
+        }
+
         filesTableBody.appendChild(tr);
     });
 }

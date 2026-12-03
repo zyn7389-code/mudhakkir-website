@@ -36,8 +36,8 @@ if (fs.existsSync(envPath)) {
 // ──────────────────────────────────────────────
 const app = express();
 const PORT = process.env.PORT || 3000;
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '770213958';
-const SESSION_SECRET = process.env.SESSION_SECRET || crypto.createHash('sha256').update(`${ADMIN_PASSWORD}::mudhakkir_hmac_v1`).digest('hex');
+const ADMIN_PASSWORD = (process.env.ADMIN_PASSWORD || '').trim();
+const SESSION_SECRET = (process.env.SESSION_SECRET || '').trim() || crypto.randomBytes(32).toString('hex');
 
 const IS_VERCEL = Boolean(process.env.VERCEL);
 const DATA_FILE = path.join(__dirname, 'data', 'files.json');
@@ -90,10 +90,73 @@ app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
 // ترويسات الأمان الأساسية و CORS
+function isRestrictedCorsRoute(req) {
+  const p = req.path || '';
+  if (
+    p.startsWith('/api/admin/') ||
+    p === '/api/admin' ||
+    p === '/api/verify-admin' ||
+    p === '/api/admin-config' ||
+    p.startsWith('/api/github-') ||
+    p === '/api/stats/admin' ||
+    p === '/api/stats/reset' ||
+    p === '/api/speakers/sync-photos'
+  ) {
+    return true;
+  }
+
+  const isMutationPath =
+    p === '/api/upload' ||
+    p === '/api/files' ||
+    p.startsWith('/api/files/') ||
+    p === '/api/comments' ||
+    p.startsWith('/api/comments/');
+
+  if (isMutationPath) {
+    const method = (req.method || '').toUpperCase();
+    const preflightMethod = String(req.headers['access-control-request-method'] || '').toUpperCase();
+    if (['POST', 'PUT', 'DELETE'].includes(method)) {
+      return true;
+    }
+    if (method === 'OPTIONS' && (!preflightMethod || ['POST', 'PUT', 'DELETE'].includes(preflightMethod))) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function isAllowedCorsOrigin(origin, req) {
+  if (!origin || typeof origin !== 'string') return false;
+  const allowedEnv = (process.env.ALLOWED_ORIGIN || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (allowedEnv.includes(origin)) {
+    return true;
+  }
+  const host = req.headers.host;
+  if (!host) return false;
+  try {
+    const parsed = new URL(origin);
+    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.host === host;
+  } catch {
+    return false;
+  }
+}
+
 app.use((req, res, next) => {
-  res.header('Access-Control-Allow-Origin', '*');
+  if (isRestrictedCorsRoute(req)) {
+    res.header('Vary', 'Origin');
+    const origin = req.headers.origin;
+    if (origin && isAllowedCorsOrigin(origin, req)) {
+      res.header('Access-Control-Allow-Origin', origin);
+    }
+  } else {
+    res.header('Access-Control-Allow-Origin', '*');
+  }
   res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-  res.header('Access-Control-Allow-Headers', 'Content-Type, x-admin-password, x-admin-token, Authorization, x-github-token, x-github-owner, x-github-repo');
+  res.header('Access-Control-Allow-Headers', 'Content-Type, x-admin-password, x-admin-token, x-user-token, Authorization, x-github-token, x-github-owner, x-github-repo');
   res.header('X-Content-Type-Options', 'nosniff');
   res.header('X-Frame-Options', 'SAMEORIGIN');
   res.header('Referrer-Policy', 'strict-origin-when-cross-origin');
@@ -587,8 +650,41 @@ function verifyAdminToken(token) {
   }
 }
 
+/** إنشاء توكن جلسة موقّع للمستخدم الموثّق عبر Google (صالح 24 ساعة) */
+function createUserToken(email) {
+  const payload = Buffer.from(JSON.stringify({
+    role: 'user',
+    email: String(email || '').toLowerCase().trim(),
+    isGoogle: true,
+    exp: Date.now() + 24 * 60 * 60 * 1000
+  })).toString('base64url');
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+/** التحقق من صحة توكن المستخدم الموقّع */
+function verifyUserToken(token) {
+  if (!token || typeof token !== 'string' || !token.includes('.')) return null;
+  const [payload, sig] = token.split('.');
+  if (!payload || !sig) return null;
+  const expectedSig = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
+  if (!safeEqual(sig, expectedSig)) return null;
+  try {
+    const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    if (data && data.role === 'user' && data.isGoogle === true && typeof data.exp === 'number' && data.exp > Date.now()) {
+      return data;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 /** فحص ما إذا كان الطلب يحمل صلاحية مدير موثقة (عبر التوكن الموقع أو كلمة المرور الرسمية) */
 function isRequestAdmin(req) {
+  if (!ADMIN_PASSWORD) {
+    return false;
+  }
   const authHeader = req.headers['authorization'] || '';
   const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
   const headerToken = (req.headers['x-admin-token'] || bearerToken || '').trim();
@@ -627,6 +723,11 @@ function recordFailedAuth(req) {
 
 /** التحقق من صلاحية المدير (بدون أي ثغرة انتحال بريد) */
 function requireAdmin(req, res, next) {
+  if (!ADMIN_PASSWORD) {
+    return res.status(503).json({
+      error: 'كلمة مرور المدير (ADMIN_PASSWORD) غير مهيأة في متغيرات البيئة (environment variables)'
+    });
+  }
   if (isRequestAdmin(req)) {
     return next();
   }
@@ -1654,6 +1755,28 @@ app.get('/api/proxy-pdf/:id', async (req, res) => {
   }
 });
 
+/** التحقق من أن معرّف ملف Google Drive مسجّل فعلياً ضمن مواد الموقع */
+function isRegisteredHtmlFileId(fileId) {
+  if (!fileId || typeof fileId !== 'string') return false;
+  const materials = getAllMaterials();
+  const containsFileId = (val) => typeof val === 'string' && val.includes(fileId);
+  return materials.some((m) => {
+    if (!m || typeof m !== 'object') return false;
+    if (containsFileId(m.htmlUrl) || containsFileId(m.htmlFile) || containsFileId(m.filename)) {
+      return true;
+    }
+    if (Array.isArray(m.episodes)) {
+      return m.episodes.some((ep) => ep && (
+        containsFileId(ep.htmlUrl) ||
+        containsFileId(ep.htmlFile) ||
+        containsFileId(ep.filename) ||
+        containsFileId(ep.url)
+      ));
+    }
+    return false;
+  });
+}
+
 /**
  * GET /api/render-html/:fileId
  * جلب وعرض ملفات HTML المرفوعة على Google Drive كصفحات ويب تفاعلية حقيقية
@@ -1664,6 +1787,10 @@ app.get('/api/render-html/:fileId', async (req, res) => {
     const { fileId } = req.params;
     if (!fileId || !/^[-a-zA-Z0-9_]{10,}$/.test(fileId)) {
       return res.status(400).send('معرّف الملف غير صالح');
+    }
+
+    if (!isRegisteredHtmlFileId(fileId)) {
+      return res.status(403).send('هذا الملف غير مسجل في مواد الموقع');
     }
 
     const driveDownloadUrl = `https://drive.google.com/uc?export=download&id=${fileId}`;
@@ -1680,7 +1807,10 @@ app.get('/api/render-html/:fileId', async (req, res) => {
 
     const htmlContent = await response.text();
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Content-Security-Policy', 'sandbox allow-scripts allow-popups allow-forms');
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'no-referrer');
     res.send(htmlContent);
   } catch (err) {
     console.error('Error rendering Drive HTML:', err);
@@ -1704,20 +1834,47 @@ app.get('/api/comments/:itemId', (req, res) => {
   }
 });
 
+// حماية ضد إغراق التعليقات (Rate Limiting) لكل عنوان IP
+const commentAttempts = new Map();
+function checkCommentRateLimit(req, res, next) {
+  const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown').split(',')[0].trim();
+  const now = Date.now();
+  const windowMs = 10 * 60 * 1000;
+  const entry = commentAttempts.get(ip) || { count: 0, resetAt: now + windowMs };
+  if (now > entry.resetAt) {
+    entry.count = 0;
+    entry.resetAt = now + windowMs;
+  }
+  if (entry.count >= 10) {
+    return res.status(429).json({ error: 'تم إرسال تعليقات كثيرة جداً، يرجى الانتظار قليلاً ثم المحاولة مجدداً' });
+  }
+  entry.count += 1;
+  commentAttempts.set(ip, entry);
+  next();
+}
+
 /**
  * POST /api/comments/:itemId
  * إضافة تعليق جديد (يتطلب أن يكون المستخدم مسجلاً في الموقع)
  */
-app.post('/api/comments/:itemId', (req, res) => {
+app.post('/api/comments/:itemId', checkCommentRateLimit, (req, res) => {
   try {
     const { itemId } = req.params;
-    const { userName, userEmail, userAvatar, content, isGoogle } = req.body || {};
+    const material = getMaterialById(itemId);
+    if (!material) {
+      return res.status(404).json({ error: 'المادة غير موجودة' });
+    }
 
-    if (!userName && !userEmail) {
+    const { userName, userEmail, userAvatar, content } = req.body || {};
+
+    const rawUserName = typeof userName === 'string' ? userName.replace(/[<>]/g, '').trim() : '';
+    const rawUserEmail = typeof userEmail === 'string' ? userEmail.replace(/[<>]/g, '').trim() : '';
+
+    if (!rawUserName && !rawUserEmail) {
       return res.status(401).json({ error: 'التعليق متاح للأعضاء المسجلين في الموقع فقط' });
     }
 
-    const cleanContent = (content || '').trim();
+    const cleanContent = typeof content === 'string' ? content.trim() : '';
     if (!cleanContent || cleanContent.length < 2) {
       return res.status(400).json({ error: 'يرجى كتابة نص التعليق أو الفائدة' });
     }
@@ -1726,13 +1883,27 @@ app.post('/api/comments/:itemId', (req, res) => {
       return res.status(400).json({ error: 'التعليق طويل جداً (الحد الأقصى ٢٠٠٠ حرف)' });
     }
 
+    const rawAvatar = typeof userAvatar === 'string' ? userAvatar.trim() : '';
+    const safeAvatar = rawAvatar.startsWith('https://') ? rawAvatar.slice(0, 500) : '';
+
+    // التحقق من توكن المستخدم الموقّع إن وُجد؛ عدم الوثوق بأي ادعاء غير موثّق لـ isGoogle
+    const authHeader = req.headers['authorization'] || '';
+    const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const userToken = String(req.headers['x-user-token'] || bearerToken || '').trim();
+    const verifiedUser = userToken ? verifyUserToken(userToken) : null;
+    const isVerifiedGoogle = Boolean(verifiedUser && verifiedUser.isGoogle === true);
+
+    const fallbackName = rawUserEmail.includes('@') ? rawUserEmail.split('@')[0] : 'طالب علم';
+    const safeUserName = (rawUserName || fallbackName || 'طالب علم').slice(0, 80);
+    const safeUserEmail = (isVerifiedGoogle && verifiedUser.email ? verifiedUser.email : rawUserEmail).slice(0, 120);
+
     const newComment = {
       id: uuidv4(),
       itemId,
-      userName: (userName || userEmail.split('@')[0] || 'طالب علم').trim(),
-      userEmail: (userEmail || '').trim(),
-      userAvatar: userAvatar || '',
-      isGoogle: Boolean(isGoogle),
+      userName: safeUserName,
+      userEmail: safeUserEmail,
+      userAvatar: safeAvatar,
+      isGoogle: isVerifiedGoogle,
       content: cleanContent,
       createdAt: new Date().toISOString()
     };
@@ -1925,6 +2096,7 @@ app.post('/api/auth/google', checkAuthRateLimit, (req, res) => {
           success: true,
           isAdmin,
           adminToken: isAdmin ? createAdminToken() : null,
+          userToken: createUserToken(cleanEmail),
           user: {
             name: info.name || cleanEmail.split('@')[0],
             email: cleanEmail,

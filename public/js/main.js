@@ -81,7 +81,7 @@ function createItemCard(item) {
     const rawSpeakerImg = item.speakerPhoto || item.speakerImage;
     const speakerImgUrl = rawSpeakerImg ? resolveSpeakerPhotoUrl(rawSpeakerImg) : null;
     const speakerAvatarHtml = speakerImgUrl
-        ? `<img src="${speakerImgUrl}" alt="${escapeHtml(speakerName)}" class="speaker-avatar-tiny" referrerpolicy="no-referrer" onerror="this.outerHTML='🎙️'">`
+        ? `<img src="${escapeHtml(speakerImgUrl)}" alt="${escapeHtml(speakerName)}" class="speaker-avatar-tiny" referrerpolicy="no-referrer" onerror="this.outerHTML='🎙️'">`
         : `🎙️`;
 
     const rawHtml = item.htmlUrl || item.htmlFile || (item.type === 'html' ? item.filename : null);
@@ -116,36 +116,62 @@ function createItemCard(item) {
 
         <div class="item-actions">
             ${hasHtml ? `
-                <a href="${openHtmlTarget}" class="btn-item btn-item-interactive" onclick="recordReadHistory('${item.id}', '${escapeHtml(item.title)}')">
+                <a href="${escapeHtml(openHtmlTarget)}" class="btn-item btn-item-interactive">
                     🌐 تفاعلي
                 </a>
             ` : `
-                <a href="item.html?id=${item.id}" class="btn-item btn-item-interactive">
+                <a href="item.html?id=${encodeURIComponent(item.id)}" class="btn-item btn-item-interactive">
                     📖 صفحة المادة
                 </a>
             `}
             ${hasPdf ? `
-                <a href="${openPdfTarget}" class="btn-item btn-item-pdf" onclick="event.stopPropagation();">
+                <a href="${escapeHtml(openPdfTarget)}" class="btn-item btn-item-pdf">
                     📕 PDF
                 </a>
             ` : ''}
         </div>
         <div class="item-card-footer-actions">
-            <button type="button" class="btn-fav-toggle" onclick="event.stopPropagation(); toggleSaveItem('${item.id}', '${escapeHtml(item.title)}', this)">
+            <button type="button" class="btn-fav-toggle">
                 ${isSaved ? '⭐ محفوظة في مكتبتي' : '🤍 حفظ في مكتبتي'}
             </button>
             <div class="item-card-quick-tools">
                 ${hasPdf ? `
-                    <a href="${getMaterialFileUrl(hasPdf, 'download')}" download target="_blank" rel="noopener noreferrer" class="btn-card-action" title="تحميل ملف PDF" onclick="event.stopPropagation();">
+                    <a href="${escapeHtml(sanitizeUrl(getMaterialFileUrl(hasPdf, 'download'), '#'))}" download target="_blank" rel="noopener noreferrer" class="btn-card-action js-pdf-download" title="تحميل ملف PDF">
                         📕 تحميل PDF
                     </a>
                 ` : ''}
-                <button type="button" class="btn-card-action" title="مشاركة رابط المادة" onclick="shareMaterialCard(event, '${item.id}', '${escapeHtml(item.title)}')">
+                <button type="button" class="btn-card-action js-share-btn" title="مشاركة رابط المادة">
                     🔗 مشاركة
                 </button>
             </div>
         </div>
     `;
+
+    if (hasHtml) {
+        const interactiveLink = card.querySelector('.btn-item-interactive');
+        if (interactiveLink) {
+            interactiveLink.addEventListener('click', () => recordReadHistory(item.id, item.title));
+        }
+    }
+    const pdfLink = card.querySelector('.btn-item-pdf');
+    if (pdfLink) {
+        pdfLink.addEventListener('click', (e) => e.stopPropagation());
+    }
+    const favBtn = card.querySelector('.btn-fav-toggle');
+    if (favBtn) {
+        favBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            toggleSaveItem(item.id, item.title, favBtn);
+        });
+    }
+    const pdfDownloadLink = card.querySelector('.js-pdf-download');
+    if (pdfDownloadLink) {
+        pdfDownloadLink.addEventListener('click', (e) => e.stopPropagation());
+    }
+    const shareBtn = card.querySelector('.js-share-btn');
+    if (shareBtn) {
+        shareBtn.addEventListener('click', (e) => shareMaterialCard(e, item.id, item.title));
+    }
 
     return card;
 }
@@ -206,14 +232,14 @@ function renderFeaturedSeries(seriesList) {
         if (episodes.length > 0) {
             episodesHtml = `
                 <div class="series-episodes-toggle">
-                    <button class="btn-toggle-episodes" onclick="toggleEpisodes('${series.id}')">
+                    <button type="button" class="btn-toggle-episodes" data-series-id="${escapeHtml(series.id)}">
                         <span>▼ عرض حلقات السلسلة (${episodesCount})</span>
                     </button>
-                    <div class="episodes-list hidden" id="episodes-${series.id}">
-                        ${episodes.map(ep => `
+                    <div class="episodes-list hidden" id="episodes-${escapeHtml(series.id)}">
+                        ${episodes.map((ep, idx) => `
                             <div class="episode-item">
                                 <span>${toArabicNumerals(ep.number || 1)}. ${escapeHtml(ep.title)}</span>
-                                <a href="${getMaterialFileUrl(ep.htmlUrl || ep.htmlFile || series.htmlUrl || series.htmlFile, 'html', true)}" class="btn-item btn-item-interactive" style="padding: 2px 10px; font-size: 0.8rem;" onclick="recordReadHistory('${series.id}', '${escapeHtml(ep.title)}')">
+                                <a href="${escapeHtml(sanitizeUrl(getMaterialFileUrl(ep.htmlUrl || ep.htmlFile || series.htmlUrl || series.htmlFile, 'html', true), '#'))}" class="btn-item btn-item-interactive js-ep-open" data-ep-index="${idx}" style="padding: 2px 10px; font-size: 0.8rem;">
                                     فتح 🌐
                                 </a>
                             </div>
@@ -228,7 +254,7 @@ function renderFeaturedSeries(seriesList) {
                 <div>
                     <span class="badge-tag" style="margin-bottom: 6px; display: inline-block;">سلسلة علمية</span>
                     <h3 class="series-title">
-                        <a href="item.html?id=${series.id}" style="color: inherit;">${escapeHtml(series.title)}</a>
+                        <a href="item.html?id=${encodeURIComponent(series.id)}" style="color: inherit;">${escapeHtml(series.title)}</a>
                     </h3>
                 </div>
                 <span class="item-status-badge">✓ مراجَع</span>
@@ -240,6 +266,18 @@ function renderFeaturedSeries(seriesList) {
             <p class="item-desc">${escapeHtml(series.description || '')}</p>
             ${episodesHtml}
         `;
+
+        const toggleBtn = card.querySelector('.btn-toggle-episodes');
+        if (toggleBtn) {
+            toggleBtn.addEventListener('click', () => toggleEpisodes(series.id));
+        }
+        card.querySelectorAll('.js-ep-open').forEach(epLink => {
+            const idx = Number(epLink.dataset.epIndex);
+            const ep = episodes[idx];
+            if (ep) {
+                epLink.addEventListener('click', () => recordReadHistory(series.id, ep.title));
+            }
+        });
 
         seriesGrid.appendChild(card);
     });

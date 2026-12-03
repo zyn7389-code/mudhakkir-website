@@ -35,6 +35,42 @@ function parseGoogleDriveUrl(url) {
 }
 
 /**
+ * التحقق من أمان الرابط (يسمح فقط بـ https:// أو http:// أو المسارات النسبية / غير البروتوكولية)
+ */
+function isSafeUrl(url, allowHttp = true) {
+    if (!url || typeof url !== 'string') return false;
+    const trimmed = url.trim();
+    if (!trimmed) return false;
+    if (trimmed.startsWith('/')) {
+        return !trimmed.startsWith('//');
+    }
+    if (/^https:\/\//i.test(trimmed)) return true;
+    if (allowHttp && /^http:\/\//i.test(trimmed)) return true;
+    return false;
+}
+
+/**
+ * تنقية الرابط وإرجاع قيمة بديلة آمنة عند عدم الصلاحية
+ */
+function sanitizeUrl(url, fallback = '', allowHttp = true) {
+    if (!isSafeUrl(url, allowHttp)) return fallback;
+    return url.trim();
+}
+
+/**
+ * التحقق الصارم من رابط الصورة الرمزية (يسمح فقط بـ https:// أو / )
+ */
+function isSafeAvatarUrl(url) {
+    if (!url || typeof url !== 'string') return false;
+    const trimmed = url.trim();
+    if (!trimmed) return false;
+    if (trimmed.startsWith('/')) {
+        return !trimmed.startsWith('//');
+    }
+    return /^https:\/\//i.test(trimmed);
+}
+
+/**
  * الحصول على الرابط المناسب للمادة (للمعاينة داخل القارئ أو التحميل أو الفتح)
  */
 function getMaterialFileUrl(fileOrUrl, mode = 'view', isHtml = false) {
@@ -52,8 +88,17 @@ function getMaterialFileUrl(fileOrUrl, mode = 'view', isHtml = false) {
         return driveInfo.previewUrl;
     }
 
-    if (trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('/')) {
+    if (trimmed.startsWith('//')) {
+        return null;
+    }
+
+    if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith('/')) {
         return trimmed;
+    }
+
+    // حظر أي بروتوكول غير آمن مثل javascript: أو data: أو vbscript:
+    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
+        return null;
     }
 
     return `/uploads/${trimmed}`;
@@ -71,8 +116,14 @@ function resolveSpeakerPhotoUrl(url) {
     if (driveInfo && driveInfo.fileId) {
         return `https://drive.google.com/thumbnail?id=${driveInfo.fileId}&sz=w400`;
     }
-    if (trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('data:') || trimmed.startsWith('/')) {
+    if (trimmed.startsWith('//')) {
+        return 'assets/default-speaker.svg';
+    }
+    if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith('/')) {
         return trimmed;
+    }
+    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
+        return 'assets/default-speaker.svg';
     }
     return `/uploads/${trimmed}`;
 }
@@ -93,8 +144,14 @@ function resolveImageUrl(url, fallbackType = 'cover') {
         // رابط صورة مباشر وسريع من Google Drive
         return `https://drive.google.com/thumbnail?id=${driveInfo.fileId}&sz=w1000`;
     }
-    if (trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('data:') || trimmed.startsWith('/')) {
+    if (trimmed.startsWith('//')) {
+        return 'assets/default-cover.svg';
+    }
+    if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith('/')) {
         return trimmed;
+    }
+    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
+        return 'assets/default-cover.svg';
     }
     return `/uploads/${trimmed}`;
 }
@@ -241,8 +298,8 @@ function updateUserUI() {
         profileGreeting.textContent = `مرحباً بك، ${user.name || 'طالب العلم'}`;
         if (profileEmail) profileEmail.textContent = user.email || '';
         if (profileAvatarCircle) {
-            if (user.picture) {
-                profileAvatarCircle.innerHTML = `<img src="${user.picture}" style="width: 100%; height: 100%; border-radius: 50%; object-fit: cover;">`;
+            if (isSafeAvatarUrl(user.picture)) {
+                profileAvatarCircle.innerHTML = `<img src="${escapeHtml(user.picture.trim())}" style="width: 100%; height: 100%; border-radius: 50%; object-fit: cover;">`;
             } else {
                 profileAvatarCircle.textContent = (user.name || 'ط')[0].toUpperCase();
             }
@@ -285,7 +342,7 @@ function completeGoogleLogin(userData) {
     const user = {
         name: name,
         email: email,
-        picture: userData.picture || 'assets/logo.jpg',
+        picture: isSafeAvatarUrl(userData.picture) ? userData.picture.trim() : '/assets/logo.jpg',
         isGoogle: true,
         verified: true,
         loginDate: new Date().toISOString()
