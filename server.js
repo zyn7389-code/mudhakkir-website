@@ -191,21 +191,24 @@ function buildAbsoluteOgImageUrl(item, origin) {
 }
 
 // حقن وسوم Open Graph و Twitter Cards ديناميكياً لصفحة المادة عند المشاركة في تيليجرام وواتساب
-app.get('/item.html', (req, res, next) => {
+app.get(['/item.html', '/item'], (req, res, next) => {
   try {
     const itemId = (req.query.id || '').trim();
-    const itemHtmlPath = path.join(PUBLIC_DIR, 'item.html');
+    const viewsHtmlPath = path.join(__dirname, 'views', 'item.html');
+    const fallbackHtmlPath = path.join(PUBLIC_DIR, 'item.html');
+    const itemHtmlPath = fs.existsSync(viewsHtmlPath) ? viewsHtmlPath : fallbackHtmlPath;
     if (!fs.existsSync(itemHtmlPath)) return next();
 
     let html = fs.readFileSync(itemHtmlPath, 'utf-8');
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+
     if (!itemId) {
-      res.setHeader('Content-Type', 'text/html; charset=utf-8');
       return res.send(html);
     }
 
     const item = getMaterialById(itemId);
     if (!item) {
-      res.setHeader('Content-Type', 'text/html; charset=utf-8');
       return res.send(html);
     }
 

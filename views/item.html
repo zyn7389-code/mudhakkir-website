@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>مُذَكِّر | تفاصيل المادة العلمية</title>
+    <meta name="description" content="اطّلع على التفريغ العلمي المراجَع والمفهرس بصيغتي PDF والملف التفاعلي مع المصدر الأصلي في مكتبة مُذَكِّر.">
+    <meta name="robots" content="index, follow">
+    <link rel="canonical" href="https://mudhakkir-website-o58u.vercel.app/item.html">
+    <meta property="og:locale" content="ar_AR">
+    <meta property="og:type" content="article">
+    <meta property="og:site_name" content="مُذَكِّر">
+    <meta property="og:title" content="مُذَكِّر | مادة علمية مفرَّغة ومراجَعة">
+    <meta property="og:description" content="اقرأ وحمّل التفريغ العلمي المراجَع كلمةً كلمةً على الأصل بصيغتي PDF والتفاعلي في مشروع مُذَكِّر.">
+    <meta property="og:url" content="https://mudhakkir-website-o58u.vercel.app/item.html">
+    <meta property="og:image" content="https://mudhakkir-website-o58u.vercel.app/assets/logo.jpg">
+    <meta property="og:image:alt" content="شعار مكتبة مُذَكِّر">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="مُذَكِّر | مادة علمية مفرَّغة ومراجَعة">
+    <meta name="twitter:description" content="اقرأ وحمّل التفريغ العلمي المراجَع كلمةً كلمةً على الأصل في مشروع مُذَكِّر.">
+    <meta name="twitter:image" content="https://mudhakkir-website-o58u.vercel.app/assets/logo.jpg">
+    <link rel="stylesheet" href="css/style.css">
+    <meta name="theme-color" content="#4A0E2E">
+    <link rel="icon" href="assets/logo.jpg" type="image/jpeg" sizes="32x32">
+    <link rel="shortcut icon" href="assets/logo.jpg" type="image/jpeg">
+    <link rel="apple-touch-icon" href="assets/logo.jpg">
+    <link rel="manifest" href="/manifest.json">
+    <script src="https://accounts.google.com/gsi/client" async defer></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" defer></script>
+    <script>
+      window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };
+    </script>
+    <script defer src="/_vercel/insights/script.js"></script>
+</head>
+<body>
+    <!-- شريط تقدم القراءة العلوي -->
+    <div id="reading-progress-wrap" class="reading-progress-wrap" aria-hidden="true">
+        <div id="reading-progress-bar" class="reading-progress-bar"></div>
+    </div>
+
+    <!-- الرأس -->
+    <header class="header">
+        <div class="container header-inner">
+            <a href="/" class="logo-link" title="مُذَكِّر">
+                <img src="assets/logo.jpg" alt="شعار مذكر" class="logo-img" width="44" height="44">
+            </a>
+            <nav class="main-nav">
+                <a href="/" class="nav-link">الرئيسية</a>
+                <a href="library.html" class="nav-link">المكتبة</a>
+                <a href="https://t.me/zain050" target="_blank" rel="noopener noreferrer" class="nav-link">قناة التليجرام</a>
+            </nav>
+            <div class="header-actions">
+                <button class="user-btn" id="user-menu-btn" title="حسابي">
+                    <span class="user-icon">👤</span>
+                    <span class="user-label" id="user-btn-label">دخول / حساب</span>
+                </button>
+                <button class="mobile-menu-btn" aria-label="القائمة">☰</button>
+            </div>
+        </div>
+    </header>
+
+    <!-- مسار التنقل (Breadcrumbs) -->
+    <div class="breadcrumbs-section">
+        <div class="container">
+            <nav class="breadcrumbs">
+                <a href="/">الرئيسية</a>
+                <span class="sep">/</span>
+                <a href="library.html">المكتبة</a>
+                <span class="sep">/</span>
+                <span id="breadcrumb-category">المجال</span>
+                <span class="sep">/</span>
+                <span class="current" id="breadcrumb-title">عنوان المادة</span>
+            </nav>
+        </div>
+    </div>
+
+    <!-- بطاقة المعاينة والتعريف الرئيسية -->
+    <section class="item-detail-section">
+        <div class="container">
+            <div class="item-detail-card" id="item-container">
+                <div class="item-detail-layout">
+                    <div class="item-cover-aside" id="item-cover-wrap">
+                        <div class="item-cover-skeleton hidden" id="item-cover-skeleton"></div>
+                        <canvas id="item-cover-canvas" class="hidden" aria-label="غلاف الصفحة الأولى من ملف PDF"></canvas>
+                        <img id="item-cover-img" alt="غلاف المادة" class="hidden">
+                        <div id="item-cover-fallback" class="hidden" style="width: 100%; height: 100%;"></div>
+                    </div>
+                    <div class="item-detail-header" style="flex: 1;">
+                        <div class="item-meta-top">
+                            <span class="badge-tag" id="item-type-badge">نوع المادة</span>
+                            <span class="badge-tag" id="item-category-badge">المجال</span>
+                            <span class="item-status-badge" id="item-status-badge">✓ مراجَع كلمةً بكلمة</span>
+                        </div>
+                        <h1 class="item-detail-title" id="item-title">جاري تحميل عنوان المادة...</h1>
+                        
+                        <div class="item-speaker-row">
+                            <span class="speaker-label">المقدِّم:</span>
+                            <a href="#" id="item-speaker-link" class="speaker-profile-link">
+                                <img id="item-speaker-avatar" class="speaker-avatar-small" src="assets/default-speaker.svg" alt="صورة المقدّم">
+                                <span id="item-speaker-name">اسم المقدّم</span>
+                            </a>
+                        </div>
+
+                        <div class="item-description-box" style="margin-top: 18px;">
+                            <h3 class="box-subtitle">عن هذا التفريغ:</h3>
+                            <p id="item-description" class="item-description-text"></p>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="item-info-grid">
+                    <div class="info-block">
+                        <span class="info-label">تاريخ المراجعة والإضافة</span>
+                        <span class="info-value" id="item-date">-</span>
+                    </div>
+                    <div class="info-block">
+                        <span class="info-label">المصدر الصوتي / المرئي الأصلي</span>
+                        <a href="#" target="_blank" rel="noopener noreferrer" class="info-link" id="item-source-link">🔗 فتح الرابط الأصلي للمحاضرة</a>
+                    </div>
+                </div>
+
+                <!-- أزرار الإجراءات الرئيسية -->
+                <div class="item-primary-actions">
+                    <a href="#" class="btn btn-primary btn-lg" id="btn-open-interactive">
+                        🌐 فتح المطالعة التفاعلية
+                    </a>
+                    <a href="#" class="btn btn-outline btn-lg" id="btn-download-pdf" download>
+                        📕 تحميل ملف PDF
+                    </a>
+                    <a href="#" class="btn btn-outline btn-lg" id="btn-open-pdf-window" style="display: none;">
+                        📕 فتح PDF
+                    </a>
+                    <button class="btn btn-save" id="btn-toggle-favorite">
+                        <span id="fav-icon">🤍</span> <span id="fav-text">حفظ في مكتبتي</span>
+                    </button>
+                    <button class="btn btn-outline" id="btn-share-item" onclick="handleShareItem()" title="مشاركة رابط المادة">
+                        🔗 مشاركة الرابط
+                    </button>
+                    <a href="#" class="btn btn-outline" id="btn-report-feedback" target="_blank" rel="noopener noreferrer" style="display: none;" title="الإبلاغ عن خطأ مطبعي أو إرسال اقتراح">
+                        📝 الإبلاغ عن خطأ مطبعي / اقتراح
+                    </a>
+                </div>
+            </div>
+
+            <!-- حلقات السلسلة إن وجدت -->
+            <div class="series-episodes-section hidden" id="series-episodes-box">
+                <h2 class="sub-section-title">حلقات هذه السلسلة</h2>
+                <div class="episodes-cards-grid" id="episodes-container">
+                    <!-- يتم التحميل عبر JS -->
+                </div>
+            </div>
+
+            <!-- إطار القارئ التفاعلي المدمج + الفهرس المتزامن -->
+            <div class="embedded-reader-section" id="reader-section">
+                <div class="reader-header">
+                    <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+                        <h2 class="sub-section-title" style="margin: 0;">معاينة المطالعة التفاعلية داخل الموقع</h2>
+                        <button type="button" class="btn btn-outline btn-sm" id="btn-toggle-toc">📑 الفهرس</button>
+                    </div>
+                    <a href="#" class="reader-fullscreen-link" id="btn-fullscreen">فتح في شاشة كاملة ⛶</a>
+                </div>
+                <div class="reader-workspace">
+                    <aside class="reader-toc-panel hidden" id="reader-toc-panel" aria-label="فهرس المادة">
+                        <div class="reader-toc-header">
+                            <span>📑 فهرس المحتوى</span>
+                            <button type="button" id="btn-close-toc" class="reader-toc-close" aria-label="إغلاق الفهرس">&times;</button>
+                        </div>
+                        <nav class="reader-toc-list" id="reader-toc-list">
+                            <p class="text-muted" style="font-size: 0.85rem;">جاري استخراج الفهرس...</p>
+                        </nav>
+                    </aside>
+                    <div class="reader-frame-wrapper">
+                        <iframe id="reader-iframe" class="reader-iframe" title="قارئ مذكر التفاعلي"></iframe>
+                    </div>
+                </div>
+            </div>
+
+            <!-- شريط أدوات القراءة العائم -->
+            <div class="reader-floating-toolbar" id="reader-toolbar" role="toolbar" aria-label="أدوات القراءة">
+                <div class="reader-tb-group" title="حجم الخط">
+                    <button type="button" class="reader-tb-btn" id="btn-font-dec" title="تصغير الخط">أ-</button>
+                    <span class="reader-tb-val" id="reader-font-val">١٨</span>
+                    <button type="button" class="reader-tb-btn" id="btn-font-inc" title="تكبير الخط">أ+</button>
+                </div>
+                <span class="reader-tb-divider"></span>
+                <div class="reader-tb-group">
+                    <button type="button" class="reader-tb-btn" id="btn-line-height" title="تباعد الأسطر">↕ تباعد: متوازن</button>
+                    <button type="button" class="reader-tb-btn" id="btn-tb-toc" title="فهرس المادة">📑</button>
+                    <button type="button" class="reader-tb-btn" id="btn-tb-saved" title="حفظ المادة في مكتبتي">🤍 حفظ في محفوظاتي</button>
+                </div>
+            </div>
+            <button type="button" class="reader-tb-toggle-btn" id="btn-reader-tb-toggle" aria-expanded="true" title="إظهار أو إخفاء أدوات القراءة">⚙️ أدوات القراءة</button>
+
+            <!-- قسم التعليقات والمناقشات حول المادة العلمية -->
+            <div class="comments-section" id="comments-section">
+                <div class="comments-header">
+                    <h2 class="sub-section-title" style="margin: 0; display: inline-flex; align-items: center; gap: 10px;">
+                        <span>💬 التعليقات والفوائد</span>
+                        <span class="badge-tag" id="comments-count-badge">٠</span>
+                    </h2>
+                    <p style="color: var(--text-muted); font-size: 0.9rem; margin-top: 4px;">
+                        شارك تقييدك للفوائد أو تعليقك حول هذه المادة العلمية (متاح للأعضاء المسجلين).
+                    </p>
+                </div>
+
+                <!-- صندوق كتابة التعليق -->
+                <div class="comment-box-wrap" id="comment-box-container">
+                    <!-- إذا كان المستخدم مسجلاً: يظهر نموذج التعليق -->
+                    <div id="comment-auth-form" class="hidden">
+                        <div class="comment-author-bar">
+                            <div class="comment-user-avatar" id="comment-user-avatar">👤</div>
+                            <div class="comment-user-meta">
+                                <span class="comment-user-name" id="comment-user-name">طالب العلم</span>
+                                <span class="comment-user-status" id="comment-user-status">✓ مسجل وموثق</span>
+                            </div>
+                        </div>
+                        <form id="comment-form" style="margin-top: 12px;">
+                            <textarea id="comment-input" class="form-input form-textarea" rows="3" placeholder="اكتب تعليقك، فائدة قيّدتها، أو سؤالاً حول المادة العلمية..." required></textarea>
+                            <div style="display: flex; justify-content: flex-end; margin-top: 10px;">
+                                <button type="submit" class="btn btn-primary" id="btn-submit-comment">نشر التعليق</button>
+                            </div>
+                        </form>
+                    </div>
+
+                    <!-- إذا كان المستخدم غير مسجل: يظهر تنبيه تسجيل الدخول للتعليق -->
+                    <div id="comment-guest-prompt" class="comment-guest-card">
+                        <div class="comment-guest-icon">🔒</div>
+                        <div class="comment-guest-content">
+                            <h4 style="color: var(--gold); margin-bottom: 4px; font-size: 1.05rem;">التعليق متاح للأعضاء المسجلين في الموقع</h4>
+                            <p style="color: var(--text-muted); font-size: 0.88rem; margin: 0;">
+                                لتسجيل فائدتك ومشاركتها مع إخوانك، سجّل دخولك بنقرة واحدة مباشرة عبر Google.
+                            </p>
+                        </div>
+                        <button type="button" class="btn btn-primary btn-sm" id="btn-comment-login">تسجيل الدخول للتعليق</button>
+                    </div>
+                </div>
+
+                <!-- قائمة التعليقات السابقة -->
+                <div class="comments-list" id="comments-list">
+                    <div class="comments-loading" id="comments-loading">جاري تحميل التعليقات...</div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- التذييل -->
+    <footer class="footer">
+        <div class="container footer-inner">
+            <img src="assets/logo.jpg" alt="شعار مذكر" class="footer-logo-img">
+            <p class="footer-desc">
+                مشروع مُذَكِّر • لنشر العلم وتيسير مادته للمهتمين وطلبة المعرفة • 
+                <a href="https://t.me/zain050" target="_blank" rel="noopener noreferrer" class="footer-telegram-link">قناة التليجرام @zain050</a>
+            </p>
+            <p class="footer-copy">© 2026 مشروع مُذَكِّر • جميع الحقوق محفوظة</p>
+            <p class="footer-love">صُنع بـ ❤️ لخدمة العلم ونشره</p>
+        </div>
+    </footer>
+
+    <!-- نافذة الحساب -->
+    <div class="modal-overlay hidden" id="auth-modal">
+        <div class="modal-box">
+                        <button class="modal-close-btn" id="modal-close-btn">&times;</button>
+            <div id="auth-forms-container">
+                <!-- تسجيل الدخول عبر Google فقط -->
+                <div class="auth-form-wrap" id="login-form-wrap" style="text-align: center; padding: 8px 4px;">
+                    <img src="assets/logo.jpg" alt="شعار مذكر" style="width: 56px; height: 56px; border-radius: 50%; border: 2px solid var(--gold); margin: 0 auto 12px; display: block; object-fit: cover;">
+                    <h3 class="modal-title" style="margin-bottom: 8px;">حسابك في مُذَكِّر</h3>
+                    <p class="modal-desc" style="margin-bottom: 18px; line-height: 1.7; font-size: 0.9rem;">
+                        تصفّح المكتبة كاملةً متاح للجميع دون الحاجة إلى حساب.<br>
+                        الدخول بحساب Google اختياري لحفظ المفضلة وموضع قراءتك عبر أجهزتك.
+                    </p>
+
+                    <button type="button" class="btn btn-google-auth btn-block" id="btn-google-login" style="display: flex; align-items: center; justify-content: center; gap: 10px; background: #ffffff; color: #1f1f1f; font-weight: 700; border: none; padding: 12px 16px; border-radius: 8px; cursor: pointer; box-shadow: 0 2px 8px rgba(0,0,0,0.3); font-size: 0.95rem;">
+                        <svg width="18" height="18" viewBox="0 0 24 24"><path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.8-2.4 3.65v3h3.88c2.27-2.09 3.665-5.17 3.665-9.09z"/><path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.26v3.09C3.29 21.43 7.37 24 12 24z"/><path fill="#FBBC05" d="M5.28 14.32c-.25-.72-.38-1.49-.38-2.32s.13-1.6.38-2.32V6.59H1.26C.46 8.18 0 9.99 0 12s.46 3.82 1.26 5.41l4.02-3.09z"/><path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.37 0 3.29 2.57 1.26 6.59l4.02 3.09c.95-2.83 3.6-4.93 6.72-4.93z"/></svg>
+                        <span>المتابعة باستخدام حساب Google</span>
+                    </button>
+
+                    <p style="margin-top: 14px; font-size: 0.78rem; color: var(--text-muted);">
+                        🔒 مصادقة آمنة وموثقة مباشرة عبر حسابك في Google.
+                    </p>
+                </div>
+
+                <!-- الملف الشخصي عند الدخول -->
+                <div class="auth-form-wrap hidden" id="profile-wrap">
+                    <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 14px;">
+                        <div id="profile-avatar-circle" style="width: 44px; height: 44px; border-radius: 50%; background: var(--maroon); border: 2px solid var(--gold); display: flex; align-items: center; justify-content: center; font-size: 1.3rem;">
+                            👤
+                        </div>
+                        <div>
+                            <h3 class="modal-title" id="profile-greeting" style="margin: 0; font-size: 1.15rem;">أهلاً بك</h3>
+                            <p class="modal-desc" id="profile-email" style="margin: 2px 0 0; font-size: 0.85rem; color: var(--text-muted);"></p>
+                            <span id="profile-verified-badge" class="badge-tag" style="background: rgba(39, 174, 96, 0.2); color: #2ecc71; border: 1px solid #27ae60; font-size: 0.72rem; margin-top: 4px; display: none;">✓ حساب موثق</span>
+                        </div>
+                    </div>
+                    <div class="profile-actions" style="display: flex; flex-direction: column; gap: 8px;">
+                        <a href="library.html?view=saved" class="btn btn-outline btn-block">📚 مكتبتي المحفوظة</a>
+                        <button class="btn btn-danger btn-block" id="user-logout-btn">تسجيل الخروج</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- إشعارات Toast -->
+    <div class="toast-container" id="toast-container"></div>
+
+    <script src="js/common.js"></script>
+    <script src="js/item.js"></script>
+</body>
+</html>
