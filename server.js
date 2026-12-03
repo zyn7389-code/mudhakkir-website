@@ -1876,9 +1876,107 @@ app.get('/api/render-html/:fileId', async (req, res) => {
       return res.status(response.status).send(`تعذر جلب الملف من Google Drive: ${response.statusText}`);
     }
 
-    const htmlContent = await response.text();
+    const rawHtmlContent = await response.text();
+    const quoteOptionsCleanupScript = `<script>
+(function () {
+  var TARGETS = { 'الفصل': 1, 'القسم': 1, 'الفقرات': 1 };
+
+  function isElementActive(el, input) {
+    if (input && input.checked) return true;
+    if (!el || !el.classList) return false;
+    if (
+      el.classList.contains('active') ||
+      el.classList.contains('selected') ||
+      el.classList.contains('is-active') ||
+      el.classList.contains('checked') ||
+      el.classList.contains('on')
+    ) return true;
+    return (
+      el.getAttribute('aria-pressed') === 'true' ||
+      el.getAttribute('aria-selected') === 'true' ||
+      el.getAttribute('aria-checked') === 'true'
+    );
+  }
+
+  function findAssociatedInput(el) {
+    if (!el) return null;
+    if (el.tagName === 'INPUT') return el;
+    var nested = el.querySelector('input[type="checkbox"], input[type="radio"]');
+    if (nested) return nested;
+    var forId = el.getAttribute && el.getAttribute('for');
+    return forId ? document.getElementById(forId) : null;
+  }
+
+  function deactivateAndHide(el) {
+    if (!el || el.getAttribute('data-mudhakkir-removed') === '1') return;
+    el.setAttribute('data-mudhakkir-removed', '1');
+
+    var input = findAssociatedInput(el);
+    if (isElementActive(el, input)) {
+      if (input && input.checked) {
+        input.checked = false;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      } else if (typeof el.click === 'function') {
+        try { el.click(); } catch (e) {}
+      }
+    }
+
+    el.style.setProperty('display', 'none', 'important');
+    if (input && input !== el) {
+      input.setAttribute('data-mudhakkir-removed', '1');
+      input.style.setProperty('display', 'none', 'important');
+    }
+  }
+
+  function pruneQuoteOptions() {
+    var root = document.body || document.documentElement;
+    if (!root) return;
+    var candidates = root.querySelectorAll('button, [role="button"], label, a, span, div, li');
+    for (var i = 0; i < candidates.length; i++) {
+      var el = candidates[i];
+      if (el.getAttribute('data-mudhakkir-removed') === '1') continue;
+      var text = (el.textContent || '').trim();
+      if (!TARGETS[text]) continue;
+
+      var target = el.closest('button, [role="button"], label');
+      if (target && (target.textContent || '').trim() === text) {
+        deactivateAndHide(target);
+      } else if (el.children.length === 0 || el.querySelector('input[type="checkbox"], input[type="radio"]')) {
+        deactivateAndHide(el);
+      }
+    }
+  }
+
+  pruneQuoteOptions();
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', pruneQuoteOptions);
+  }
+  window.addEventListener('load', pruneQuoteOptions);
+
+  if (typeof MutationObserver !== 'undefined') {
+    var observer = new MutationObserver(function () {
+      pruneQuoteOptions();
+    });
+    var observeTarget = document.body || document.documentElement;
+    if (observeTarget) {
+      observer.observe(observeTarget, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['class', 'aria-pressed', 'aria-selected', 'aria-checked', 'checked']
+      });
+    }
+  }
+})();
+</script>`;
+
+    const htmlContent = /<\/body>/i.test(rawHtmlContent)
+      ? rawHtmlContent.replace(/<\/body>/i, () => `${quoteOptionsCleanupScript}\n</body>`)
+      : `${rawHtmlContent}\n${quoteOptionsCleanupScript}`;
+
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.setHeader('Content-Security-Policy', 'sandbox allow-scripts allow-popups allow-forms');
+    res.setHeader('Content-Security-Policy', 'sandbox allow-same-origin allow-scripts allow-popups allow-forms');
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');

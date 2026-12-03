@@ -294,6 +294,16 @@ function initFullscreenReader(item) {
 
     if (readerIframe) {
         readerIframe.addEventListener('load', setupIframeReader);
+        try {
+            if (
+                readerIframe.contentDocument &&
+                readerIframe.contentDocument.readyState === 'complete' &&
+                readerIframe.contentDocument.location &&
+                readerIframe.contentDocument.location.href !== 'about:blank'
+            ) {
+                setupIframeReader();
+            }
+        } catch {}
     }
 
     saveAndApplyPrefs();

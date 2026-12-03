@@ -856,7 +856,12 @@ function initProfessionalReader(item, isInteractiveHtml) {
     if (readerIframe) {
         readerIframe.addEventListener('load', setupSameOriginIframeFeatures);
         try {
-            if (readerIframe.contentDocument && readerIframe.contentDocument.readyState === 'complete') {
+            if (
+                readerIframe.contentDocument &&
+                readerIframe.contentDocument.readyState === 'complete' &&
+                readerIframe.contentDocument.location &&
+                readerIframe.contentDocument.location.href !== 'about:blank'
+            ) {
                 setupSameOriginIframeFeatures();
             }
         } catch {}

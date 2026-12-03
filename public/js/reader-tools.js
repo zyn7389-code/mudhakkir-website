@@ -500,11 +500,24 @@
         btnTbQuotes.addEventListener('click', window.openMudhakkirSavedQuotesModal);
     }
 
+    function hasBuiltInQuoteSystem(doc) {
+        if (!doc || !doc.documentElement) return false;
+        try {
+            const html = doc.documentElement.innerHTML || '';
+            if (html.includes('مشاركة المقتطف')) return true;
+            if (doc.querySelector('#quote-modal, #quoteModal, .quote-modal, .selection-toolbar, #selection-toolbar, #share-quote-modal')) {
+                return true;
+            }
+        } catch {}
+        return false;
+    }
+
     bindDoc(document);
     restoreHighlightsInDoc(document);
 
     return {
         bindIframeDoc(doc) {
+            if (!doc || hasBuiltInQuoteSystem(doc)) return;
             bindDoc(doc);
             restoreHighlightsInDoc(doc);
         }
