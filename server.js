@@ -153,6 +153,102 @@ app.use('/pdfs', express.static(path.join(PUBLIC_DIR, 'pdfs'), {
   }
 }));
 
+function escapeHtmlServer(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function buildAbsoluteOgImageUrl(item, origin) {
+  const candidates = [
+    item && item.coverImage,
+    item && item.coverUrl,
+    item && item.pdfUrl,
+    item && item.pdfFile,
+  ];
+  for (const raw of candidates) {
+    if (!raw || typeof raw !== 'string') continue;
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.includes('default-cover.svg')) continue;
+    if (trimmed.toLowerCase().includes('drive.google.com')) {
+      const m = trimmed.match(/(?:file\/d\/|uc\?[^\s]*id=|open\?id=|document\/d\/|thumbnail\?[^\s]*id=|[?&]id=)([a-zA-Z0-9_-]+)/);
+      if (m && m[1]) return `https://drive.google.com/thumbnail?id=${m[1]}&sz=w1000`;
+    }
+    if (/^https?:\/\//i.test(trimmed)) {
+      return trimmed.startsWith('http://') ? trimmed.replace(/^http:\/\//i, 'https://') : trimmed;
+    }
+    if (trimmed.startsWith('/')) {
+      return `${origin}${trimmed}`;
+    }
+    if (trimmed.toLowerCase().endsWith('.jpg') || trimmed.toLowerCase().endsWith('.jpeg') || trimmed.toLowerCase().endsWith('.png') || trimmed.toLowerCase().endsWith('.webp')) {
+      return `${origin}/uploads/${trimmed}`;
+    }
+  }
+  return `${origin}/assets/logo.jpg`;
+}
+
+// حقن وسوم Open Graph و Twitter Cards ديناميكياً لصفحة المادة عند المشاركة في تيليجرام وواتساب
+app.get('/item.html', (req, res, next) => {
+  try {
+    const itemId = (req.query.id || '').trim();
+    const itemHtmlPath = path.join(PUBLIC_DIR, 'item.html');
+    if (!fs.existsSync(itemHtmlPath)) return next();
+
+    let html = fs.readFileSync(itemHtmlPath, 'utf-8');
+    if (!itemId) {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      return res.send(html);
+    }
+
+    const item = getMaterialById(itemId);
+    if (!item) {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      return res.send(html);
+    }
+
+    const proto = req.headers['x-forwarded-proto'] || req.protocol || 'https';
+    const host = req.headers.host || 'mudhakkir-website-o58u.vercel.app';
+    const origin = `${proto}://${host}`;
+
+    const rawTitle = `${item.title || 'مادة علمية'}${item.speaker ? ` — ${item.speaker}` : ''} | مُذَكِّر`;
+    const rawDesc = (item.description || 'اطّلع على التفريغ العلمي المراجَع والمفهرس بصيغتي PDF والملف التفاعلي في مكتبة مُذَكِّر.')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const shortDesc = rawDesc.length > 160 ? `${rawDesc.slice(0, 157)}...` : rawDesc;
+    const ogImage = buildAbsoluteOgImageUrl(item, origin);
+    const ogUrl = `${origin}/item.html?id=${encodeURIComponent(item.id)}`;
+
+    const escTitle = escapeHtmlServer(rawTitle);
+    const escDesc = escapeHtmlServer(shortDesc);
+    const escImg = escapeHtmlServer(ogImage);
+    const escUrl = escapeHtmlServer(ogUrl);
+
+    html = html
+      .replace(/<title>[\s\S]*?<\/title>/i, `<title>${escTitle}</title>`)
+      .replace(/<meta\s+name="description"\s+content="[^"]*"\s*>/i, `<meta name="description" content="${escDesc}">`)
+      .replace(/<link\s+rel="canonical"\s+href="[^"]*"\s*>/i, `<link rel="canonical" href="${escUrl}">`)
+      .replace(/<meta\s+property="og:type"\s+content="[^"]*"\s*>/i, `<meta property="og:type" content="article">`)
+      .replace(/<meta\s+property="og:title"\s+content="[^"]*"\s*>/i, `<meta property="og:title" content="${escTitle}">`)
+      .replace(/<meta\s+property="og:description"\s+content="[^"]*"\s*>/i, `<meta property="og:description" content="${escDesc}">`)
+      .replace(/<meta\s+property="og:url"\s+content="[^"]*"\s*>/i, `<meta property="og:url" content="${escUrl}">`)
+      .replace(/<meta\s+property="og:image"\s+content="[^"]*"\s*>/i, `<meta property="og:image" content="${escImg}">`)
+      .replace(/<meta\s+property="og:image:alt"\s+content="[^"]*"\s*>/i, `<meta property="og:image:alt" content="${escTitle}">`)
+      .replace(/<meta\s+name="twitter:card"\s+content="[^"]*"\s*>/i, `<meta name="twitter:card" content="summary_large_image">`)
+      .replace(/<meta\s+name="twitter:title"\s+content="[^"]*"\s*>/i, `<meta name="twitter:title" content="${escTitle}">`)
+      .replace(/<meta\s+name="twitter:description"\s+content="[^"]*"\s*>/i, `<meta name="twitter:description" content="${escDesc}">`)
+      .replace(/<meta\s+name="twitter:image"\s+content="[^"]*"\s*>/i, `<meta name="twitter:image" content="${escImg}">`);
+
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.send(html);
+  } catch (err) {
+    console.warn('OG injection error:', err.message);
+    next();
+  }
+});
+
 // تقديم الملفات الثابتة
 app.use(express.static(PUBLIC_DIR));
 app.use('/uploads', express.static(UPLOADS_DIR));
