@@ -1368,19 +1368,38 @@ app.get('/api/proxy-pdf/:id', async (req, res) => {
       return res.status(404).json({ error: 'لا يوجد ملف PDF لهذه المادة' });
     }
 
+    res.setHeader('Access-Control-Allow-Origin', '*');
     let targetUrl = rawPdf.trim();
     const driveMatch = targetUrl.match(/(?:file\/d\/|uc\?[^\s]*id=|open\?id=|document\/d\/|[?&]id=)([a-zA-Z0-9_-]+)/);
     if (driveMatch && driveMatch[1]) {
       targetUrl = `https://drive.google.com/uc?export=download&id=${driveMatch[1]}`;
     } else if (!/^https?:\/\//i.test(targetUrl)) {
-      const safePath = targetUrl.startsWith('/') ? targetUrl.slice(1) : `uploads/${path.basename(targetUrl)}`;
-      const localPath = path.join(__dirname, safePath.startsWith('pdfs/') ? path.join('public', safePath) : safePath);
-      if (fs.existsSync(localPath)) {
-        res.setHeader('Content-Type', 'application/pdf');
-        res.setHeader('Content-Disposition', 'inline');
-        return res.sendFile(localPath);
+      const cleanRel = targetUrl.replace(/^\/+/, '').replace(/^public\//i, '');
+      const baseName = path.basename(cleanRel);
+      const candidates = [
+        path.join(__dirname, 'public', cleanRel),
+        path.join(__dirname, 'public', 'pdfs', baseName),
+        path.join(__dirname, cleanRel),
+        path.join(__dirname, 'uploads', baseName),
+      ];
+
+      for (const localPath of candidates) {
+        if (fs.existsSync(localPath) && fs.statSync(localPath).isFile()) {
+          res.setHeader('Content-Type', 'application/pdf');
+          res.setHeader('Content-Disposition', 'inline');
+          res.setHeader('Access-Control-Allow-Origin', '*');
+          return res.sendFile(localPath);
+        }
       }
-      return res.status(404).json({ error: 'الملف غير موجود' });
+
+      // على Vercel قد تكون الملفات الثابتة في public/pdfs/ متاحة عبر CDN الدومين نفسه
+      if (req.headers.host) {
+        const proto = req.headers['x-forwarded-proto'] || req.protocol || 'https';
+        const webPath = cleanRel.startsWith('pdfs/') ? cleanRel : `pdfs/${baseName}`;
+        targetUrl = `${proto}://${req.headers.host}/${webPath}`;
+      } else {
+        return res.status(404).json({ error: 'الملف غير موجود' });
+      }
     }
 
     const response = await fetch(targetUrl, {
@@ -1393,6 +1412,7 @@ app.get('/api/proxy-pdf/:id', async (req, res) => {
     const buf = Buffer.from(await response.arrayBuffer());
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', 'inline');
+    res.setHeader('Access-Control-Allow-Origin', '*');
     res.send(buf);
   } catch (err) {
     console.error('PDF proxy error:', err);
