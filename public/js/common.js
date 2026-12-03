@@ -587,19 +587,27 @@ function getMudhakkirVisitorMeta() {
     return { visitorId, isNewVisitor };
 }
 
+const RECENT_READ_WINDOW_MS = 10 * 60 * 1000;
+
 function recordReadHistory(itemId, title) {
     try {
         let history = JSON.parse(localStorage.getItem(READING_HISTORY_KEY) || '[]');
+        const prevEntry = history.find(h => h.id === itemId);
+        const prevTs = prevEntry && prevEntry.timestamp ? new Date(prevEntry.timestamp).getTime() : 0;
+        const recentlyTracked = prevTs > 0 && (Date.now() - prevTs) < RECENT_READ_WINDOW_MS;
+
         history = history.filter(h => h.id !== itemId);
         history.unshift({
             id: itemId,
             title,
-            timestamp: new Date().toISOString()
+            timestamp: recentlyTracked ? prevEntry.timestamp : new Date().toISOString()
         });
         if (history.length > 50) history = history.slice(0, 50);
         localStorage.setItem(READING_HISTORY_KEY, JSON.stringify(history));
 
         window.__mudhakkirCurrentItem = { id: itemId, title: title || 'مادة علمية' };
+        if (recentlyTracked) return;
+
         const { visitorId } = getMudhakkirVisitorMeta();
 
         // تسجيل قراءة المادة لإحصائية الزوار لدى المدير
@@ -747,19 +755,28 @@ function initStudyTimeTracker() {
     currentRankId = initialRank.id;
     updateTrackerUI(0, totalSeconds, initialRank);
 
-    // 4. تشغيل العداد الحي
+    function persistStudySeconds() {
+        try {
+            localStorage.setItem(STUDY_SECONDS_KEY, String(totalSeconds));
+        } catch {}
+    }
+
+    // 4. تشغيل العداد الحي (الحفظ في localStorage كل 15 ثانية وعند إخفاء/إغلاق الصفحة)
     setInterval(() => {
         if (document.hidden) return;
         sessionSeconds++;
         unsentReadingSeconds++;
         totalSeconds++;
-        localStorage.setItem(STUDY_SECONDS_KEY, totalSeconds);
+        if (sessionSeconds % 15 === 0) {
+            persistStudySeconds();
+        }
 
         const currentMinutes = totalSeconds / 60;
         const rank = getStudyRank(currentMinutes);
 
         if (currentRankId && rank.id !== currentRankId) {
             currentRankId = rank.id;
+            persistStudySeconds();
             showToast(`🎉 مبارك! ارتقيت إلى وسام: ${rank.icon} «${rank.title}» في طلب العلم`, 'success');
         }
 
@@ -803,10 +820,12 @@ function initStudyTimeTracker() {
 
     document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'hidden') {
+            persistStudySeconds();
             flushReadingTime(true);
         }
     });
     window.addEventListener('pagehide', () => {
+        persistStudySeconds();
         flushReadingTime(true);
     });
 }

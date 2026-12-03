@@ -114,6 +114,12 @@
 
     <!-- شريط أدوات القراءة العائم -->
     <div class="reader-floating-toolbar" id="reader-toolbar" role="toolbar" aria-label="أدوات القراءة">
+        <div class="reader-tb-group reader-theme-group" role="group" aria-label="وضع القراءة">
+            <button type="button" class="reader-tb-btn reader-theme-btn" data-theme="dark" title="الوضع الليلي">🌙 ليلي</button>
+            <button type="button" class="reader-tb-btn reader-theme-btn" data-theme="sepia" title="الوضع الورقي المريح">📜 ورقي</button>
+            <button type="button" class="reader-tb-btn reader-theme-btn" data-theme="day" title="الوضع النهاري">☀️ نهاري</button>
+        </div>
+        <span class="reader-tb-divider"></span>
         <div class="reader-tb-group" title="حجم الخط">
             <button type="button" class="reader-tb-btn" id="btn-font-dec" title="تصغير الخط">أ-</button>
             <span class="reader-tb-val" id="reader-font-val">١٨</span>
@@ -123,6 +129,7 @@
         <div class="reader-tb-group">
             <button type="button" class="reader-tb-btn" id="btn-line-height" title="تباعد الأسطر">↕ تباعد: متوازن</button>
             <button type="button" class="reader-tb-btn" id="btn-tb-toc" title="فهرس المادة">📑</button>
+            <button type="button" class="reader-tb-btn" id="btn-tb-quotes" title="اقتباساتي وتظليلاتي المحفوظة">🔖 اقتباساتي</button>
             <button type="button" class="reader-tb-btn" id="btn-tb-saved" title="حفظ المادة في مكتبتي">🤍 حفظ في محفوظاتي</button>
         </div>
     </div>
@@ -131,6 +138,7 @@
     <div class="toast-container" id="toast-container"></div>
 
     <script src="js/common.js"></script>
+    <script src="js/reader-tools.js"></script>
     <script src="js/reader.js"></script>
 </body>
 </html>

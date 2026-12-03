@@ -2,7 +2,7 @@
 <html lang="ar" dir="rtl">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>مُذَكِّر | قارئ PDF</title>
     <meta name="robots" content="index, follow">
     <meta name="theme-color" content="#4A0E2E">
@@ -11,36 +11,74 @@
     <link rel="shortcut icon" href="assets/logo.jpg" type="image/jpeg">
     <link rel="apple-touch-icon" href="assets/logo.jpg">
     <link rel="manifest" href="/manifest.json">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" defer></script>
     <style>
         html, body { height: 100%; margin: 0; overflow: hidden; background: #14080d; }
-        .pdf-shell { display: flex; flex-direction: column; height: 100vh; width: 100vw; }
+        .pdf-shell { display: flex; flex-direction: column; height: 100vh; height: 100dvh; width: 100vw; }
         .pdf-topbar {
             display: flex; align-items: center; justify-content: space-between; gap: 10px;
             padding: 8px 14px; background: rgba(24, 9, 15, 0.96);
             border-bottom: 1.5px solid rgba(247, 186, 7, 0.35); flex-shrink: 0; z-index: 900;
             flex-wrap: wrap;
         }
+        .pdf-topbar-nav {
+            display: flex; align-items: center; gap: 6px;
+        }
         .pdf-topbar-title {
             color: var(--gold); font-size: 0.96rem; font-weight: 700; margin: 0;
             white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; text-align: center;
+            min-width: 140px;
         }
-        .pdf-native-wrap {
-            flex: 1; min-height: 0; width: 100%; position: relative; display: flex;
-            background: #1c0a12;
+        .pdf-controls {
+            display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: center;
         }
-        #pdf-native-iframe {
-            width: 100%; height: 100%; border: none; flex: 1; display: block;
-            background: #1c0a12;
+        .pdf-control-group {
+            display: inline-flex; align-items: center; gap: 5px;
+            background: rgba(74, 14, 46, 0.45);
+            border: 1px solid rgba(247, 186, 7, 0.3);
+            border-radius: 8px;
+            padding: 3px 6px;
+        }
+        .pdf-page-indicator, .pdf-zoom-label {
+            color: var(--text); font-size: 0.84rem; font-weight: 700;
+            min-width: 48px; text-align: center; user-select: none;
+        }
+        .pdf-viewer-wrap {
+            flex: 1; min-height: 0; width: 100%; position: relative;
+            background: #1c0a12; overflow: hidden; display: flex; flex-direction: column;
+        }
+        .pdf-canvas-container {
+            flex: 1; width: 100%; overflow: auto; -webkit-overflow-scrolling: touch;
+            display: flex; justify-content: center; align-items: flex-start;
+            padding: 16px 12px 28px;
+        }
+        #pdf-render-canvas {
+            display: block;
+            background: #ffffff;
+            border-radius: 6px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.65);
+            border: 1px solid rgba(247, 186, 7, 0.25);
+            max-width: none;
         }
         .pdf-loading-overlay {
-            position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-            color: var(--gold); font-size: 1.05rem; background: #1c0a12; z-index: 5;
-            pointer-events: none; transition: opacity 0.25s ease;
+            position: absolute; inset: 0; display: flex; flex-direction: column;
+            align-items: center; justify-content: center; gap: 12px;
+            color: var(--gold); font-size: 1.02rem; background: rgba(28, 10, 18, 0.94); z-index: 15;
+            transition: opacity 0.25s ease; text-align: center; padding: 20px;
         }
-        .pdf-loading-overlay.hidden { opacity: 0; visibility: hidden; }
-        @media (max-width: 640px) {
+        .pdf-loading-overlay.hidden { opacity: 0; visibility: hidden; pointer-events: none; }
+        .pdf-spinner {
+            width: 38px; height: 38px; border-radius: 50%;
+            border: 3px solid rgba(247, 186, 7, 0.25);
+            border-top-color: var(--gold);
+            animation: pdfSpin 0.85s linear infinite;
+        }
+        @keyframes pdfSpin { to { transform: rotate(360deg); } }
+        @media (max-width: 768px) {
             .pdf-topbar { padding: 6px 10px; gap: 6px; }
             .pdf-topbar-title { font-size: 0.86rem; order: 3; flex-basis: 100%; }
+            .pdf-controls { order: 4; flex-basis: 100%; justify-content: space-between; gap: 6px; }
+            .pdf-canvas-container { padding: 10px 6px 24px; }
         }
     </style>
     <script>
@@ -51,21 +89,40 @@
 <body>
     <div class="pdf-shell">
         <header class="pdf-topbar">
-            <div style="display: flex; align-items: center; gap: 6px;">
+            <div class="pdf-topbar-nav">
                 <a href="library.html" id="btn-back-item" class="btn btn-outline btn-sm">← المادة</a>
                 <a href="library.html" class="btn btn-outline btn-sm">📖 المكتبة</a>
             </div>
+
             <h1 class="pdf-topbar-title" id="pdf-page-title">جاري تحميل ملف PDF...</h1>
-            <div style="display: flex; align-items: center; gap: 6px;">
+
+            <div class="pdf-controls">
+                <div class="pdf-control-group" aria-label="التنقل بين الصفحات">
+                    <button type="button" class="btn btn-outline btn-sm" id="btn-pdf-prev" title="الصفحة السابقة" disabled>السابق</button>
+                    <span class="pdf-page-indicator" id="pdf-page-indicator">
+                        <span id="pdf-page-num">٠</span> / <span id="pdf-page-count">٠</span>
+                    </span>
+                    <button type="button" class="btn btn-outline btn-sm" id="btn-pdf-next" title="الصفحة التالية" disabled>التالي</button>
+                </div>
+
+                <div class="pdf-control-group" aria-label="التكبير والتصغير">
+                    <button type="button" class="btn btn-outline btn-sm" id="btn-pdf-zoom-out" title="تصغير">−</button>
+                    <span class="pdf-zoom-label" id="pdf-zoom-label">١٠٠٪</span>
+                    <button type="button" class="btn btn-outline btn-sm" id="btn-pdf-zoom-in" title="تكبير">+</button>
+                </div>
+
                 <a href="#" id="btn-manual-download" class="btn btn-primary btn-sm" download>📕 تحميل PDF</a>
             </div>
         </header>
 
-        <main class="pdf-native-wrap">
+        <main class="pdf-viewer-wrap" id="pdf-viewer-wrap">
             <div class="pdf-loading-overlay" id="pdf-loading-overlay">
-                ⏳ جاري فتح ملف PDF...
+                <div class="pdf-spinner" aria-hidden="true"></div>
+                <div id="pdf-loading-text">جاري فتح ملف PDF...</div>
             </div>
-            <iframe id="pdf-native-iframe" title="عارض ملف PDF" width="100%" height="100%"></iframe>
+            <div class="pdf-canvas-container" id="pdf-canvas-container">
+                <canvas id="pdf-render-canvas"></canvas>
+            </div>
         </main>
     </div>
 

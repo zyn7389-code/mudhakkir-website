@@ -19,6 +19,36 @@
         localStorage.setItem(QUOTES_KEY, JSON.stringify(list));
     }
 
+    function copyTextFallback(text) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        return ok;
+    }
+
+    async function copyText(text, successMsg) {
+        try {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                await navigator.clipboard.writeText(text);
+            } else if (!copyTextFallback(text)) {
+                throw new Error('copy failed');
+            }
+            showToast(successMsg || 'تم النسخ بنجاح 📋', 'success');
+        } catch {
+            if (copyTextFallback(text)) {
+                showToast(successMsg || 'تم النسخ بنجاح 📋', 'success');
+            } else {
+                showToast('تعذر النسخ التلقائي، استخدم Ctrl+C', 'info');
+            }
+        }
+    }
+
     function wrapArabicText(ctx, text, maxWidth) {
         const paragraphs = String(text || '').split(/\n+/);
         const lines = [];
@@ -287,6 +317,8 @@
                 <button type="button" class="quote-sel-btn" id="qbtn-highlight">🖍️ تظليل</button>
                 <button type="button" class="quote-sel-btn" id="qbtn-save">🔖 حفظ في محفوظاتي</button>
             `;
+            actionBar.addEventListener('pointerdown', (e) => e.preventDefault());
+            actionBar.addEventListener('mousedown', (e) => e.preventDefault());
             document.body.appendChild(actionBar);
         }
 
@@ -300,36 +332,6 @@
 
     function formatQuoteWithSource(text) {
         return `${text.trim()}\n\nالمصدر: ${item.title || 'مادة علمية'} — مكتبة مُذَكِّر\n${getItemPageUrl()}`;
-    }
-
-    function copyTextFallback(text) {
-        const ta = document.createElement('textarea');
-        ta.value = text;
-        ta.setAttribute('readonly', '');
-        ta.style.position = 'fixed';
-        ta.style.opacity = '0';
-        document.body.appendChild(ta);
-        ta.select();
-        const ok = document.execCommand('copy');
-        document.body.removeChild(ta);
-        return ok;
-    }
-
-    async function copyText(text, successMsg) {
-        try {
-            if (navigator.clipboard && navigator.clipboard.writeText) {
-                await navigator.clipboard.writeText(text);
-            } else if (!copyTextFallback(text)) {
-                throw new Error('copy failed');
-            }
-            showToast(successMsg || 'تم النسخ بنجاح 📋', 'success');
-        } catch {
-            if (copyTextFallback(text)) {
-                showToast(successMsg || 'تم النسخ بنجاح 📋', 'success');
-            } else {
-                showToast('تعذر النسخ التلقائي، استخدم Ctrl+C', 'info');
-            }
-        }
     }
 
     function checkSelection(doc) {
@@ -492,9 +494,10 @@
     };
 
     // === لوحة المحفوظات (الاقتباسات + التظليلات) ===
-    const btnTbSaved = document.getElementById('btn-tb-saved');
-    if (btnTbSaved) {
-        btnTbSaved.addEventListener('click', window.openMudhakkirSavedQuotesModal);
+    const btnTbQuotes = document.getElementById('btn-tb-quotes');
+    if (btnTbQuotes && !btnTbQuotes._mudhakkirQuotesBound) {
+        btnTbQuotes._mudhakkirQuotesBound = true;
+        btnTbQuotes.addEventListener('click', window.openMudhakkirSavedQuotesModal);
     }
 
     bindDoc(document);

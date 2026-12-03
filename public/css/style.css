@@ -3514,3 +3514,61 @@ mark.mudhakkir-highlight {
         justify-content: center;
     }
 }
+
+/* =========================================================
+   أوضاع القراءة وأدوات القارئ وحالة تحميل المقدّم (الدفعة الثانية)
+   ========================================================= */
+.reader-theme-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.reader-theme-btn.active {
+    background: var(--gold);
+    color: #2b071a;
+    border-color: var(--gold);
+    font-weight: 800;
+}
+
+.reader-tb-btn#btn-tb-quotes {
+    border-color: rgba(247, 186, 7, 0.4);
+}
+
+@media (max-width: 640px) {
+    .quote-selection-bar {
+        bottom: 68px;
+        padding: 5px 8px;
+        gap: 5px;
+    }
+    .quote-sel-btn {
+        padding: 5px 10px;
+        font-size: 0.76rem;
+    }
+}
+
+.speaker-loading-state {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding: 48px 16px;
+    color: var(--gold);
+    font-size: 0.98rem;
+    text-align: center;
+}
+
+.speaker-loading-spinner {
+    width: 38px;
+    height: 38px;
+    border-radius: 50%;
+    border: 3px solid rgba(247, 186, 7, 0.25);
+    border-top-color: var(--gold);
+    animation: speakerSpin 0.85s linear infinite;
+}
+
+@keyframes speakerSpin {
+    to { transform: rotate(360deg); }
+}

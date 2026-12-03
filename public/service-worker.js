@@ -4,7 +4,7 @@
  * مع استبعاد مسارات الإدارة وطلبات التعديل تماماً للأمان.
  */
 
-const CACHE_NAME = 'mudhakkir-pwa-v24';
+const CACHE_NAME = 'mudhakkir-pwa-v25';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -22,6 +22,7 @@ const STATIC_ASSETS = [
   '/js/library.js',
   '/js/item.js',
   '/js/reader.js',
+  '/js/reader-tools.js',
   '/js/pdf-reader.js',
   '/js/speaker.js',
   '/assets/icon-192.png',
@@ -51,10 +52,13 @@ function isAdminOrUnsafeRequest(request) {
   if (request.method !== 'GET') return true;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return true;
-  const p = url.pathname;
+  const p = url.pathname.toLowerCase();
   return (
     p.startsWith('/admin') ||
-    p.startsWith('/api/')
+    p.startsWith('/api/') ||
+    p.endsWith('.pdf') ||
+    p.startsWith('/pdfs/') ||
+    p.startsWith('/library-pdfs/')
   );
 }
 

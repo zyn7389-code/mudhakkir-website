@@ -55,15 +55,49 @@ function initFullscreenReader(item) {
         { val: 2.2, label: 'واسع' }
     ];
 
+    const THEME_STYLES = {
+        dark: {
+            bg: '#18090f',
+            text: '#f2eaee',
+            heading: '#f7ba07',
+            link: '#ffd147',
+            quoteBg: 'rgba(74, 14, 46, 0.35)',
+            border: 'rgba(247, 186, 7, 0.25)'
+        },
+        sepia: {
+            bg: '#f4ecd8',
+            text: '#3b2f23',
+            heading: '#5c1a36',
+            link: '#7a1e44',
+            quoteBg: '#eadec2',
+            border: 'rgba(92, 26, 54, 0.22)'
+        },
+        day: {
+            bg: '#ffffff',
+            text: '#1f2328',
+            heading: '#4A0E2E',
+            link: '#6d1543',
+            quoteBg: '#f6f8fa',
+            border: 'rgba(74, 14, 46, 0.18)'
+        }
+    };
+
     let prefs = { theme: 'dark', fontSize: 18, lineHeightIdx: 1 };
     try {
         const saved = JSON.parse(localStorage.getItem(PREFS_KEY) || 'null');
         if (saved && typeof saved === 'object') {
-            prefs.theme = ['white', 'day', 'dark', 'sepia'].includes(saved.theme) ? saved.theme : 'dark';
+            const rawTheme = saved.theme === 'white' ? 'day' : saved.theme;
+            prefs.theme = ['day', 'dark', 'sepia'].includes(rawTheme) ? rawTheme : 'dark';
             prefs.fontSize = Math.min(26, Math.max(14, parseInt(saved.fontSize, 10) || 18));
             prefs.lineHeightIdx = (saved.lineHeightIdx >= 0 && saved.lineHeightIdx < LINE_HEIGHTS.length) ? saved.lineHeightIdx : 1;
         }
     } catch {}
+
+    const quoteTools = (typeof window.initMudhakkirQuoteTools === 'function')
+        ? window.initMudhakkirQuoteTools(item)
+        : null;
+
+    const themeBtns = Array.from(document.querySelectorAll('.reader-theme-btn[data-theme]'));
 
     const progressBar = document.getElementById('reading-progress-bar');
     const tocPanel = document.getElementById('reader-toc-panel');
@@ -102,17 +136,13 @@ function initFullscreenReader(item) {
 
     function applyPrefsToIframe() {
         if (!readerIframe) return;
+        const themeCfg = THEME_STYLES[prefs.theme] || THEME_STYLES.dark;
+        readerIframe.style.background = themeCfg.bg;
         try {
             const doc = readerIframe.contentDocument;
             if (!doc || !doc.head || !doc.body) return;
 
-            const isDefaultPrefs = (prefs.fontSize === 18 && prefs.lineHeightIdx === 1);
             let styleEl = doc.getElementById('mudhakkir-reader-override');
-            if (isDefaultPrefs) {
-                if (styleEl) styleEl.remove();
-                return;
-            }
-
             if (!styleEl) {
                 styleEl = doc.createElement('style');
                 styleEl.id = 'mudhakkir-reader-override';
@@ -122,13 +152,29 @@ function initFullscreenReader(item) {
             const lhVal = LINE_HEIGHTS[prefs.lineHeightIdx].val;
             styleEl.textContent = `
                 html, body {
+                    background-color: ${themeCfg.bg} !important;
+                    color: ${themeCfg.text} !important;
                     font-size: ${prefs.fontSize}px !important;
                     line-height: ${lhVal} !important;
                     padding-bottom: 90px !important;
+                    transition: background-color 0.2s ease, color 0.2s ease;
+                }
+                p, li, div, span, td, th {
+                    color: inherit;
                 }
                 p, li, blockquote {
                     font-size: ${prefs.fontSize}px !important;
                     line-height: ${lhVal} !important;
+                }
+                h1, h2, h3, h4, h5, h6 {
+                    color: ${themeCfg.heading} !important;
+                }
+                a {
+                    color: ${themeCfg.link} !important;
+                }
+                blockquote {
+                    background-color: ${themeCfg.quoteBg} !important;
+                    border-color: ${themeCfg.border} !important;
                 }
             `;
         } catch {}
@@ -141,8 +187,24 @@ function initFullscreenReader(item) {
         if (fontValEl) fontValEl.textContent = toArabicNumerals(prefs.fontSize);
         if (btnLineHeight) btnLineHeight.textContent = `↕ تباعد: ${lh.label}`;
 
+        themeBtns.forEach(btn => {
+            const active = btn.dataset.theme === prefs.theme;
+            btn.classList.toggle('active', active);
+            btn.setAttribute('aria-pressed', String(active));
+        });
+
         applyPrefsToIframe();
     }
+
+    themeBtns.forEach(btn => {
+        btn.addEventListener('click', () => {
+            const nextTheme = btn.dataset.theme;
+            if (THEME_STYLES[nextTheme]) {
+                prefs.theme = nextTheme;
+                saveAndApplyPrefs();
+            }
+        });
+    });
 
     const btnFontDec = document.getElementById('btn-font-dec');
     const btnFontInc = document.getElementById('btn-font-inc');
@@ -181,6 +243,9 @@ function initFullscreenReader(item) {
             if (!doc || !win) return;
 
             applyPrefsToIframe();
+            if (quoteTools && typeof quoteTools.bindIframeDoc === 'function') {
+                quoteTools.bindIframeDoc(doc);
+            }
 
             const headings = Array.from(doc.querySelectorAll('h1, h2, h3'));
             if (headings.length > 0 && tocList) {
