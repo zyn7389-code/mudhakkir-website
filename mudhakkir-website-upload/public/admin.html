@@ -4,8 +4,12 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>مُذَكِّر | لوحة إدارة المواد العلمية</title>
+    <meta name="robots" content="noindex, nofollow">
     <link rel="stylesheet" href="css/style.css">
-    <link rel="icon" href="assets/logo.jpg" type="image/jpeg">
+    <meta name="theme-color" content="#4A0E2E">
+    <link rel="icon" href="assets/logo.jpg" type="image/jpeg" sizes="32x32">
+    <link rel="shortcut icon" href="assets/logo.jpg" type="image/jpeg">
+    <link rel="apple-touch-icon" href="assets/logo.jpg">
     <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -13,7 +17,7 @@
     <header class="header">
         <div class="container header-inner">
             <a href="/" class="logo-link" title="شعار مُذَكِّر">
-                <img src="assets/logo.jpg" alt="شعار مذكر" class="logo-img">
+                <img src="assets/logo.jpg" alt="شعار مذكر" class="logo-img" width="44" height="44">
             </a>
             <nav class="main-nav">
                 <a href="/" class="nav-link">الرئيسية</a>
@@ -86,7 +90,10 @@
                             رصد دقيق وشامل لعدد الزوار، المستخدمين المسجلين، ووقت القراءة والمدارسة في الموقع.
                         </p>
                     </div>
-                    <button type="button" class="btn btn-outline btn-sm" id="btn-refresh-stats">🔄 تحديث الإحصائيات</button>
+                    <div style="display: flex; gap: 8px;">
+                        <button type="button" class="btn btn-outline btn-sm" id="btn-refresh-stats">🔄 تحديث الإحصائيات</button>
+                        <button type="button" class="btn btn-outline btn-sm" id="btn-reset-stats" style="color: #ff8585; border-color: rgba(231, 76, 60, 0.4);" onclick="handleResetStats()">🗑️ تصفير الإحصائيات</button>
+                    </div>
                 </div>
 
                 <!-- شبكة بطاقات مؤشرات الزوار -->
@@ -130,19 +137,62 @@
                 </div>
             </div>
 
-            <!-- إعدادات النشر التلقائي عبر GitHub -->
-            <div class="upload-card" style="margin-bottom: 24px; border: 1px solid rgba(247, 186, 7, 0.3); background: rgba(74, 14, 46, 0.25);">
+            <!-- إعدادات المدير ومعرّف Google Client ID (مستقلة تماماً) -->
+            <div class="upload-card" style="margin-bottom: 20px; border: 1.5px solid rgba(247, 186, 7, 0.4); background: rgba(74, 14, 46, 0.35);">
+                <h3 class="card-title" style="margin-bottom: 8px; color: var(--gold);">👑 إعدادات المدير ومعرّف Google Client ID</h3>
+                <p style="color: var(--text-muted); font-size: 0.88rem; margin-bottom: 16px;">
+                    احفظ بريدك ومعرّف جوجل هنا بضغطة زر واحدة مستقلة تماماً، دون أي حاجة لبيانات GitHub.
+                </p>
+
+                <div class="form-grid-2">
+                    <div class="form-group">
+                        <label for="admin-auto-email" style="color: var(--gold); font-weight: bold;">👑 بريد المدير المعتمد (للدخول التلقائي دون كلمة مرور)</label>
+                        <input type="email" id="admin-auto-email" class="form-input" placeholder="مثال: your.email@gmail.com" style="margin-top: 4px;">
+                        <small class="form-hint" style="color: #ffe699;">بمجرد حفظه، سيتعرف عليك الموقع كمدير تلقائياً دون كتابة كلمة المرور كل مرة.</small>
+                    </div>
+                    <div class="form-group">
+                        <label for="google-client-id" style="color: #ffffff; font-weight: bold;">معرّف عميل Google Cloud (Google Client ID)</label>
+                        <input type="text" id="google-client-id" class="form-input" placeholder="مثال: xxxxxx.apps.googleusercontent.com" style="margin-top: 4px;">
+                        <small class="form-hint" style="color: var(--text-muted);">لإظهار نافذة حسابات Google الرسمية للمستخدمين بنقرة واحدة.</small>
+                    </div>
+                </div>
+
+                <!-- خيار إظهار أو إخفاء خيار المدير في الواجهة العامة -->
+                <div style="margin-top: 14px; padding: 12px; background: rgba(0,0,0,0.25); border-radius: 8px; border: 1px solid rgba(255,255,255,0.08); display: flex; align-items: center; justify-content: space-between;">
+                    <div>
+                        <div style="font-weight: bold; color: #ffffff; font-size: 0.95rem;">🔒 إخفاء خيار الإدارة تماماً عن الزوار والواجهة العامة</div>
+                        <div style="color: var(--text-muted); font-size: 0.8rem; margin-top: 2px;">عند تفعيل الإخفاء، لن يظهر أي زر أو خيار للإدارة في نافذة تسجيل الدخول للمستخدمين والزوار أبداً.</div>
+                    </div>
+                    <label style="position: relative; display: inline-flex; align-items: center; cursor: pointer; margin-right: 15px;">
+                        <input type="checkbox" id="hide-admin-public-toggle" style="width: 20px; height: 20px; accent-color: var(--gold); cursor: pointer;" checked>
+                        <span style="margin-right: 8px; font-weight: 600; font-size: 0.9rem; color: var(--gold);">مخفي عن العامة</span>
+                    </label>
+                </div>
+
+                <div style="margin-top: 14px;">
+                    <button type="button" class="btn btn-primary btn-sm" id="btn-save-admin-settings" style="font-weight: bold; padding: 10px 20px;">
+                        💾 حفظ إعدادات المدير وGoogle
+                    </button>
+                </div>
+            </div>
+
+            <!-- إعدادات النشر التلقائي عبر GitHub (اختياري) -->
+            <div class="upload-card" style="margin-bottom: 24px; border: 1px solid rgba(255, 255, 255, 0.1); background: rgba(0, 0, 0, 0.2);">
                 <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px;">
                     <div>
                         <h3 class="card-title" style="margin: 0; display: inline-flex; align-items: center; gap: 8px;">
-                            <span>⚡ النشر التلقائي المباشر (عبر GitHub)</span>
+                            <span>⚡ النشر التلقائي عبر GitHub إلى Vercel</span>
                             <span id="gh-status-badge" class="badge-tag" style="background: rgba(231, 76, 60, 0.2); color: #e74c3c; border: 1px solid #c0392b; font-size: 0.75rem;">غير متصل</span>
                         </h3>
                         <p style="color: var(--text-muted); font-size: 0.88rem; margin: 4px 0 0;">
-                            عند تفعيل هذا الربط (مرة واحدة فقط)، أي مادة تحفظها في لوحة التحكم ستُنشر تلقائياً فوراً على Vercel دون الحاجة لتنزيل ورفع أي ملفات يدوياً.
+                            (اختياري) عند ربطه، يُنشر أي ملف تضيفه في لوحة التحكم تلقائياً إلى مستودعك ويتحدث Vercel فوراً.
                         </p>
                     </div>
-                    <button type="button" class="btn btn-outline btn-sm" id="btn-toggle-gh-setup">⚙️ ضبط الإعدادات</button>
+                    <button type="button" class="btn btn-outline btn-sm" id="btn-toggle-gh-setup">⚙️ إظهار / إخفاء إعدادات GitHub</button>
+                </div>
+
+                <div id="gh-env-notice" class="hidden" style="margin-top: 8px; padding: 10px 14px; border-radius: 8px; background: rgba(39, 174, 96, 0.12); border: 1px solid rgba(39, 174, 96, 0.35); color: #2ecc71; font-size: 0.86rem;">
+                    🔒 الربط مثبّت ومُفعّل تلقائياً عبر متغيرات البيئة في Vercel (<code>GITHUB_TOKEN</code> و<code>GITHUB_OWNER</code> و<code>GITHUB_REPO</code> و<code>GITHUB_BRANCH</code>) ولا يحتاج لإعادة إدخال.
                 </div>
 
                 <div id="gh-setup-form" class="hidden" style="margin-top: 16px; padding-top: 16px; border-top: 1px solid rgba(255,255,255,0.08);">
@@ -156,19 +206,13 @@
                             <input type="text" id="gh-repo" class="form-input" placeholder="مثال: mudhakkir-website">
                         </div>
                         <div class="form-group">
-                            <label for="gh-token">رمز الوصول الشخصي (Personal Token)</label>
+                            <label for="gh-token">رمز الوصول الشخصي (Token)</label>
                             <input type="password" id="gh-token" class="form-input" placeholder="ghp_xxxxxxxxxxxx">
                         </div>
                     </div>
 
-                    <div class="form-group" style="margin-top: 10px;">
-                        <label for="google-client-id">معرّف عميل Google Cloud (Google Client ID - اختياري لتفعيل نافذة OAuth الرسمية من جوجل)</label>
-                        <input type="text" id="google-client-id" class="form-input" placeholder="مثال: xxxxxx.apps.googleusercontent.com">
-                        <small class="form-hint">بشكل افتراضي، الدخول السريع بنقرة واحدة مفعل لجميع زوار الموقع دون كتابة أي بريد يدوي.</small>
-                    </div>
-
-                    <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 8px;">
-                        <button type="button" class="btn btn-primary btn-sm" id="btn-save-gh">حفظ واختبار الاتصال</button>
+                    <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 12px;">
+                        <button type="button" class="btn btn-primary btn-sm" id="btn-save-gh">حفظ واختبار اتصال GitHub</button>
                         <button type="button" class="btn btn-outline btn-sm" id="btn-clear-gh" style="color: #e74c3c; border-color: rgba(231,76,60,0.5);">إلغاء الربط</button>
                         <a href="https://github.com/settings/tokens/new?scopes=repo&description=Mudhakkir+Auto+Deploy" target="_blank" rel="noopener noreferrer" style="color: var(--gold); font-size: 0.85rem; text-decoration: underline; margin-inline-start: auto;">
                             🔗 اضغط هنا لإنشاء رمز Token بصلاحية repo مباشرة في دقيقة
@@ -234,8 +278,17 @@
                         </div>
                         <div class="form-group">
                             <label for="file-speaker-image">رابط صورة المقدِّم (Google Drive أو رابط مباشر)</label>
-                            <input type="url" id="file-speaker-image" class="form-input" placeholder="https://drive.google.com/file/d/... أو رابط صورة المقدّم">
-                            <small class="form-hint">تظهر بجانب اسم المقدّم كحساب متكامل وتُعرض في صفحته الشخصية</small>
+                            <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
+                                <img id="speaker-photo-preview" src="assets/default-speaker.svg" alt="معاينة صورة المقدّم" referrerpolicy="no-referrer" class="hidden" style="width: 38px; height: 38px; border-radius: 50%; object-fit: cover; border: 1.5px solid var(--gold); flex-shrink: 0;">
+                                <input type="url" id="file-speaker-image" class="form-input" placeholder="https://drive.google.com/file/d/... أو رابط صورة المقدّم" style="flex: 1; min-width: 180px;">
+                                <button type="button" id="btn-fetch-speaker-photo" class="btn btn-outline btn-sm" title="جلب صورة المقدّم أو الانتقال لصورة أخرى" style="white-space: nowrap;">🔍 جلب الصورة / صورة أخرى</button>
+                                <input type="file" id="file-speaker-photo-upload" accept="image/*" class="hidden">
+                                <button type="button" id="btn-upload-speaker-photo" class="btn btn-outline btn-sm" title="رفع صورة المتحدث من جهازك إلى المستودع" style="white-space: nowrap;">📤 رفع صورة من الجهاز</button>
+                                <button type="button" id="btn-google-speaker-search" class="btn btn-outline btn-sm" title="فتح بحث صور جوجل باسم المتحدث" style="white-space: nowrap;">🌐 بحث في صور جوجل</button>
+                            </div>
+                            <div id="speaker-photo-status" class="hidden" style="font-size: 0.78rem; color: var(--gold); margin-top: 5px;"></div>
+                            <div id="speaker-photo-strip" class="hidden" style="display: flex; gap: 6px; overflow-x: auto; padding: 6px 2px; margin-top: 4px;"></div>
+                            <small class="form-hint">تُجلب تلقائيًا أو بالضغط على الزر للتنقّل بين عدة مصادر، مع إمكانية النقر على أي صورة لاعتمادها.</small>
                         </div>
                     </div>
 
@@ -282,9 +335,14 @@
             <div class="management-card">
                 <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 16px;">
                     <h3 class="card-title" style="margin: 0;">📁 المواد المنشورة في المكتبة</h3>
-                    <a href="/api/export-data" download="files.json" class="btn btn-outline btn-sm" id="btn-export-json" title="تنزيل نسخة من قاعدة البيانات لتحديث مستودع GitHub">
-                        📥 تصدير وتنزيل ملف البيانات (files.json)
-                    </a>
+                    <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+                        <button type="button" class="btn btn-outline btn-sm" id="btn-sync-speaker-photos" title="تحويل روابط Drive وجلب صور المتحدثين المفقودة تلقائياً">
+                            🔄 تحديث صور جميع المتحدثين تلقائيًا
+                        </button>
+                        <a href="/api/export-data" download="files.json" class="btn btn-outline btn-sm" id="btn-export-json" title="تنزيل نسخة من قاعدة البيانات لتحديث مستودع GitHub">
+                            📥 تصدير وتنزيل ملف البيانات (files.json)
+                        </a>
+                    </div>
                 </div>
                 <div class="table-responsive">
                     <table class="files-table" id="files-table">
@@ -357,8 +415,10 @@
                         <input type="url" id="edit-pdf-url" class="form-input" placeholder="https://drive.google.com/file/d/.../view">
                     </div>
                     <div class="form-group">
-                        <label>رابط الملف التفاعلي HTML (اختياري)</label>
-                        <input type="url" id="edit-html-url" class="form-input" placeholder="https://drive.google.com/file/d/... أو رابط ويب">
+                        <label>تبديل الملف التفاعلي HTML (برابط Drive/مباشر أو برفع ملف جديد)</label>
+                        <input type="url" id="edit-html-url" class="form-input" placeholder="https://drive.google.com/file/d/... أو رابط مباشر">
+                        <input type="file" id="edit-html-file" class="form-input" accept=".html,.htm" style="margin-top: 6px; padding: 6px; font-size: 0.84rem;">
+                        <small class="form-hint">💡 للملفات الصغيرة: اختر ملف HTML من جهازك ليُرفع إلى GitHub ويحل محل القديم؛ أو عدّل رابط Google Drive أعلاه مباشرة.</small>
                     </div>
                 </div>
                 <div class="form-group">
@@ -372,7 +432,16 @@
                     </div>
                     <div class="form-group">
                         <label>رابط صورة المقدّم (Google Drive أو مباشر)</label>
-                        <input type="url" id="edit-speaker-image-url" class="form-input" placeholder="https://drive.google.com/file/d/... أو رابط صورة المقدّم">
+                        <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
+                            <img id="edit-speaker-photo-preview" src="assets/default-speaker.svg" alt="معاينة صورة المقدّم" referrerpolicy="no-referrer" class="hidden" style="width: 36px; height: 36px; border-radius: 50%; object-fit: cover; border: 1.5px solid var(--gold); flex-shrink: 0;">
+                            <input type="url" id="edit-speaker-image-url" class="form-input" placeholder="https://drive.google.com/file/d/... أو رابط صورة المقدّم" style="flex: 1; min-width: 180px;">
+                            <button type="button" id="btn-edit-fetch-speaker-photo" class="btn btn-outline btn-sm" title="جلب صورة المقدّم أو الانتقال لصورة أخرى" style="white-space: nowrap;">🔍 جلب الصورة / صورة أخرى</button>
+                            <input type="file" id="edit-speaker-photo-file" accept="image/*" class="hidden">
+                            <button type="button" id="btn-edit-upload-speaker-photo" class="btn btn-outline btn-sm" title="رفع صورة المتحدث من جهازك إلى المستودع" style="white-space: nowrap;">📤 رفع صورة من الجهاز</button>
+                            <button type="button" id="btn-edit-google-speaker-search" class="btn btn-outline btn-sm" title="فتح بحث صور جوجل باسم المتحدث" style="white-space: nowrap;">🌐 بحث في صور جوجل</button>
+                        </div>
+                        <div id="edit-speaker-photo-status" class="hidden" style="font-size: 0.78rem; color: var(--gold); margin-top: 5px;"></div>
+                        <div id="edit-speaker-photo-strip" class="hidden" style="display: flex; gap: 6px; overflow-x: auto; padding: 6px 2px; margin-top: 4px;"></div>
                     </div>
                 </div>
                 <div class="form-group">

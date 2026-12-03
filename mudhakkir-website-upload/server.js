@@ -4,6 +4,7 @@ const { v4: uuidv4 } = require('uuid');
 const path = require('path');
 const fs = require('fs');
 const https = require('https');
+const crypto = require('crypto');
 
 // ──────────────────────────────────────────────
 // قراءة متغيرات البيئة من ملف .env إن وجد
@@ -36,42 +37,50 @@ if (fs.existsSync(envPath)) {
 const app = express();
 const PORT = process.env.PORT || 3000;
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '770213958';
+const SESSION_SECRET = process.env.SESSION_SECRET || crypto.createHash('sha256').update(`${ADMIN_PASSWORD}::mudhakkir_hmac_v1`).digest('hex');
 
+const IS_VERCEL = Boolean(process.env.VERCEL);
 const DATA_FILE = path.join(__dirname, 'data', 'files.json');
+const TMP_DATA_FILE = '/tmp/mudhakkir_files.json';
 const STATS_FILE = path.join(__dirname, 'data', 'stats.json');
 const COMMENTS_FILE = path.join(__dirname, 'data', 'comments.json');
+const ADMIN_CONFIG_FILE = path.join(__dirname, 'data', 'admin_config.json');
+const GITHUB_CONFIG_FILE = path.join(__dirname, 'data', 'github_config.json');
 const UPLOADS_DIR = path.join(__dirname, 'uploads');
 const PUBLIC_DIR = path.join(__dirname, 'public');
 
-// إنشاء المجلدات إذا لم تكن موجودة
-[path.join(__dirname, 'data'), UPLOADS_DIR, PUBLIC_DIR].forEach((dir) => {
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
+// إنشاء المجلدات والملفات المحلية عند التشغيل خارج بيئة Vercel للقراءة فقط
+if (!IS_VERCEL) {
+  try {
+    [path.join(__dirname, 'data'), UPLOADS_DIR, PUBLIC_DIR].forEach((dir) => {
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+    });
+
+    if (!fs.existsSync(DATA_FILE)) {
+      fs.writeFileSync(DATA_FILE, '[]', 'utf-8');
+    }
+
+    if (!fs.existsSync(STATS_FILE)) {
+      const initialStats = {
+        totalVisitors: 0,
+        registeredUsers: 0,
+        totalReadingSeconds: 0,
+        pageViews: 0,
+        materialsReadCount: {},
+        dailyVisits: {},
+        recentSessions: []
+      };
+      fs.writeFileSync(STATS_FILE, JSON.stringify(initialStats, null, 2), 'utf-8');
+    }
+
+    if (!fs.existsSync(COMMENTS_FILE)) {
+      fs.writeFileSync(COMMENTS_FILE, '{}', 'utf-8');
+    }
+  } catch (err) {
+    console.warn('Local initialization warning:', err.message);
   }
-});
-
-// إنشاء ملف البيانات إذا لم يكن موجوداً
-if (!fs.existsSync(DATA_FILE)) {
-  fs.writeFileSync(DATA_FILE, '[]', 'utf-8');
-}
-
-// إنشاء ملف الإحصائيات إذا لم يكن موجوداً
-if (!fs.existsSync(STATS_FILE)) {
-  const initialStats = {
-    totalVisitors: 312,
-    registeredUsers: 16,
-    totalReadingSeconds: 118400,
-    pageViews: 1680,
-    materialsReadCount: {},
-    dailyVisits: {},
-    recentSessions: []
-  };
-  fs.writeFileSync(STATS_FILE, JSON.stringify(initialStats, null, 2), 'utf-8');
-}
-
-// إنشاء ملف التعليقات إذا لم يكن موجوداً
-if (!fs.existsSync(COMMENTS_FILE)) {
-  fs.writeFileSync(COMMENTS_FILE, '{}', 'utf-8');
 }
 
 // ──────────────────────────────────────────────
@@ -84,13 +93,65 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 app.use((req, res, next) => {
   res.header('Access-Control-Allow-Origin', '*');
   res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-  res.header('Access-Control-Allow-Headers', 'Content-Type, x-admin-password, Authorization, x-github-token, x-github-owner, x-github-repo');
+  res.header('Access-Control-Allow-Headers', 'Content-Type, x-admin-password, x-admin-token, Authorization, x-github-token, x-github-owner, x-github-repo');
   res.header('X-Content-Type-Options', 'nosniff');
+  res.header('X-Frame-Options', 'SAMEORIGIN');
+  res.header('Referrer-Policy', 'strict-origin-when-cross-origin');
   if (req.method === 'OPTIONS') {
     return res.sendStatus(204);
   }
   next();
 });
+
+// مسارات الأرشفة وتطبيق الويب التقدمي (robots.txt, sitemap.xml, manifest.json, service-worker.js)
+app.get('/manifest.json', (req, res) => {
+  res.type('application/manifest+json; charset=utf-8');
+  res.sendFile(path.join(PUBLIC_DIR, 'manifest.json'));
+});
+
+app.get('/service-worker.js', (req, res) => {
+  res.type('application/javascript; charset=utf-8');
+  res.setHeader('Service-Worker-Allowed', '/');
+  res.sendFile(path.join(PUBLIC_DIR, 'service-worker.js'));
+});
+
+app.get('/robots.txt', (req, res) => {
+  res.type('text/plain; charset=utf-8');
+  res.sendFile(path.join(PUBLIC_DIR, 'robots.txt'));
+});
+
+app.get('/sitemap.xml', (req, res) => {
+  const baseUrl = process.env.SITE_URL || `https://${req.get('host') || 'mudhakkir-website-o58u.vercel.app'}`;
+  const staticUrls = [
+    { loc: `${baseUrl}/`, changefreq: 'daily', priority: '1.0' },
+    { loc: `${baseUrl}/library.html`, changefreq: 'daily', priority: '0.9' },
+    { loc: `${baseUrl}/speaker.html`, changefreq: 'weekly', priority: '0.7' }
+  ];
+  let materialUrls = [];
+  try {
+    const files = getAllMaterials();
+    materialUrls = files.filter(f => f && f.id).map(f => ({
+      loc: `${baseUrl}/item.html?id=${encodeURIComponent(f.id)}`,
+      lastmod: f.updatedAt || f.uploadDate ? new Date(f.updatedAt || f.uploadDate).toISOString().split('T')[0] : undefined,
+      changefreq: 'weekly',
+      priority: '0.8'
+    }));
+  } catch {}
+  const allUrls = [...staticUrls, ...materialUrls];
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${allUrls.map(u => `  <url>\n    <loc>${u.loc}</loc>${u.lastmod ? `\n    <lastmod>${u.lastmod}</lastmod>` : ''}\n    <changefreq>${u.changefreq}</changefreq>\n    <priority>${u.priority}</priority>\n  </url>`).join('\n')}\n</urlset>\n`;
+  res.type('application/xml; charset=utf-8');
+  res.send(xml);
+});
+
+// تقديم ملفات PDF المحلية في /pdfs/* بترويسة inline للقراءة الفورية بعارض المتصفح الأصلي
+app.use('/pdfs', express.static(path.join(PUBLIC_DIR, 'pdfs'), {
+  setHeaders: (res, filePath) => {
+    if (filePath.toLowerCase().endsWith('.pdf')) {
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', 'inline');
+    }
+  }
+}));
 
 // تقديم الملفات الثابتة
 app.use(express.static(PUBLIC_DIR));
@@ -100,25 +161,42 @@ app.use('/uploads', express.static(UPLOADS_DIR));
 // دوال إدارة البيانات المحلية (files.json)
 // ──────────────────────────────────────────────
 
-/** قراءة بيانات المواد من ملف files.json محلياً */
+let memoryFilesCache = null;
+
+/** قراءة بيانات المواد (من الذاكرة أو /tmp على Vercel، أو files.json محلياً) */
 function readFilesData() {
+  if (IS_VERCEL && Array.isArray(memoryFilesCache)) {
+    return [...memoryFilesCache];
+  }
+  const sourcePath = (IS_VERCEL && fs.existsSync(TMP_DATA_FILE)) ? TMP_DATA_FILE : DATA_FILE;
   try {
-    let raw = fs.readFileSync(DATA_FILE, 'utf-8');
+    let raw = fs.readFileSync(sourcePath, 'utf-8');
     if (raw.charCodeAt(0) === 0xFEFF) {
       raw = raw.slice(1);
     }
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : (parsed ? [parsed] : []);
+    const list = Array.isArray(parsed) ? parsed : (parsed ? [parsed] : []);
+    if (IS_VERCEL) memoryFilesCache = list;
+    return list;
   } catch (err) {
     console.error('Error reading files data:', err);
-    return [];
+    return Array.isArray(memoryFilesCache) ? [...memoryFilesCache] : [];
   }
 }
 
-/** كتابة بيانات المواد إلى ملف files.json محلياً */
+/** كتابة بيانات المواد (في الذاكرة و/tmp على Vercel دون إسقاط الطلب، أو محلياً) */
 function writeFilesData(data) {
+  memoryFilesCache = Array.isArray(data) ? data : [];
+  if (IS_VERCEL) {
+    try {
+      fs.writeFileSync(TMP_DATA_FILE, JSON.stringify(memoryFilesCache, null, 2), 'utf-8');
+    } catch (err) {
+      console.warn('Vercel /tmp write warning:', err.message);
+    }
+    return true;
+  }
   try {
-    fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2), 'utf-8');
+    fs.writeFileSync(DATA_FILE, JSON.stringify(memoryFilesCache, null, 2), 'utf-8');
     return true;
   } catch (err) {
     console.error('Error writing files data:', err);
@@ -137,44 +215,103 @@ function getMaterialById(id) {
   return files.find((f) => f.id === id) || null;
 }
 
-/** قراءة بيانات إحصائيات الزوار */
+/** إعدادات Upstash Redis REST API للإحصائيات الدائمة على Vercel */
+const REDIS_REST_URL = (process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL || '').replace(/\/+$/, '');
+const REDIS_REST_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN || '';
+const STATS_REDIS_KEY = 'mudhakkir:analytics';
+
+function hasRedisConfig() {
+  return Boolean(REDIS_REST_URL && REDIS_REST_TOKEN);
+}
+
+function normalizeStats(parsed) {
+  const data = parsed && typeof parsed === 'object' ? parsed : {};
+  return {
+    totalVisitors: Number(data.totalVisitors) || 0,
+    registeredUsers: Number(data.registeredUsers) || 0,
+    totalReadingSeconds: Number(data.totalReadingSeconds) || 0,
+    pageViews: Number(data.pageViews) || 0,
+    materialsReadCount: (data.materialsReadCount && typeof data.materialsReadCount === 'object') ? data.materialsReadCount : {},
+    dailyVisits: (data.dailyVisits && typeof data.dailyVisits === 'object') ? data.dailyVisits : {},
+    recentSessions: Array.isArray(data.recentSessions) ? data.recentSessions : [],
+    knownVisitors: (data.knownVisitors && typeof data.knownVisitors === 'object') ? data.knownVisitors : {}
+  };
+}
+
+/** قراءة بيانات إحصائيات الزوار (من Upstash Redis أو الملف المحلي) */
 function readStatsData() {
   try {
     if (!fs.existsSync(STATS_FILE)) {
-      return {
-        totalVisitors: 312,
-        registeredUsers: 16,
-        totalReadingSeconds: 118400,
-        pageViews: 1680,
-        materialsReadCount: {},
-        dailyVisits: {},
-        recentSessions: []
-      };
+      return normalizeStats(null);
     }
     const raw = fs.readFileSync(STATS_FILE, 'utf-8');
-    return JSON.parse(raw);
+    return normalizeStats(JSON.parse(raw));
   } catch (err) {
-    console.error('Error reading stats:', err);
-    return {
-      totalVisitors: 312,
-      registeredUsers: 16,
-      totalReadingSeconds: 118400,
-      pageViews: 1680,
-      materialsReadCount: {},
-      dailyVisits: {},
-      recentSessions: []
-    };
+    console.error('Error reading local stats:', err);
+    return normalizeStats(null);
   }
 }
 
-/** حفظ بيانات إحصائيات الزوار */
+/** حفظ بيانات إحصائيات الزوار محلياً */
 function writeStatsData(stats) {
   try {
     fs.writeFileSync(STATS_FILE, JSON.stringify(stats, null, 2), 'utf-8');
     return true;
   } catch (err) {
-    console.warn('Stats write error:', err.message);
+    console.warn('Local stats write error:', err.message);
     return false;
+  }
+}
+
+async function readStatsDataAsync() {
+  if (!hasRedisConfig()) {
+    return readStatsData();
+  }
+  try {
+    const res = await fetch(REDIS_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${REDIS_REST_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(['GET', STATS_REDIS_KEY])
+    });
+    if (!res.ok) {
+      throw new Error(`Redis GET failed: ${res.status}`);
+    }
+    const payload = await res.json();
+    if (!payload || payload.result === null || payload.result === undefined) {
+      return normalizeStats(null);
+    }
+    const parsed = typeof payload.result === 'string' ? JSON.parse(payload.result) : payload.result;
+    return normalizeStats(parsed);
+  } catch (err) {
+    console.error('Redis read stats error:', err.message);
+    return readStatsData();
+  }
+}
+
+async function writeStatsDataAsync(stats) {
+  const normalized = normalizeStats(stats);
+  if (!hasRedisConfig()) {
+    return writeStatsData(normalized);
+  }
+  try {
+    const res = await fetch(REDIS_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${REDIS_REST_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(['SET', STATS_REDIS_KEY, JSON.stringify(normalized)])
+    });
+    if (!res.ok) {
+      throw new Error(`Redis SET failed: ${res.status}`);
+    }
+    return true;
+  } catch (err) {
+    console.error('Redis write stats error:', err.message);
+    return writeStatsData(normalized);
   }
 }
 
@@ -203,95 +340,306 @@ function writeCommentsData(data) {
   }
 }
 
-/** التحقق من كلمة مرور المدير */
-function requireAdmin(req, res, next) {
-  const password = req.headers['x-admin-password'];
-  if (password !== ADMIN_PASSWORD) {
-    return res.status(401).json({ error: 'غير مصرح - كلمة المرور غير صحيحة' });
+/** قراءة إعدادات المدير وبيانات الدخول التلقائي */
+function readAdminConfig() {
+  try {
+    if (fs.existsSync(ADMIN_CONFIG_FILE)) {
+      const raw = fs.readFileSync(ADMIN_CONFIG_FILE, 'utf-8');
+      return JSON.parse(raw);
+    }
+  } catch (err) {
+    console.error('Error reading admin config:', err);
   }
+  return { adminEmail: '' };
+}
+
+/** حفظ إعدادات المدير */
+function writeAdminConfig(cfg) {
+  try {
+    fs.writeFileSync(ADMIN_CONFIG_FILE, JSON.stringify(cfg, null, 2), 'utf-8');
+    return true;
+  } catch (err) {
+    console.error('Error writing admin config:', err);
+    return false;
+  }
+}
+
+/** قراءة إعدادات GitHub للنشر التلقائي (الأولوية القصوى لمتغيرات البيئة في Vercel) */
+function readGitHubConfig() {
+  const envToken = (process.env.GITHUB_TOKEN || '').trim();
+  const envOwner = (process.env.GITHUB_OWNER || '').trim();
+  const envRepo = (process.env.GITHUB_REPO || '').trim();
+  const envBranch = (process.env.GITHUB_BRANCH || '').trim();
+
+  if (envToken && envOwner && envRepo) {
+    return {
+      owner: envOwner,
+      repo: envRepo,
+      token: envToken,
+      branch: envBranch || 'main',
+      source: 'env'
+    };
+  }
+
+  try {
+    if (fs.existsSync(GITHUB_CONFIG_FILE)) {
+      const raw = fs.readFileSync(GITHUB_CONFIG_FILE, 'utf-8');
+      const parsed = JSON.parse(raw) || {};
+      return {
+        owner: (envOwner || parsed.owner || '').trim(),
+        repo: (envRepo || parsed.repo || '').trim(),
+        token: (envToken || parsed.token || '').trim(),
+        branch: (envBranch || parsed.branch || 'main').trim(),
+        source: 'file'
+      };
+    }
+  } catch (err) {
+    console.error('Error reading github config:', err);
+  }
+  return {
+    owner: envOwner,
+    repo: envRepo,
+    token: envToken,
+    branch: envBranch || 'main',
+    source: (envToken || envOwner || envRepo) ? 'env' : 'none'
+  };
+}
+
+/** حفظ إعدادات GitHub للنشر التلقائي الدائم */
+function writeGitHubConfig(cfg) {
+  try {
+    fs.writeFileSync(GITHUB_CONFIG_FILE, JSON.stringify(cfg, null, 2), 'utf-8');
+    return true;
+  } catch (err) {
+    console.error('Error writing github config:', err);
+    return false;
+  }
+}
+
+/** مقارنة نصين بأسلوب آمن ضد هجمات التوقيت */
+function safeEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const hashA = crypto.createHash('sha256').update(a).digest();
+  const hashB = crypto.createHash('sha256').update(b).digest();
+  return crypto.timingSafeEqual(hashA, hashB);
+}
+
+/** إنشاء توكن جلسة مشفّر وموقّع للمدير (صالح 12 ساعة) */
+function createAdminToken() {
+  const payload = Buffer.from(JSON.stringify({
+    role: 'admin',
+    exp: Date.now() + 12 * 60 * 60 * 1000
+  })).toString('base64url');
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+/** التحقق من صحة توكن جلسة المدير */
+function verifyAdminToken(token) {
+  if (!token || typeof token !== 'string' || !token.includes('.')) return false;
+  const [payload, sig] = token.split('.');
+  if (!payload || !sig) return false;
+  const expectedSig = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
+  if (!safeEqual(sig, expectedSig)) return false;
+  try {
+    const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    return data && data.role === 'admin' && typeof data.exp === 'number' && data.exp > Date.now();
+  } catch {
+    return false;
+  }
+}
+
+/** فحص ما إذا كان الطلب يحمل صلاحية مدير موثقة (عبر التوكن الموقع أو كلمة المرور الرسمية) */
+function isRequestAdmin(req) {
+  const authHeader = req.headers['authorization'] || '';
+  const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const headerToken = (req.headers['x-admin-token'] || bearerToken || '').trim();
+  if (headerToken && verifyAdminToken(headerToken)) {
+    return true;
+  }
+  const password = req.headers['x-admin-password'];
+  if (typeof password === 'string' && password.length > 0 && safeEqual(password, ADMIN_PASSWORD)) {
+    return true;
+  }
+  return false;
+}
+
+// حماية بسيطة ضد محاولات التخمين (Rate Limiting) لمسارات المصادقة
+const authAttempts = new Map();
+function checkAuthRateLimit(req, res, next) {
+  const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown').split(',')[0].trim();
+  const now = Date.now();
+  const entry = authAttempts.get(ip) || { count: 0, resetAt: now + 15 * 60 * 1000 };
+  if (now > entry.resetAt) {
+    entry.count = 0;
+    entry.resetAt = now + 15 * 60 * 1000;
+  }
+  if (entry.count >= 15) {
+    return res.status(429).json({ error: 'محاولات كثيرة جداً، يرجى الانتظار ١٥ دقيقة ثم المحاولة مجدداً' });
+  }
+  req._rateEntry = { ip, entry };
   next();
 }
-
-/** استخراج بيانات ربط GitHub للتحديث التلقائي */
-function extractGitHubCreds(req) {
-  const token = (req.headers['x-github-token'] || process.env.GITHUB_TOKEN || '').trim();
-  const owner = (req.headers['x-github-owner'] || process.env.GITHUB_OWNER || '').trim();
-  const repo = (req.headers['x-github-repo'] || process.env.GITHUB_REPO || '').trim();
-  return { token, owner, repo };
+function recordFailedAuth(req) {
+  if (req._rateEntry) {
+    req._rateEntry.entry.count += 1;
+    authAttempts.set(req._rateEntry.ip, req._rateEntry.entry);
+  }
 }
 
-/** مزامنة ملف data/files.json مباشرة مع مستودع GitHub */
-function syncFilesJsonToGitHub({ owner, repo, token, content, message }) {
-  return new Promise((resolve) => {
-    if (!owner || !repo || !token) {
-      return resolve({ success: false, skipped: true, reason: 'بيانات GitHub غير متوفرة' });
+/** التحقق من صلاحية المدير (بدون أي ثغرة انتحال بريد) */
+function requireAdmin(req, res, next) {
+  if (isRequestAdmin(req)) {
+    return next();
+  }
+  recordFailedAuth(req);
+  return res.status(401).json({ error: 'غير مصرح - يلزم صلاحيات المدير الموثقة' });
+}
+
+/** استخراج بيانات ربط GitHub للتحديث التلقائي (الأولوية القصوى لمتغيرات البيئة) */
+function extractGitHubCreds(req) {
+  const envToken = (process.env.GITHUB_TOKEN || '').trim();
+  const envOwner = (process.env.GITHUB_OWNER || '').trim();
+  const envRepo = (process.env.GITHUB_REPO || '').trim();
+  const envBranch = (process.env.GITHUB_BRANCH || '').trim();
+
+  if (envToken && envOwner && envRepo) {
+    return {
+      token: envToken,
+      owner: envOwner,
+      repo: envRepo,
+      branch: envBranch || 'main',
+      source: 'env'
+    };
+  }
+
+  const ghSaved = readGitHubConfig();
+  const token = (envToken || req.headers['x-github-token'] || ghSaved.token || '').trim();
+  const owner = (envOwner || req.headers['x-github-owner'] || ghSaved.owner || '').trim();
+  const repo = (envRepo || req.headers['x-github-repo'] || ghSaved.repo || '').trim();
+  const branch = (envBranch || ghSaved.branch || 'main').trim();
+  return { token, owner, repo, branch, source: ghSaved.source || 'file' };
+}
+
+/** رفع أو تحديث أي ملف في مستودع GitHub عبر API */
+async function uploadFileToGitHub({ owner, repo, token, branch, repoPath, base64Content, message }) {
+  if (!owner || !repo || !token) {
+    return { success: false, skipped: true, reason: 'بيانات GitHub غير متوفرة في متغيرات البيئة' };
+  }
+
+  const encodedPath = repoPath.split('/').map(encodeURIComponent).join('/');
+  const branchQuery = branch ? `?ref=${encodeURIComponent(branch)}` : '';
+  const apiUrl = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodedPath}`;
+  const headers = {
+    'User-Agent': 'Mudhakkir-Website-AutoSync',
+    'Authorization': `Bearer ${token}`,
+    'Accept': 'application/vnd.github+json',
+    'Content-Type': 'application/json',
+  };
+
+  let sha = null;
+  let existingContent = null;
+  const getRes = await fetch(`${apiUrl}${branchQuery}`, { method: 'GET', headers });
+  if (getRes.ok) {
+    const parsed = await getRes.json().catch(() => null);
+    if (parsed) {
+      sha = parsed.sha || null;
+      existingContent = parsed.content || null;
     }
+  } else if (getRes.status !== 404) {
+    const errText = await getRes.text().catch(() => '');
+    return { success: false, statusCode: getRes.status, error: `GitHub GET ${repoPath} (${getRes.status}): ${errText}` };
+  }
 
-    const path = 'data/files.json';
-    const baseHeaders = {
+  const payload = {
+    message: message || `تحديث ${repoPath}`,
+    content: base64Content,
+  };
+  if (sha) payload.sha = sha;
+  if (branch) payload.branch = branch;
+
+  const putRes = await fetch(apiUrl, {
+    method: 'PUT',
+    headers,
+    body: JSON.stringify(payload),
+  });
+
+  if (putRes.ok) {
+    return { success: true, statusCode: putRes.status, existingContent };
+  }
+  const errBody = await putRes.text().catch(() => '');
+  return { success: false, statusCode: putRes.status, error: `GitHub PUT ${repoPath} (${putRes.status}): ${errBody}` };
+}
+
+/** مزامنة ملف data/files.json مباشرة مع مستودع GitHub مع قراءة أحدث نسخة و sha أولاً */
+async function syncFilesJsonToGitHub({ owner, repo, token, branch, content, message, transformLatest }) {
+  const envFallback = extractGitHubCreds({});
+  const finalOwner = owner || envFallback.owner;
+  const finalRepo = repo || envFallback.repo;
+  const finalToken = token || envFallback.token;
+  const finalBranch = branch || envFallback.branch || 'main';
+
+  if (!finalOwner || !finalRepo || !finalToken) {
+    return { success: false, skipped: true, reason: 'بيانات GitHub غير متوفرة' };
+  }
+
+  try {
+    const filePath = 'data/files.json';
+    const branchQuery = finalBranch ? `?ref=${encodeURIComponent(finalBranch)}` : '';
+    const apiUrl = `https://api.github.com/repos/${encodeURIComponent(finalOwner)}/${encodeURIComponent(finalRepo)}/contents/${filePath}`;
+    const headers = {
       'User-Agent': 'Mudhakkir-Website-AutoSync',
-      'Authorization': `Bearer ${token}`,
+      'Authorization': `Bearer ${finalToken}`,
       'Accept': 'application/vnd.github+json',
+      'Content-Type': 'application/json',
     };
 
-    const getOptions = {
-      hostname: 'api.github.com',
-      path: `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${path}`,
-      method: 'GET',
-      headers: baseHeaders,
-    };
+    let sha = null;
+    let finalArray = Array.isArray(content) ? content : [];
 
-    const getReq = https.request(getOptions, (res) => {
-      let getData = '';
-      res.on('data', chunk => getData += chunk);
-      res.on('end', () => {
-        let sha = null;
-        if (res.statusCode === 200) {
+    const getRes = await fetch(`${apiUrl}${branchQuery}`, { method: 'GET', headers });
+    if (getRes.ok) {
+      const parsed = await getRes.json().catch(() => null);
+      if (parsed) {
+        sha = parsed.sha || null;
+        if (typeof transformLatest === 'function' && parsed.content) {
           try {
-            const parsed = JSON.parse(getData);
-            sha = parsed.sha;
+            const decoded = Buffer.from(parsed.content, 'base64').toString('utf-8');
+            const latestParsed = JSON.parse(decoded);
+            if (Array.isArray(latestParsed)) {
+              finalArray = transformLatest(latestParsed);
+            }
           } catch {}
         }
+      }
+    } else if (getRes.status !== 404) {
+      const errText = await getRes.text().catch(() => '');
+      return { success: false, statusCode: getRes.status, error: `GitHub GET data/files.json (${getRes.status}): ${errText}` };
+    }
 
-        const contentBase64 = Buffer.from(JSON.stringify(content, null, 2), 'utf-8').toString('base64');
-        const payload = JSON.stringify({
-          message: message || 'تحديث تلقائي لمكتبة مُذَكِّر',
-          content: contentBase64,
-          sha: sha || undefined,
-        });
+    const contentBase64 = Buffer.from(JSON.stringify(finalArray, null, 2), 'utf-8').toString('base64');
+    const payload = {
+      message: message || 'تحديث تلقائي لمكتبة مُذَكِّر',
+      content: contentBase64,
+    };
+    if (sha) payload.sha = sha;
+    if (finalBranch) payload.branch = finalBranch;
 
-        const putOptions = {
-          hostname: 'api.github.com',
-          path: `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${path}`,
-          method: 'PUT',
-          headers: {
-            ...baseHeaders,
-            'Content-Type': 'application/json',
-            'Content-Length': Buffer.byteLength(payload),
-          },
-        };
-
-        const putReq = https.request(putOptions, (putRes) => {
-          let putData = '';
-          putRes.on('data', chunk => putData += chunk);
-          putRes.on('end', () => {
-            if (putRes.statusCode === 200 || putRes.statusCode === 201) {
-              resolve({ success: true, statusCode: putRes.statusCode });
-            } else {
-              resolve({ success: false, statusCode: putRes.statusCode, error: putData });
-            }
-          });
-        });
-
-        putReq.on('error', (err) => resolve({ success: false, error: err.message }));
-        putReq.write(payload);
-        putReq.end();
-      });
+    const putRes = await fetch(apiUrl, {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify(payload),
     });
 
-    getReq.on('error', (err) => resolve({ success: false, error: err.message }));
-    getReq.end();
-  });
+    if (putRes.ok) {
+      writeFilesData(finalArray);
+      return { success: true, statusCode: putRes.status };
+    }
+    const putErr = await putRes.text().catch(() => '');
+    return { success: false, statusCode: putRes.status, error: `GitHub PUT data/files.json (${putRes.status}): ${putErr}` };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
 }
 
 // ──────────────────────────────────────────────
@@ -299,23 +647,31 @@ function syncFilesJsonToGitHub({ owner, repo, token, content, message }) {
 // ──────────────────────────────────────────────
 const fileFilter = (req, file, cb) => {
   const ext = path.extname(file.originalname).toLowerCase();
-  if (ext === '.html' || ext === '.htm' || ext === '.pdf') {
+  const isImageField = file.fieldname === 'speakerPhotoFile';
+  if (isImageField && ['.jpg', '.jpeg', '.png', '.webp', '.gif'].includes(ext)) {
+    cb(null, true);
+  } else if (ext === '.html' || ext === '.htm' || ext === '.pdf') {
     cb(null, true);
   } else {
-    cb(new Error('نوع الملف غير مدعوم. يُسمح فقط بملفات HTML و PDF'), false);
+    cb(new Error('نوع الملف غير مدعوم. يُسمح بملفات HTML و PDF والصور'), false);
   }
 };
 
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    cb(null, UPLOADS_DIR);
-  },
-  filename: (req, file, cb) => {
-    const ext = path.extname(file.originalname).toLowerCase();
-    const uniqueName = `${uuidv4()}${ext}`;
-    cb(null, uniqueName);
-  },
-});
+const storage = IS_VERCEL
+  ? multer.memoryStorage()
+  : multer.diskStorage({
+      destination: (req, file, cb) => {
+        try {
+          if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+        } catch {}
+        cb(null, UPLOADS_DIR);
+      },
+      filename: (req, file, cb) => {
+        const ext = path.extname(file.originalname).toLowerCase();
+        const uniqueName = `${uuidv4()}${ext}`;
+        cb(null, uniqueName);
+      },
+    });
 
 const upload = multer({
   storage,
@@ -330,11 +686,19 @@ const uploadMiddleware = (req, res, next) => {
   if (contentType.includes('application/json')) {
     return next();
   }
-  return upload.fields([
+  const runMulter = upload.fields([
     { name: 'htmlFile', maxCount: 1 },
     { name: 'pdfFile', maxCount: 1 },
     { name: 'file', maxCount: 1 },
-  ])(req, res, next);
+    { name: 'speakerPhotoFile', maxCount: 1 },
+  ]);
+  return runMulter(req, res, (err) => {
+    if (err) {
+      console.error('Multer upload error:', err);
+      return res.status(400).json({ error: err.message || 'فشل معالجة الملف المرفوع' });
+    }
+    return next();
+  });
 };
 
 // ──────────────────────────────────────────────
@@ -378,24 +742,23 @@ app.get('/api/export-data', (req, res) => {
   res.send(JSON.stringify(files, null, 2));
 });
 
+/** إرفاق عدد القراءات الفعلي من إحصائيات Redis/المحلي لكل مادة */
+function attachReadCounts(filesList, stats) {
+  const counts = (stats && stats.materialsReadCount) || {};
+  return (filesList || []).map((f) => ({
+    ...f,
+    readCount: Number((counts[f.id] && counts[f.id].views) || 0),
+  }));
+}
+
 /**
  * GET /api/home
  * بيانات الصفحة الرئيسية: الإحصاءات، المجالات، أحدث الإضافات، والسلاسل
  */
-app.get('/api/home', (req, res) => {
+app.get('/api/home', async (req, res) => {
   try {
-    const files = getAllMaterials();
-    const stats = readStatsData();
-
-    // تسجيل زيادة في الزيارات وعدد الصفحات
-    stats.pageViews = (stats.pageViews || 0) + 1;
-    if (req.query.visit === '1') {
-      stats.totalVisitors = (stats.totalVisitors || 0) + 1;
-      const today = new Date().toISOString().slice(0, 10);
-      stats.dailyVisits = stats.dailyVisits || {};
-      stats.dailyVisits[today] = (stats.dailyVisits[today] || 0) + 1;
-    }
-    writeStatsData(stats);
+    const stats = await readStatsDataAsync();
+    const files = attachReadCounts(getAllMaterials(), stats);
 
     const categoriesMap = {};
     const speakersSet = new Set();
@@ -443,22 +806,37 @@ app.get('/api/home', (req, res) => {
 
 /**
  * POST /api/stats/track
- * تسجيل حركة الزوار، وقت القراءة، وقراءة المواد
+ * تسجيل حركة الزوار، تصفح الصفحات، وقت القراءة، وقراءة المواد
  */
-app.post('/api/stats/track', (req, res) => {
+app.post('/api/stats/track', async (req, res) => {
   try {
-    const { type, durationSeconds, itemId, itemTitle, path: pagePath } = req.body || {};
-    const stats = readStatsData();
+    const { type, durationSeconds, itemId, itemTitle, path: pagePath, visitorId, isNewVisitor } = req.body || {};
+    const stats = await readStatsDataAsync();
 
-    if (type === 'visit') {
-      stats.totalVisitors = (stats.totalVisitors || 0) + 1;
-      const today = new Date().toISOString().slice(0, 10);
-      stats.dailyVisits = stats.dailyVisits || {};
-      stats.dailyVisits[today] = (stats.dailyVisits[today] || 0) + 1;
+    if (type === 'pageview' || type === 'visit') {
+      stats.pageViews = (stats.pageViews || 0) + 1;
+
+      const cleanVisitorId = typeof visitorId === 'string' ? visitorId.trim().slice(0, 80) : '';
+      const isUniqueNew = Boolean(isNewVisitor) || (cleanVisitorId && !stats.knownVisitors[cleanVisitorId]);
+
+      if (type === 'visit' || isUniqueNew) {
+        stats.totalVisitors = (stats.totalVisitors || 0) + 1;
+        const today = new Date().toISOString().slice(0, 10);
+        stats.dailyVisits = stats.dailyVisits || {};
+        stats.dailyVisits[today] = (stats.dailyVisits[today] || 0) + 1;
+      }
+
+      if (cleanVisitorId) {
+        const keys = Object.keys(stats.knownVisitors);
+        if (keys.length > 5000) {
+          delete stats.knownVisitors[keys[0]];
+        }
+        stats.knownVisitors[cleanVisitorId] = true;
+      }
     }
 
-    if (type === 'heartbeat' && typeof durationSeconds === 'number' && durationSeconds > 0 && durationSeconds <= 300) {
-      stats.totalReadingSeconds = (stats.totalReadingSeconds || 0) + durationSeconds;
+    if ((type === 'heartbeat' || type === 'session_end') && typeof durationSeconds === 'number' && durationSeconds > 0 && durationSeconds <= 600) {
+      stats.totalReadingSeconds = (stats.totalReadingSeconds || 0) + Math.round(durationSeconds);
     }
 
     if (type === 'register') {
@@ -474,11 +852,11 @@ app.post('/api/stats/track', (req, res) => {
       if (itemTitle) stats.materialsReadCount[itemId].title = itemTitle;
     }
 
-    if (type === 'session_end' || type === 'read_item') {
+    if (type === 'read_item' || (type === 'session_end' && typeof durationSeconds === 'number' && durationSeconds >= 10)) {
       stats.recentSessions = stats.recentSessions || [];
       stats.recentSessions.unshift({
         date: new Date().toISOString(),
-        durationSeconds: durationSeconds || 60,
+        durationSeconds: Math.round(durationSeconds || 60),
         page: itemTitle || pagePath || 'تصفح عام',
         type: type === 'read_item' ? 'مطالعة مادة' : 'جلسة تصفح'
       });
@@ -487,8 +865,8 @@ app.post('/api/stats/track', (req, res) => {
       }
     }
 
-    writeStatsData(stats);
-    res.json({ success: true, totalVisitors: stats.totalVisitors });
+    await writeStatsDataAsync(stats);
+    res.json({ success: true, totalVisitors: stats.totalVisitors, pageViews: stats.pageViews });
   } catch (err) {
     res.status(500).json({ error: 'Failed to record tracking' });
   }
@@ -498,9 +876,9 @@ app.post('/api/stats/track', (req, res) => {
  * GET /api/stats/admin
  * جلب تفاصيل إحصائية الزوار الشاملة للوحة التحكم
  */
-app.get('/api/stats/admin', requireAdmin, (req, res) => {
+app.get('/api/stats/admin', requireAdmin, async (req, res) => {
   try {
-    const stats = readStatsData();
+    const stats = await readStatsDataAsync();
 
     const topMaterials = Object.keys(stats.materialsReadCount || {}).map((id) => ({
       id,
@@ -529,13 +907,27 @@ app.get('/api/stats/admin', requireAdmin, (req, res) => {
 });
 
 /**
+ * POST /api/stats/reset
+ * تصفير الإحصائيات وبدء الرصد الفعلي من الصفر للمدير
+ */
+app.post('/api/stats/reset', requireAdmin, async (req, res) => {
+  try {
+    const cleanStats = normalizeStats(null);
+    await writeStatsDataAsync(cleanStats);
+    res.json({ success: true, message: 'تم تصفير الإحصائيات بنجاح وبدء العد الفعلي الدقيق' });
+  } catch (err) {
+    res.status(500).json({ error: 'تعذر تصفير الإحصائيات' });
+  }
+});
+
+/**
  * GET /api/files
  * جلب قائمة جميع الملفات مع دعم البحث والفلترة
  */
-app.get('/api/files', (req, res) => {
+app.get('/api/files', async (req, res) => {
   try {
     let files = getAllMaterials();
-    const { category, speaker, type, format, q } = req.query;
+    const { category, speaker, type, format, q, sort } = req.query;
 
     if (category && category !== 'all') {
       files = files.filter((f) => f.category === category);
@@ -561,7 +953,14 @@ app.get('/api/files', (req, res) => {
       );
     }
 
-    files.sort((a, b) => new Date(b.uploadDate) - new Date(a.uploadDate));
+    const stats = await readStatsDataAsync();
+    files = attachReadCounts(files, stats);
+
+    if (sort === 'popular') {
+      files.sort((a, b) => (b.readCount - a.readCount) || (new Date(b.uploadDate) - new Date(a.uploadDate)));
+    } else {
+      files.sort((a, b) => new Date(b.uploadDate) - new Date(a.uploadDate));
+    }
     res.json(files);
   } catch (err) {
     console.error('Files API error:', err);
@@ -611,6 +1010,318 @@ app.get('/api/speakers', (req, res) => {
   }
 });
 
+/** تحويل رابط Google Drive لصورة متحدث إلى رابط مباشر */
+function convertDriveToSpeakerThumb(url) {
+  if (!url || typeof url !== 'string') return '';
+  const trimmed = url.trim();
+  if (!trimmed.toLowerCase().includes('drive.google.com')) return trimmed;
+  const m = trimmed.match(/(?:file\/d\/|uc\?[^\s]*id=|open\?id=|thumbnail\?[^\s]*id=|[?&]id=)([a-zA-Z0-9_-]+)/);
+  return (m && m[1]) ? `https://drive.google.com/thumbnail?id=${m[1]}&sz=w400` : trimmed;
+}
+
+/** تنظيف اسم المتحدث من الألقاب الشائعة للبحث الدقيق */
+function cleanSpeakerNameForSearch(rawName) {
+  let s = String(rawName || '').trim();
+  // إزالة الألقاب العربية والإنجليزية المتكررة في بداية الاسم
+  const prefixRe = /^(?:فضيلة\s+|سماحة\s+|معالي\s+|الأستاذ\s+الدكتور\s+|أ\.\s*د\.?\s*|أ\.د\.?\s*|الدكتور\s+|د\.\s*|الشيخ\s+|الإمام\s+|المفتي\s+|القارئ\s+|الحافظ\s+|المهندس\s+|م\.\s*|الأستاذ\s+|أ\.\s*|الحبيب\s+|Sheikh\s+|Shaykh\s+|Dr\.?\s+|Prof\.?\s+)+/i;
+  s = s.replace(prefixRe, '').replace(/\s+/g, ' ').trim();
+  return s || String(rawName || '').trim();
+}
+
+/** التحقق من صلاحية رابط الصورة الشخصية واستبعاد الأيقونات والخرائط وملفات SVG */
+function isValidPortraitUrl(url) {
+  if (!url || typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) return false;
+  const lower = trimmed.toLowerCase();
+  if (lower.endsWith('.svg') || lower.includes('.svg?') || lower.includes('/svg/')) return false;
+  const badPatterns = [
+    'flag_of', 'map_of', 'location_map', 'locator_map', 'coat_of_arms',
+    'emblem', 'commons-logo', 'wikimedia-logo', 'wikipedia-logo', 'wikidata',
+    'crystal_clear', 'nuvola_', 'ambox_', 'edit-clear', 'question_book',
+    'no_image', 'placeholder', 'default-speaker', 'blank.', 'spacer.',
+    '/icon', 'favicon', 'logo.'
+  ];
+  return !badPatterns.some((pat) => lower.includes(pat));
+}
+
+/** جلب قائمة صور مرشّحة للمتحدث من عدة مصادر مستقلة */
+async function findSpeakerPhoto({ name, bio, files }) {
+  const rawName = String(name || '').trim();
+  if (!rawName || rawName.length < 2) return { found: false, photos: [] };
+
+  const cleanedName = cleanSpeakerNameForSearch(rawName);
+  const normalizedRaw = rawName.toLowerCase().replace(/\s+/g, ' ');
+  const normalizedCleaned = cleanedName.toLowerCase().replace(/\s+/g, ' ');
+
+  const photos = [];
+  const seenUrls = new Set();
+  const addCandidate = (url, source) => {
+    const cleanUrl = convertDriveToSpeakerThumb(url);
+    if (!cleanUrl || !isValidPortraitUrl(cleanUrl)) return;
+    const dedupKey = cleanUrl.split('#')[0];
+    if (seenUrls.has(dedupKey)) return;
+    seenUrls.add(dedupKey);
+    photos.push({ url: cleanUrl, source });
+  };
+
+  // 1. البحث في المواد المسجلة مسبقاً في المكتبة
+  try {
+    const list = Array.isArray(files) ? files : getAllMaterials();
+    list.forEach((f) => {
+      const spkRaw = (f.speaker || '').trim().toLowerCase().replace(/\s+/g, ' ');
+      const spkClean = cleanSpeakerNameForSearch(f.speaker || '').toLowerCase();
+      const img = (f.speakerPhoto || f.speakerImage || '').trim();
+      if (img && (spkRaw === normalizedRaw || (spkClean && spkClean === normalizedCleaned))) {
+        addCandidate(img, 'المكتبة');
+      }
+    });
+  } catch {}
+
+  const headers = {
+    'User-Agent': 'Mudhakkir-Library/1.0 (https://mudhakkir.vercel.app)',
+    'Accept': 'application/json',
+  };
+
+  const fetchWithTimeout = async (url, opts = {}, ms = 4500) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), ms);
+    try {
+      return await fetch(url, { ...opts, signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const words = cleanedName.split(/\s+/).filter(Boolean);
+  const shortName = words.length > 2 ? `${words[0]} ${words[words.length - 1]}` : (words.length > 1 ? words.slice(0, 2).join(' ') : '');
+  const bioKeywords = String(bio || '').trim().split(/\s+/).filter(w => w.length > 3).slice(0, 2).join(' ');
+
+  const queries = [cleanedName];
+  if (bioKeywords) queries.push(`${cleanedName} ${bioKeywords}`);
+  if (shortName && shortName !== cleanedName) queries.push(shortName);
+
+  async function collectWikipediaImages(lang, sourceLabel) {
+    for (const query of queries) {
+      if (!query || query.length < 2) continue;
+      try {
+        const summaryUrl = `https://${lang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(query)}`;
+        const sumRes = await fetchWithTimeout(summaryUrl, { headers });
+        if (sumRes.ok) {
+          const sumData = await sumRes.json().catch(() => null);
+          const img = sumData && ((sumData.thumbnail && sumData.thumbnail.source) || (sumData.originalimage && sumData.originalimage.source));
+          if (img) addCandidate(img, sourceLabel);
+        }
+      } catch {}
+
+      try {
+        const searchUrl = `https://${lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&srlimit=3&format=json&origin=*`;
+        const searchRes = await fetchWithTimeout(searchUrl, { headers });
+        if (!searchRes.ok) continue;
+        const searchData = await searchRes.json().catch(() => null);
+        const hits = (searchData && searchData.query && searchData.query.search) || [];
+        const titles = hits.map(h => h.title).filter(Boolean);
+        if (titles.length === 0) continue;
+
+        const imgUrl = `https://${lang}.wikipedia.org/w/api.php?action=query&titles=${encodeURIComponent(titles.join('|'))}&prop=pageimages&piprop=thumbnail|original&pithumbsize=500&format=json&origin=*`;
+        const imgRes = await fetchWithTimeout(imgUrl, { headers });
+        if (!imgRes.ok) continue;
+        const imgData = await imgRes.json().catch(() => null);
+        const pages = imgData && imgData.query && imgData.query.pages;
+        if (pages) {
+          Object.values(pages).forEach((page) => {
+            const img = page && ((page.thumbnail && page.thumbnail.source) || (page.original && page.original.source));
+            if (img) addCandidate(img, sourceLabel);
+          });
+        }
+      } catch {}
+    }
+  }
+
+  // 2. DuckDuckGo Image Search (جلب vqd token ثم استعلام i.js)
+  try {
+    const ddgQuery = `الشيخ ${cleanedName}${bioKeywords ? ' ' + bioKeywords : ''}`;
+    const ddgHeaders = {
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+      'Accept-Language': 'ar,en;q=0.9',
+    };
+    const initRes = await fetchWithTimeout(
+      `https://duckduckgo.com/?q=${encodeURIComponent(ddgQuery)}&iax=images&ia=images`,
+      { headers: ddgHeaders }
+    );
+    if (initRes.ok) {
+      const initHtml = await initRes.text();
+      const vqdMatch = initHtml.match(/vqd=["']?([0-9-]+)["']?/i) || initHtml.match(/vqd=([0-9-]+)/i);
+      if (vqdMatch && vqdMatch[1]) {
+        const imgApiUrl = `https://duckduckgo.com/i.js?l=wt-wt&o=json&q=${encodeURIComponent(ddgQuery)}&vqd=${encodeURIComponent(vqdMatch[1])}&f=,,,,,&p=1`;
+        const ddgRes = await fetchWithTimeout(imgApiUrl, {
+          headers: { ...ddgHeaders, Referer: 'https://duckduckgo.com/', Accept: 'application/json' },
+        });
+        if (ddgRes.ok) {
+          const ddgData = await ddgRes.json().catch(() => null);
+          const results = (ddgData && ddgData.results) || [];
+          results.slice(0, 6).forEach((r) => {
+            if (r && r.image) addCandidate(r.image, 'DuckDuckGo');
+          });
+        }
+      }
+    }
+  } catch {}
+
+  // 3. Openverse API
+  try {
+    const ovRes = await fetchWithTimeout(
+      `https://api.openverse.org/v1/images/?q=${encodeURIComponent(cleanedName)}&page_size=6`,
+      { headers }
+    );
+    if (ovRes.ok) {
+      const ovData = await ovRes.json().catch(() => null);
+      const ovResults = (ovData && ovData.results) || [];
+      ovResults.forEach((r) => {
+        if (r && r.url) addCandidate(r.url, 'Openverse');
+      });
+    }
+  } catch {}
+
+  // 4. ويكيبيديا العربية والإنجليزية
+  await collectWikipediaImages('ar', 'ويكيبيديا العربية');
+  await collectWikipediaImages('en', 'ويكيبيديا الإنجليزية');
+
+  // 5. Wikimedia Commons
+  try {
+    const commonsUrl = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(cleanedName)}&gsrlimit=6&prop=imageinfo&iiprop=url|mime&iiurlwidth=500&format=json&origin=*`;
+    const res = await fetchWithTimeout(commonsUrl, { headers });
+    if (res.ok) {
+      const data = await res.json().catch(() => null);
+      const pages = data && data.query && data.query.pages;
+      if (pages) {
+        Object.values(pages).forEach((page) => {
+          const info = page.imageinfo && page.imageinfo[0];
+          if (info && info.mime && info.mime.startsWith('image/') && !info.mime.includes('svg')) {
+            addCandidate(info.thumburl || info.url, 'Wikimedia Commons');
+          }
+        });
+      }
+    }
+  } catch {}
+
+  const limited = photos.slice(0, 12);
+  return {
+    found: limited.length > 0,
+    photoUrl: limited[0] ? limited[0].url : '',
+    source: limited[0] ? limited[0].source : '',
+    photos: limited,
+  };
+}
+
+/**
+ * GET /api/speaker-photo?name=...&bio=...
+ * جلب صورة المقدّم تلقائياً بالاسم والنبذة
+ */
+app.get('/api/speaker-photo', async (req, res) => {
+  try {
+    const result = await findSpeakerPhoto({
+      name: req.query.name,
+      bio: req.query.bio,
+      files: getAllMaterials(),
+    });
+    res.json(result);
+  } catch (err) {
+    console.warn('Speaker photo lookup error:', err.message);
+    res.json({ found: false });
+  }
+});
+
+/**
+ * POST /api/speakers/sync-photos
+ * تحويل روابط Drive وتحديث صور جميع المتحدثين المضافين في المكتبة تلقائياً ومزامنتها مع GitHub
+ */
+app.post('/api/speakers/sync-photos', requireAdmin, async (req, res) => {
+  try {
+    const files = readFilesData();
+    const lookupCache = new Map();
+    let updatedCount = 0;
+    let convertedCount = 0;
+
+    async function isBrokenExternalImage(url) {
+      if (!url || !url.startsWith('http')) return false;
+      if (url.includes('drive.google.com/thumbnail')) return false;
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 3500);
+        const headRes = await fetch(url, { method: 'HEAD', signal: controller.signal });
+        clearTimeout(timer);
+        return !headRes.ok && headRes.status !== 405;
+      } catch {
+        return false;
+      }
+    }
+
+    for (let i = 0; i < files.length; i++) {
+      const item = files[i];
+      const speakerName = (item.speaker || '').trim();
+      if (!speakerName || speakerName === 'غير محدد') continue;
+
+      let currentImg = (item.speakerPhoto || item.speakerImage || '').trim();
+      if (currentImg && currentImg.toLowerCase().includes('drive.google.com')) {
+        const converted = convertDriveToSpeakerThumb(currentImg);
+        if (converted !== currentImg) {
+          item.speakerImage = converted;
+          if (item.speakerPhoto !== undefined) item.speakerPhoto = converted;
+          currentImg = converted;
+          convertedCount++;
+        }
+      }
+
+      const needsLookup = !currentImg || (await isBrokenExternalImage(currentImg));
+      if (needsLookup) {
+        const cacheKey = `${cleanSpeakerNameForSearch(speakerName).toLowerCase()}::${(item.speakerBio || '').trim().slice(0, 40)}`;
+        let foundRes;
+        if (lookupCache.has(cacheKey)) {
+          foundRes = lookupCache.get(cacheKey);
+        } else {
+          foundRes = await findSpeakerPhoto({ name: speakerName, bio: item.speakerBio, files });
+          lookupCache.set(cacheKey, foundRes);
+        }
+
+        if (foundRes && foundRes.found && foundRes.photoUrl) {
+          item.speakerImage = foundRes.photoUrl;
+          if (item.speakerPhoto !== undefined) item.speakerPhoto = foundRes.photoUrl;
+          updatedCount++;
+        }
+      }
+    }
+
+    const totalChanges = updatedCount + convertedCount;
+    let ghSync = null;
+    if (totalChanges > 0) {
+      writeFilesData(files);
+      const ghCreds = extractGitHubCreds(req);
+      if (ghCreds.token && ghCreds.owner && ghCreds.repo) {
+        ghSync = await syncFilesJsonToGitHub({
+          ...ghCreds,
+          content: files,
+          message: `تحديث صور المتحدثين تلقائياً (${totalChanges} مادة)`,
+        });
+      }
+    }
+
+    res.json({
+      success: true,
+      updatedCount,
+      convertedCount,
+      totalUpdated: totalChanges,
+      githubSynced: Boolean(ghSync && ghSync.success),
+      message: totalChanges > 0
+        ? `تم تحديث ${updatedCount} صورة متحدث وتحويل ${convertedCount} رابط Drive بنجاح.`
+        : 'جميع صور المتحدثين محدّثة بالفعل أو لم يُعثر على صور إضافية.'
+    });
+  } catch (err) {
+    console.error('Sync speaker photos error:', err);
+    res.status(500).json({ error: err.message || 'تعذر مزامنة صور المتحدثين' });
+  }
+});
+
 /**
  * GET /api/categories
  * جلب قائمة المجالات والتصنيفات
@@ -629,15 +1340,63 @@ app.get('/api/categories', (req, res) => {
  * GET /api/files/:id
  * جلب معلومات مادة واحدة بالمعرّف
  */
-app.get('/api/files/:id', (req, res) => {
+app.get('/api/files/:id', async (req, res) => {
   try {
     const file = getMaterialById(req.params.id);
     if (!file) {
       return res.status(404).json({ error: 'المادة غير موجودة' });
     }
-    res.json(file);
+    const stats = await readStatsDataAsync();
+    const [enriched] = attachReadCounts([file], stats);
+    res.json(enriched);
   } catch (err) {
     res.status(500).json({ error: 'تعذر جلب المادة المطلوبة' });
+  }
+});
+
+/**
+ * GET /api/proxy-pdf/:id
+ * تمرير آمن لملفات PDF المرتبطة بمادة منشورة لعرضها داخل قارئ PDF.js بدون مشاكل CORS
+ */
+app.get('/api/proxy-pdf/:id', async (req, res) => {
+  try {
+    const file = getMaterialById(req.params.id);
+    if (!file) return res.status(404).json({ error: 'المادة غير موجودة' });
+
+    const rawPdf = file.pdfUrl || file.pdfFile || file.fileUrl || file.url || file.filename;
+    if (!rawPdf || typeof rawPdf !== 'string') {
+      return res.status(404).json({ error: 'لا يوجد ملف PDF لهذه المادة' });
+    }
+
+    let targetUrl = rawPdf.trim();
+    const driveMatch = targetUrl.match(/(?:file\/d\/|uc\?[^\s]*id=|open\?id=|document\/d\/|[?&]id=)([a-zA-Z0-9_-]+)/);
+    if (driveMatch && driveMatch[1]) {
+      targetUrl = `https://drive.google.com/uc?export=download&id=${driveMatch[1]}`;
+    } else if (!/^https?:\/\//i.test(targetUrl)) {
+      const safePath = targetUrl.startsWith('/') ? targetUrl.slice(1) : `uploads/${path.basename(targetUrl)}`;
+      const localPath = path.join(__dirname, safePath.startsWith('pdfs/') ? path.join('public', safePath) : safePath);
+      if (fs.existsSync(localPath)) {
+        res.setHeader('Content-Type', 'application/pdf');
+        res.setHeader('Content-Disposition', 'inline');
+        return res.sendFile(localPath);
+      }
+      return res.status(404).json({ error: 'الملف غير موجود' });
+    }
+
+    const response = await fetch(targetUrl, {
+      redirect: 'follow',
+      headers: { 'User-Agent': 'Mudhakkir-PDF-Reader/1.0' }
+    });
+    if (!response.ok) {
+      return res.status(response.status).json({ error: 'تعذر جلب ملف PDF' });
+    }
+    const buf = Buffer.from(await response.arrayBuffer());
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', 'inline');
+    res.send(buf);
+  } catch (err) {
+    console.error('PDF proxy error:', err);
+    res.status(500).json({ error: 'تعذر تحميل ملف PDF' });
   }
 });
 
@@ -768,12 +1527,165 @@ app.delete('/api/comments/:itemId/:commentId', requireAdmin, (req, res) => {
   }
 });
 
+/** جلب معرّف Google Client ID من متغير البيئة أولاً ثم من ملف الإعدادات */
+function getEffectiveGoogleClientId(cfg) {
+  const config = cfg || readAdminConfig();
+  return (process.env.GOOGLE_CLIENT_ID || config.googleClientId || '').trim();
+}
+
+/** جلب بريد المدير المعتمد من متغير البيئة أولاً ثم من ملف الإعدادات */
+function getEffectiveAdminEmail(cfg) {
+  const config = cfg || readAdminConfig();
+  return (process.env.ADMIN_EMAIL || config.adminEmail || '').toLowerCase().trim();
+}
+
+/**
+ * GET /api/admin-config
+ * جلب معرّف Google Client ID وإعدادات الظهور فقط للعامة (ولا يكشف بريد المدير إلا للمدير الموثق)
+ */
+app.get('/api/admin-config', (req, res) => {
+  const cfg = readAdminConfig();
+  const response = {
+    googleClientId: getEffectiveGoogleClientId(cfg),
+    showAdminEntry: cfg.showAdminEntry === true
+  };
+  if (isRequestAdmin(req)) {
+    response.adminEmail = getEffectiveAdminEmail(cfg);
+  }
+  res.json(response);
+});
+
+/**
+ * POST /api/admin-config
+ * حفظ وتعيين بريد المدير المعتمد ومعرّف Google Client ID
+ */
+app.post('/api/admin-config', requireAdmin, (req, res) => {
+  try {
+    const { adminEmail, googleClientId, showAdminEntry } = req.body || {};
+    const cfg = readAdminConfig();
+    if (adminEmail !== undefined) cfg.adminEmail = (adminEmail || '').toLowerCase().trim();
+    if (googleClientId !== undefined) cfg.googleClientId = (googleClientId || '').trim();
+    if (showAdminEntry !== undefined) cfg.showAdminEntry = Boolean(showAdminEntry);
+    writeAdminConfig(cfg);
+    res.json({ success: true, adminEmail: cfg.adminEmail, googleClientId: cfg.googleClientId, showAdminEntry: cfg.showAdminEntry, message: 'تم حفظ إعدادات الإدارة بنجاح' });
+  } catch (err) {
+    res.status(500).json({ error: 'تعذر حفظ إعدادات الإدارة' });
+  }
+});
+
+/**
+ * GET /api/github-config
+ * جلب حالة إعدادات النشر التلقائي عبر GitHub (لا يكشف أي بيانات حساسة لغير المدير الموثق)
+ */
+app.get('/api/github-config', (req, res) => {
+  const cfg = readGitHubConfig();
+  const isConfigured = Boolean(cfg.owner && cfg.repo && cfg.token);
+  const isAdmin = isRequestAdmin(req);
+
+  if (!isAdmin) {
+    return res.json({ configured: isConfigured, enabled: isConfigured });
+  }
+
+  // لا نرسل قيمة GITHUB_TOKEN الحقيقية إلى الواجهة الأمامية أبداً لحمايته
+  res.json({
+    configured: isConfigured,
+    enabled: isConfigured,
+    source: cfg.source || 'file',
+    owner: cfg.owner || '',
+    repo: cfg.repo || '',
+    branch: cfg.branch || 'main',
+    hasToken: Boolean(cfg.token)
+  });
+});
+
+/**
+ * POST /api/github-config
+ * حفظ إعدادات النشر التلقائي عبر GitHub على الخادم بشكل دائم
+ */
+app.post('/api/github-config', requireAdmin, (req, res) => {
+  try {
+    const { owner, repo, token } = req.body || {};
+    const cfg = readGitHubConfig();
+    if (owner !== undefined) cfg.owner = (owner || '').trim();
+    if (repo !== undefined) cfg.repo = (repo || '').trim();
+    if (token !== undefined) cfg.token = (token || '').trim();
+    writeGitHubConfig(cfg);
+    res.json({ success: true, message: 'تم حفظ إعدادات GitHub بنجاح', owner: cfg.owner, repo: cfg.repo });
+  } catch (err) {
+    res.status(500).json({ error: 'تعذر حفظ إعدادات GitHub على الخادم' });
+  }
+});
+
 /**
  * POST /api/verify-admin
- * التحقق من صحة كلمة مرور المدير
+ * التحقق من صحة كلمة مرور المدير أو التوكن وإصدار توكن جلسة موقّع
  */
-app.post('/api/verify-admin', requireAdmin, (req, res) => {
-  res.json({ valid: true, message: 'كلمة المرور صحيحة' });
+app.post('/api/verify-admin', checkAuthRateLimit, requireAdmin, (req, res) => {
+  res.json({
+    valid: true,
+    token: createAdminToken(),
+    message: 'تم التحقق من صلاحيات المدير بنجاح'
+  });
+});
+
+// ──────────────────────────────────────────────
+// المصادقة الحقيقية عبر حساب Google فقط
+// ──────────────────────────────────────────────
+
+/** POST /api/auth/google — التحقق من توكن Google Identity رسمياً عبر خادم Google */
+app.post('/api/auth/google', checkAuthRateLimit, (req, res) => {
+  const { credential } = req.body || {};
+  if (!credential || typeof credential !== 'string') {
+    return res.status(400).json({ error: 'رمز التحقق من Google غير متوفر' });
+  }
+
+  const cfg = readAdminConfig();
+  const effectiveGoogleClientId = getEffectiveGoogleClientId(cfg);
+  if (!effectiveGoogleClientId) {
+    return res.status(503).json({ error: 'تسجيل الدخول بحساب Google غير مفعّل بعد في إعدادات الموقع' });
+  }
+
+  https.get(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(credential)}`, (gRes) => {
+    let data = '';
+    gRes.on('data', chunk => data += chunk);
+    gRes.on('end', () => {
+      try {
+        if (gRes.statusCode !== 200) {
+          recordFailedAuth(req);
+          return res.status(401).json({ error: 'تعذر التحقق من حساب Google' });
+        }
+        const info = JSON.parse(data);
+        if (info.aud !== effectiveGoogleClientId) {
+          recordFailedAuth(req);
+          return res.status(401).json({ error: 'معرّف التطبيق في Google غير مطابق' });
+        }
+        if (info.email_verified !== 'true' || !info.email) {
+          return res.status(401).json({ error: 'البريد الإلكتروني في Google غير موثق' });
+        }
+
+        const cleanEmail = info.email.toLowerCase().trim();
+        const adminEmail = getEffectiveAdminEmail(cfg);
+        const isAdmin = Boolean(adminEmail && cleanEmail === adminEmail);
+
+        res.json({
+          success: true,
+          isAdmin,
+          adminToken: isAdmin ? createAdminToken() : null,
+          user: {
+            name: info.name || cleanEmail.split('@')[0],
+            email: cleanEmail,
+            picture: info.picture || 'assets/logo.jpg',
+            isGoogle: true,
+            verified: true
+          }
+        });
+      } catch {
+        res.status(500).json({ error: 'خطأ في قراءة استجابة Google' });
+      }
+    });
+  }).on('error', () => {
+    res.status(502).json({ error: 'تعذر الاتصال بخدمة التحقق من Google' });
+  });
 });
 
 /**
@@ -812,6 +1724,61 @@ app.post('/api/github-test', requireAdmin, (req, res) => {
   testReq.end();
 });
 
+/** معالجة ملف مرفوع عبر Multer (من الذاكرة إلى GitHub على Vercel أو من القرص محلياً) */
+async function processUploadedFile(f, titleLabel, ghCreds) {
+  const ext = path.extname(f.originalname || '').toLowerCase();
+  if (f.buffer) {
+    if (!ghCreds.token || !ghCreds.owner || !ghCreds.repo) {
+      throw new Error('رفع الملفات المباشر على Vercel يتطلب ضبط متغيرات GitHub (GITHUB_TOKEN, GITHUB_OWNER, GITHUB_REPO)');
+    }
+    const uniqueName = `${uuidv4()}${ext}`;
+    const isPdf = ext === '.pdf';
+    const repoPath = isPdf ? `public/pdfs/${uniqueName}` : `uploads/${uniqueName}`;
+    const upRes = await uploadFileToGitHub({
+      ...ghCreds,
+      repoPath,
+      base64Content: f.buffer.toString('base64'),
+      message: `رفع ملف: ${titleLabel} (${uniqueName})`,
+    });
+    if (!upRes.success) {
+      throw new Error(upRes.error || 'فشل رفع الملف إلى مستودع GitHub');
+    }
+    return { isPdf, value: isPdf ? `/pdfs/${uniqueName}` : uniqueName };
+  }
+  return { isPdf: ext === '.pdf', value: f.filename };
+}
+
+/** رفع صورة متحدث مباشرة إلى public/images/speakers/ (على GitHub في Vercel أو محلياً) */
+async function processUploadedSpeakerPhoto(f, speakerName, ghCreds) {
+  const ext = path.extname(f.originalname || '.jpg').toLowerCase() || '.jpg';
+  const uniqueName = `${uuidv4()}${ext}`;
+  const publicPath = `/images/speakers/${uniqueName}`;
+  if (f.buffer) {
+    if (!ghCreds.token || !ghCreds.owner || !ghCreds.repo) {
+      throw new Error('رفع صورة المتحدث على Vercel يتطلب ضبط متغيرات GitHub (GITHUB_TOKEN, GITHUB_OWNER, GITHUB_REPO)');
+    }
+    const upRes = await uploadFileToGitHub({
+      ...ghCreds,
+      repoPath: `public/images/speakers/${uniqueName}`,
+      base64Content: f.buffer.toString('base64'),
+      message: `رفع صورة متحدث: ${speakerName || uniqueName}`,
+    });
+    if (!upRes.success) {
+      throw new Error(upRes.error || 'فشل رفع صورة المتحدث إلى GitHub');
+    }
+    return publicPath;
+  }
+
+  const speakersImgDir = path.join(PUBLIC_DIR, 'images', 'speakers');
+  if (!fs.existsSync(speakersImgDir)) {
+    fs.mkdirSync(speakersImgDir, { recursive: true });
+  }
+  const destPath = path.join(speakersImgDir, uniqueName);
+  fs.copyFileSync(f.path, destPath);
+  try { fs.unlinkSync(f.path); } catch {}
+  return publicPath;
+}
+
 /**
  * POST /api/upload
  * إضافة وتوثيق مادة علمية جديدة (رابط جوجل درايف أو رفع ملف محلي) مع مزامنة GitHub
@@ -844,22 +1811,28 @@ app.post('/api/upload', requireAdmin, uploadMiddleware, async (req, res) => {
     let finalHtmlUrl = (htmlUrl || '').trim();
     let finalPdfUrl = (pdfUrl || '').trim();
     const finalCoverImage = (coverImage || coverUrl || '').trim();
-    const finalSpeakerImage = (speakerImage || speakerImageUrl || '').trim();
+    let finalSpeakerImage = (speakerImage || speakerImageUrl || '').trim();
     const finalSpeakerBio = (speakerBio || '').trim();
 
-    // إذا تم رفع ملفات محلية عبر Multer
+    const ghCreds = extractGitHubCreds(req);
+
+    // إذا تم رفع ملفات عبر Multer (من القرص محلياً أو من الذاكرة إلى GitHub على Vercel)
     if (req.files) {
       if (req.files.htmlFile && req.files.htmlFile[0]) {
-        finalHtmlUrl = req.files.htmlFile[0].filename;
+        const uploaded = await processUploadedFile(req.files.htmlFile[0], title.trim(), ghCreds);
+        finalHtmlUrl = uploaded.value;
       }
       if (req.files.pdfFile && req.files.pdfFile[0]) {
-        finalPdfUrl = req.files.pdfFile[0].filename;
+        const uploaded = await processUploadedFile(req.files.pdfFile[0], title.trim(), ghCreds);
+        finalPdfUrl = uploaded.value;
       }
       if (req.files.file && req.files.file[0]) {
-        const f = req.files.file[0];
-        const ext = path.extname(f.originalname).toLowerCase();
-        if (ext === '.pdf') finalPdfUrl = f.filename;
-        else finalHtmlUrl = f.filename;
+        const uploaded = await processUploadedFile(req.files.file[0], title.trim(), ghCreds);
+        if (uploaded.isPdf) finalPdfUrl = uploaded.value;
+        else finalHtmlUrl = uploaded.value;
+      }
+      if (req.files.speakerPhotoFile && req.files.speakerPhotoFile[0]) {
+        finalSpeakerImage = await processUploadedSpeakerPhoto(req.files.speakerPhotoFile[0], speaker, ghCreds);
       }
     }
 
@@ -897,14 +1870,20 @@ app.post('/api/upload', requireAdmin, uploadMiddleware, async (req, res) => {
     writeFilesData(files);
 
     // مزامنة تلقائية مع مستودع GitHub
-    const ghCreds = extractGitHubCreds(req);
     let ghSync = null;
     if (ghCreds.token && ghCreds.owner && ghCreds.repo) {
       ghSync = await syncFilesJsonToGitHub({
         ...ghCreds,
         content: files,
         message: `إضافة مادة: ${fileEntry.title}`,
+        transformLatest: (latest) => [fileEntry, ...latest.filter((item) => item.id !== fileEntry.id)],
       });
+      if (!ghSync.success && IS_VERCEL) {
+        return res.status(502).json({
+          error: ghSync.error || 'فشل تحديث ملف data/files.json في مستودع GitHub',
+          file: fileEntry,
+        });
+      }
     }
 
     res.status(201).json({
@@ -916,15 +1895,15 @@ app.post('/api/upload', requireAdmin, uploadMiddleware, async (req, res) => {
     });
   } catch (err) {
     console.error('Upload handler error:', err);
-    res.status(500).json({ error: 'حدث خطأ أثناء معالجة إضافة المادة' });
+    res.status(500).json({ error: err.message || 'حدث خطأ أثناء معالجة إضافة المادة' });
   }
 });
 
 /**
  * PUT /api/files/:id
- * تعديل البيانات الوصفية وروابط مادة منشورة مع مزامنة GitHub
+ * تعديل البيانات الوصفية وروابط مادة منشورة (مع دعم استبدال ملف HTML عبر FormData) ومزامنة GitHub
  */
-app.put('/api/files/:id', requireAdmin, async (req, res) => {
+app.put('/api/files/:id', requireAdmin, uploadMiddleware, async (req, res) => {
   try {
     const {
       title,
@@ -942,7 +1921,7 @@ app.put('/api/files/:id', requireAdmin, async (req, res) => {
       speakerImage,
       speakerImageUrl,
       speakerBio,
-    } = req.body;
+    } = req.body || {};
 
     const files = readFilesData();
     const index = files.findIndex((f) => f.id === req.params.id);
@@ -952,6 +1931,8 @@ app.put('/api/files/:id', requireAdmin, async (req, res) => {
     }
 
     const current = files[index];
+    const ghCreds = extractGitHubCreds(req);
+
     if (title !== undefined) current.title = title.trim();
     if (speaker !== undefined) current.speaker = speaker.trim();
     if (category !== undefined) current.category = category.trim();
@@ -960,16 +1941,20 @@ app.put('/api/files/:id', requireAdmin, async (req, res) => {
     if (originalSourceUrl !== undefined) current.originalSourceUrl = originalSourceUrl.trim();
     if (reviewStatus !== undefined) current.reviewStatus = reviewStatus.trim();
     if (featured !== undefined) current.featured = featured === true || featured === 'true';
-    if (pdfUrl !== undefined) {
+    if (pdfUrl !== undefined && (pdfUrl.trim() || !req.files)) {
       current.pdfUrl = pdfUrl.trim();
       current.pdfFile = pdfUrl.trim();
     }
-    if (htmlUrl !== undefined) {
+    if (htmlUrl !== undefined && (htmlUrl.trim() || !req.files)) {
       current.htmlUrl = htmlUrl.trim();
       current.htmlFile = htmlUrl.trim();
     }
     if (coverImage !== undefined || coverUrl !== undefined) {
-      current.coverImage = (coverImage !== undefined ? coverImage : coverUrl).trim();
+      const incomingCover = (coverImage !== undefined ? coverImage : coverUrl).trim();
+      if (incomingCover || !req.files) {
+        current.coverImage = incomingCover;
+        if (current.coverUrl !== undefined) current.coverUrl = incomingCover;
+      }
     }
     if (speakerImage !== undefined || speakerImageUrl !== undefined) {
       current.speakerImage = (speakerImage !== undefined ? speakerImage : speakerImageUrl).trim();
@@ -977,20 +1962,49 @@ app.put('/api/files/:id', requireAdmin, async (req, res) => {
     if (speakerBio !== undefined) {
       current.speakerBio = speakerBio.trim();
     }
+
+    // استبدال ملف HTML التفاعلي أو صورة المتحدث إذا رُفع ملف جديد في نافذة التعديل (مع الحفاظ على id وعدّاد القراءات)
+    if (req.files) {
+      const newHtml = (req.files.htmlFile && req.files.htmlFile[0]) || (req.files.file && req.files.file[0]);
+      if (newHtml) {
+        const uploaded = await processUploadedFile(newHtml, current.title || req.params.id, ghCreds);
+        current.htmlUrl = uploaded.value;
+        current.htmlFile = uploaded.value;
+        current.filename = uploaded.value || current.filename;
+      }
+      if (req.files.speakerPhotoFile && req.files.speakerPhotoFile[0]) {
+        const uploadedSpeakerPath = await processUploadedSpeakerPhoto(req.files.speakerPhotoFile[0], current.speaker, ghCreds);
+        current.speakerImage = uploadedSpeakerPath;
+        current.speakerPhoto = uploadedSpeakerPath;
+      }
+    }
+
     current.updatedAt = new Date().toISOString();
 
     files[index] = current;
     writeFilesData(files);
 
     // مزامنة مع GitHub
-    const ghCreds = extractGitHubCreds(req);
     let ghSync = null;
     if (ghCreds.token && ghCreds.owner && ghCreds.repo) {
       ghSync = await syncFilesJsonToGitHub({
         ...ghCreds,
         content: files,
         message: `تعديل مادة: ${current.title}`,
+        transformLatest: (latest) => {
+          const idx = latest.findIndex((f) => f.id === req.params.id);
+          if (idx === -1) return [current, ...latest];
+          const updated = [...latest];
+          updated[idx] = current;
+          return updated;
+        },
       });
+      if (!ghSync.success && IS_VERCEL) {
+        return res.status(502).json({
+          error: ghSync.error || 'فشل تحديث ملف data/files.json في مستودع GitHub',
+          file: current,
+        });
+      }
     }
 
     res.json({
@@ -1002,7 +2016,7 @@ app.put('/api/files/:id', requireAdmin, async (req, res) => {
     });
   } catch (err) {
     console.error('Update error:', err);
-    res.status(500).json({ error: 'حدث خطأ أثناء تحديث بيانات المادة' });
+    res.status(500).json({ error: err.message || 'حدث خطأ أثناء تحديث بيانات المادة' });
   }
 });
 
@@ -1021,20 +2035,22 @@ app.delete('/api/files/:id', requireAdmin, async (req, res) => {
 
     const [removed] = files.splice(index, 1);
 
-    // حذف الملفات المحلية إن كانت موجودة في uploads
-    [removed.htmlFile, removed.pdfFile, removed.filename].forEach((file) => {
-      if (file && !file.startsWith('http://') && !file.startsWith('https://')) {
-        try {
-          const safeName = path.basename(file);
-          const fullPath = path.join(UPLOADS_DIR, safeName);
-          if (fs.existsSync(fullPath)) {
-            fs.unlinkSync(fullPath);
+    // حذف الملفات المحلية إن كانت موجودة في uploads (خارج بيئة Vercel للقراءة فقط)
+    if (!IS_VERCEL) {
+      [removed.htmlFile, removed.pdfFile, removed.filename].forEach((file) => {
+        if (file && !file.startsWith('http://') && !file.startsWith('https://')) {
+          try {
+            const safeName = path.basename(file);
+            const fullPath = path.join(UPLOADS_DIR, safeName);
+            if (fs.existsSync(fullPath)) {
+              fs.unlinkSync(fullPath);
+            }
+          } catch (e) {
+            console.warn('Failed to unlink local file:', e.message);
           }
-        } catch (e) {
-          console.warn('Failed to unlink local file:', e.message);
         }
-      }
-    });
+      });
+    }
 
     writeFilesData(files);
 
@@ -1046,7 +2062,14 @@ app.delete('/api/files/:id', requireAdmin, async (req, res) => {
         ...ghCreds,
         content: files,
         message: `حذف مادة: ${removed.title}`,
+        transformLatest: (latest) => latest.filter((f) => f.id !== req.params.id),
       });
+      if (!ghSync.success && IS_VERCEL) {
+        return res.status(502).json({
+          error: ghSync.error || 'فشل تحديث ملف data/files.json في مستودع GitHub بعد الحذف',
+          file: removed,
+        });
+      }
     }
 
     res.json({
@@ -1058,8 +2081,23 @@ app.delete('/api/files/:id', requireAdmin, async (req, res) => {
     });
   } catch (err) {
     console.error('Delete error:', err);
-    res.status(500).json({ error: 'حدث خطأ أثناء حذف المادة' });
+    res.status(500).json({ error: err.message || 'حدث خطأ أثناء حذف المادة' });
   }
+});
+
+// ──────────────────────────────────────────────
+// صفحة 404 المخصصة ومعالجة المسارات غير الموجودة
+// ──────────────────────────────────────────────
+app.use('/api', (req, res) => {
+  res.status(404).json({ error: 'المسار المطلوب غير موجود' });
+});
+
+app.use((req, res) => {
+  const notFoundPath = path.join(PUBLIC_DIR, '404.html');
+  if (fs.existsSync(notFoundPath)) {
+    return res.status(404).sendFile(notFoundPath);
+  }
+  res.status(404).send('الصفحة غير موجودة');
 });
 
 // ──────────────────────────────────────────────

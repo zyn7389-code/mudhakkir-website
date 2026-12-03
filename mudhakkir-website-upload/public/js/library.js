@@ -98,10 +98,12 @@ async function fetchLibraryItems() {
 function renderFilteredItems() {
     libraryGrid.innerHTML = '';
 
-    let itemsToDisplay = allLoadedItems;
-    if (activeTab === 'saved') {
+    let itemsToDisplay = [...allLoadedItems];
+    if (activeTab === 'popular') {
+        itemsToDisplay.sort((a, b) => (Number(b.readCount || 0) - Number(a.readCount || 0)) || (new Date(b.uploadDate) - new Date(a.uploadDate)));
+    } else if (activeTab === 'saved') {
         const savedIds = getSavedItemIds();
-        itemsToDisplay = allLoadedItems.filter(item => savedIds.includes(item.id));
+        itemsToDisplay = itemsToDisplay.filter(item => savedIds.includes(item.id));
     }
 
     resultsCountText.textContent = `تم العثور على ${toArabicNumerals(itemsToDisplay.length)} مادة علمية`;
@@ -129,10 +131,10 @@ function createLibraryCard(item) {
     const dateStr = formatArabicDate(item.uploadDate);
     const description = item.description || 'تفريغ محرَّر ومدقق كلمةً كلمةً على الأصل ومعد للمطالعة والتحميل.';
     
-    const coverUrl = resolveItemCover(item);
-    const speakerImgUrl = item.speakerImage ? resolveImageUrl(item.speakerImage, 'speaker') : null;
+    const rawSpeakerImg = item.speakerPhoto || item.speakerImage;
+    const speakerImgUrl = rawSpeakerImg ? resolveSpeakerPhotoUrl(rawSpeakerImg) : null;
     const speakerAvatarHtml = speakerImgUrl
-        ? `<img src="${speakerImgUrl}" alt="${escapeHtml(speakerName)}" class="speaker-avatar-tiny" onerror="this.outerHTML='🎙️'">`
+        ? `<img src="${speakerImgUrl}" alt="${escapeHtml(speakerName)}" class="speaker-avatar-tiny" referrerpolicy="no-referrer" onerror="this.outerHTML='🎙️'">`
         : `🎙️`;
 
     const rawHtml = item.htmlUrl || item.htmlFile || (item.type === 'html' ? item.filename : null);
@@ -141,18 +143,12 @@ function createLibraryCard(item) {
     const hasHtml = isHtmlPdf ? null : rawHtml;
     const hasPdf = rawPdf || (isHtmlPdf ? rawHtml : null);
 
-    const openHtmlTarget = hasHtml ? getMaterialFileUrl(hasHtml, 'html', true) : `item.html?id=${item.id}`;
-    const openPdfTarget = hasPdf ? getMaterialFileUrl(hasPdf, 'preview') : null;
+    const openHtmlTarget = hasHtml ? `reader.html?id=${item.id}` : `item.html?id=${item.id}`;
+    const openPdfTarget = hasPdf ? `pdf-reader.html?id=${item.id}` : null;
     const isSaved = isItemSaved(item.id);
 
     card.innerHTML = `
-        <div class="item-card-cover-wrap">
-            <a href="item.html?id=${item.id}" style="display: block; width: 100%; height: 100%;">
-                <img src="${coverUrl}" alt="${escapeHtml(item.title)}" class="item-card-cover" loading="lazy" onerror="this.src='assets/default-cover.svg'">
-            </a>
-            <span class="item-card-cover-status">✓ ${escapeHtml(status)}</span>
-            <span class="item-card-cover-badge">📁 ${escapeHtml(category)}</span>
-        </div>
+        ${renderItemCardCoverHtml(item, category, status)}
         <div class="item-card-top">
             <div class="item-meta-row">
                 <a href="speaker.html?name=${encodeURIComponent(speakerName)}" class="item-speaker">
@@ -166,6 +162,7 @@ function createLibraryCard(item) {
             </h3>
             <div class="item-badges">
                 <span class="badge-tag">📅 ${dateStr}</span>
+                <span class="badge-tag" title="عدد القراءات">👁️ ${toArabicNumerals(item.readCount || 0)} قراءة</span>
             </div>
             <p class="item-desc">${escapeHtml(description)}</p>
         </div>
@@ -181,15 +178,25 @@ function createLibraryCard(item) {
                 </a>
             `}
             ${hasPdf ? `
-                <a href="${openPdfTarget}" class="btn-item btn-item-pdf">
+                <a href="${openPdfTarget}" class="btn-item btn-item-pdf" onclick="event.stopPropagation();">
                     📕 PDF
                 </a>
             ` : ''}
         </div>
-        <div style="margin-top: 10px; text-align: left;">
-            <button class="btn-fav-toggle" onclick="handleCardFavToggle('${item.id}', '${escapeHtml(item.title)}', this)">
+        <div class="item-card-footer-actions">
+            <button type="button" class="btn-fav-toggle" onclick="event.stopPropagation(); handleCardFavToggle('${item.id}', '${escapeHtml(item.title)}', this)">
                 ${isSaved ? '⭐ محفوظة في مكتبتي' : '🤍 حفظ في مكتبتي'}
             </button>
+            <div class="item-card-quick-tools">
+                ${hasPdf ? `
+                    <a href="${getMaterialFileUrl(hasPdf, 'download')}" download target="_blank" rel="noopener noreferrer" class="btn-card-action" title="تحميل ملف PDF" onclick="event.stopPropagation();">
+                        📕 تحميل PDF
+                    </a>
+                ` : ''}
+                <button type="button" class="btn-card-action" title="مشاركة رابط المادة" onclick="shareMaterialCard(event, '${item.id}', '${escapeHtml(item.title)}')">
+                    🔗 مشاركة
+                </button>
+            </div>
         </div>
     `;
 
@@ -216,17 +223,31 @@ function setupEventListeners() {
 
     resetBtn.addEventListener('click', resetAllFilters);
 
+    const tabPopular = document.getElementById('tab-popular');
+
     tabAll.addEventListener('click', () => {
         activeTab = 'all';
         tabAll.classList.add('active');
+        if (tabPopular) tabPopular.classList.remove('active');
         tabSaved.classList.remove('active');
         renderFilteredItems();
     });
+
+    if (tabPopular) {
+        tabPopular.addEventListener('click', () => {
+            activeTab = 'popular';
+            tabPopular.classList.add('active');
+            tabAll.classList.remove('active');
+            tabSaved.classList.remove('active');
+            renderFilteredItems();
+        });
+    }
 
     tabSaved.addEventListener('click', () => {
         activeTab = 'saved';
         tabSaved.classList.add('active');
         tabAll.classList.remove('active');
+        if (tabPopular) tabPopular.classList.remove('active');
         renderFilteredItems();
     });
 }
@@ -239,6 +260,8 @@ function resetAllFilters() {
     filterFormat.value = 'all';
     activeTab = 'all';
     tabAll.classList.add('active');
+    const tabPopular = document.getElementById('tab-popular');
+    if (tabPopular) tabPopular.classList.remove('active');
     tabSaved.classList.remove('active');
     fetchLibraryItems();
 }

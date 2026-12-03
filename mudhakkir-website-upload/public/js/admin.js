@@ -4,7 +4,16 @@
  */
 
 const PASSWORD_KEY = 'mudhakkir_admin_password';
+const TOKEN_KEY = 'mudhakkir_admin_token';
 const GH_CONFIG_KEY = 'mudhakkir_github_config';
+
+function getAdminAuthHeaders() {
+    const token = sessionStorage.getItem(TOKEN_KEY);
+    if (token) return { 'Authorization': `Bearer ${token}` };
+    const pwd = sessionStorage.getItem(PASSWORD_KEY);
+    if (pwd) return { 'x-admin-password': pwd };
+    return {};
+}
 
 // عناصر الصفحة
 const loginSection = document.getElementById('login-section');
@@ -55,6 +64,7 @@ const editSource = document.getElementById('edit-source');
 const editDesc = document.getElementById('edit-desc');
 const editPdfUrl = document.getElementById('edit-pdf-url');
 const editHtmlUrl = document.getElementById('edit-html-url');
+const editHtmlFile = document.getElementById('edit-html-file');
 const editCoverUrl = document.getElementById('edit-cover-url');
 const editSpeakerImageUrl = document.getElementById('edit-speaker-image-url');
 const editSpeakerBio = document.getElementById('edit-speaker-bio');
@@ -72,6 +82,7 @@ document.addEventListener('DOMContentLoaded', () => {
     setupEditModal();
     setupExportButton();
     initGitHubSyncUI();
+    setupSpeakerPhotoAutoFetch();
 
     const btnRefreshStats = document.getElementById('btn-refresh-stats');
     if (btnRefreshStats) {
@@ -84,16 +95,55 @@ document.addEventListener('DOMContentLoaded', () => {
             showToast('تم تحديث إحصائيات الزوار بنجاح', 'success');
         });
     }
+
+    window.handleResetStats = async function() {
+        if (!confirm('هل أنت متأكد من تصفير كافة الإحصائيات وبدء الرصد الفعلي الدقيق من الصفر؟')) return;
+        const adminHeaders = getAdminAuthHeaders();
+        try {
+            const res = await fetch('/api/stats/reset', {
+                method: 'POST',
+                headers: { ...getAdminAuthHeaders() }
+            });
+            if (res.ok) {
+                showToast('تم تصفير الإحصائيات بنجاح، وبدأ الرصد الفعلي الدقيق من الصفر 🎯', 'success');
+                await loadVisitorAnalytics();
+            } else {
+                showToast('تعذر تصفير الإحصائيات', 'error');
+            }
+        } catch {
+            showToast('تعذر الاتصال بالخادم', 'error');
+        }
+    };
 });
 
-function checkAuth() {
-    const savedPassword = sessionStorage.getItem(PASSWORD_KEY);
-    if (savedPassword) {
-        showAdminPanel();
+async function checkAuth() {
+    const headers = getAdminAuthHeaders();
+    if (!headers.Authorization && !headers['x-admin-password']) return;
+
+    try {
+        const res = await fetch('/api/verify-admin', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...headers }
+        });
+        if (res.ok) {
+            const data = await res.json().catch(() => ({}));
+            if (data.token) {
+                sessionStorage.setItem(TOKEN_KEY, data.token);
+                sessionStorage.removeItem(PASSWORD_KEY);
+            }
+            showAdminPanel();
+        } else {
+            sessionStorage.removeItem(TOKEN_KEY);
+            sessionStorage.removeItem(PASSWORD_KEY);
+        }
+    } catch {
+        // إبقاء شاشة تسجيل الدخول ظاهرة عند تعذر التحقق
     }
 }
 
 // === إعدادات الربط مع GitHub ===
+let serverGitHubStatus = null;
+
 function getGitHubConfig() {
     try {
         const raw = localStorage.getItem(GH_CONFIG_KEY);
@@ -104,6 +154,9 @@ function getGitHubConfig() {
 }
 
 function getGitHubHeaders() {
+    if (serverGitHubStatus && serverGitHubStatus.source === 'env' && serverGitHubStatus.configured) {
+        return {};
+    }
     const cfg = getGitHubConfig();
     if (!cfg) return {};
     const headers = {};
@@ -115,31 +168,178 @@ function getGitHubHeaders() {
 
 function updateGitHubUI() {
     const cfg = getGitHubConfig();
+    const ghEnvNotice = document.getElementById('gh-env-notice');
     if (!ghStatusBadge) return;
 
-    if (cfg && cfg.token && cfg.owner && cfg.repo) {
-        ghStatusBadge.textContent = '✅ النشر التلقائي متصل';
+    const isServerConfigured = Boolean(serverGitHubStatus && (serverGitHubStatus.configured || serverGitHubStatus.enabled));
+    const isLocalConfigured = Boolean(cfg && cfg.token && cfg.owner && cfg.repo);
+
+    if (isServerConfigured || isLocalConfigured) {
+        const owner = (serverGitHubStatus && serverGitHubStatus.owner) || (cfg && cfg.owner) || '';
+        const repo = (serverGitHubStatus && serverGitHubStatus.repo) || (cfg && cfg.repo) || '';
+        const branch = (serverGitHubStatus && serverGitHubStatus.branch) || (cfg && cfg.branch) || '';
+        const repoLabel = owner && repo ? ` (${owner}/${repo}${branch ? ' • ' + branch : ''})` : '';
+
+        ghStatusBadge.textContent = `✅ النشر التلقائي مفعل${repoLabel}`;
         ghStatusBadge.style.background = 'rgba(39, 174, 96, 0.2)';
         ghStatusBadge.style.color = '#2ecc71';
         ghStatusBadge.style.borderColor = '#27ae60';
-        if (ghOwnerInput) ghOwnerInput.value = cfg.owner;
-        if (ghRepoInput) ghRepoInput.value = cfg.repo;
-        if (ghTokenInput) ghTokenInput.value = cfg.token;
+
+        if (ghOwnerInput && !ghOwnerInput.value && owner) ghOwnerInput.value = owner;
+        if (ghRepoInput && !ghRepoInput.value && repo) ghRepoInput.value = repo;
+        if (ghTokenInput) {
+            if (isServerConfigured && serverGitHubStatus.source === 'env') {
+                ghTokenInput.value = '';
+                ghTokenInput.placeholder = '•••••••• (محفوظ بأمان في متغيرات Vercel)';
+            } else if (!ghTokenInput.value && cfg && cfg.token) {
+                ghTokenInput.value = cfg.token;
+            }
+        }
+        if (ghEnvNotice) {
+            ghEnvNotice.classList.toggle('hidden', !(isServerConfigured && serverGitHubStatus.source === 'env'));
+        }
     } else {
         ghStatusBadge.textContent = '⚠️ النشر التلقائي غير مفعل';
         ghStatusBadge.style.background = 'rgba(231, 76, 60, 0.2)';
         ghStatusBadge.style.color = '#e74c3c';
         ghStatusBadge.style.borderColor = '#c0392b';
+        if (ghEnvNotice) ghEnvNotice.classList.add('hidden');
     }
 }
 
-function initGitHubSyncUI() {
+async function initGitHubSyncUI() {
+    // 1. التحقق من حالة الربط من الخادم (متغيرات البيئة في Vercel أولاً، ثم الملف المحلي)
+    try {
+        const headers = getAdminAuthHeaders();
+        const res = await fetch('/api/github-config', { headers });
+        if (res.ok) {
+            const serverData = await res.json();
+            serverGitHubStatus = serverData || null;
+            if (serverData && (serverData.configured || serverData.enabled)) {
+                if (serverData.source !== 'env') {
+                    const currentLocal = getGitHubConfig() || {};
+                    const merged = {
+                        owner: serverData.owner || currentLocal.owner || '',
+                        repo: serverData.repo || currentLocal.repo || '',
+                        branch: serverData.branch || currentLocal.branch || 'main',
+                        token: currentLocal.token || ''
+                    };
+                    localStorage.setItem(GH_CONFIG_KEY, JSON.stringify(merged));
+                }
+            } else {
+                // إذا كان المتصفح يملك الإعدادات مسبقاً، نرفعها فوراً للخادم ليحفظها للأبد
+                const localCfg = getGitHubConfig();
+                if (localCfg && localCfg.token && localCfg.owner && localCfg.repo) {
+                    fetch('/api/github-config', {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            ...getAdminAuthHeaders()
+                        },
+                        body: JSON.stringify(localCfg)
+                    }).catch(() => {});
+                }
+            }
+        }
+    } catch (e) {
+        console.warn('GitHub config sync check:', e);
+    }
+
     updateGitHubUI();
+
+    const adminAutoEmailInput = document.getElementById('admin-auto-email');
+    const hideAdminPublicToggle = document.getElementById('hide-admin-public-toggle');
+
+    if (adminAutoEmailInput) {
+        adminAutoEmailInput.value = localStorage.getItem('mudhakkir_admin_email') || '';
+        if (hideAdminPublicToggle) {
+            const savedHide = localStorage.getItem('mudhakkir_hide_admin_public');
+            hideAdminPublicToggle.checked = savedHide === null ? true : savedHide === 'true';
+        }
+        fetch('/api/admin-config').then(r => r.json()).then(d => {
+            if (d) {
+                if (d.adminEmail) {
+                    adminAutoEmailInput.value = d.adminEmail;
+                    localStorage.setItem('mudhakkir_admin_email', d.adminEmail);
+                }
+                if (d.googleClientId && googleClientIdInput) {
+                    googleClientIdInput.value = d.googleClientId;
+                    localStorage.setItem('mudhakkir_google_client_id', d.googleClientId);
+                }
+                if (hideAdminPublicToggle && d.showAdminEntry !== undefined) {
+                    hideAdminPublicToggle.checked = !d.showAdminEntry;
+                    localStorage.setItem('mudhakkir_hide_admin_public', String(!d.showAdminEntry));
+                }
+            }
+        }).catch(() => {});
+
+        adminAutoEmailInput.addEventListener('change', () => {
+            const email = adminAutoEmailInput.value.trim().toLowerCase();
+            localStorage.setItem('mudhakkir_admin_email', email);
+            const adminHeaders = getAdminAuthHeaders();
+            fetch('/api/admin-config', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    ...getAdminAuthHeaders()
+                },
+                body: JSON.stringify({ adminEmail: email })
+            }).catch(() => {});
+            showToast('تم حفظ بريد المدير للدخول التلقائي بنجاح', 'success');
+        });
+    }
 
     if (googleClientIdInput) {
         googleClientIdInput.value = localStorage.getItem('mudhakkir_google_client_id') || '';
         googleClientIdInput.addEventListener('change', () => {
-            localStorage.setItem('mudhakkir_google_client_id', googleClientIdInput.value.trim());
+            const gClientId = googleClientIdInput.value.trim();
+            localStorage.setItem('mudhakkir_google_client_id', gClientId);
+            const adminHeaders = getAdminAuthHeaders();
+            fetch('/api/admin-config', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    ...getAdminAuthHeaders()
+                },
+                body: JSON.stringify({ googleClientId: gClientId })
+            }).catch(() => {});
+            showToast('تم حفظ معرّف Google Client ID بنجاح', 'success');
+        });
+    }
+
+    // ربط زر حفظ إعدادات المدير ومعرّف Google Client ID المستقل تماماً
+    const btnSaveAdminSettings = document.getElementById('btn-save-admin-settings');
+    if (btnSaveAdminSettings) {
+        btnSaveAdminSettings.addEventListener('click', async () => {
+            const adminEmail = adminAutoEmailInput ? adminAutoEmailInput.value.trim().toLowerCase() : '';
+            const googleClientId = googleClientIdInput ? googleClientIdInput.value.trim() : '';
+            const isHidden = hideAdminPublicToggle ? hideAdminPublicToggle.checked : true;
+            const showAdminEntry = !isHidden;
+
+            if (adminEmail) localStorage.setItem('mudhakkir_admin_email', adminEmail);
+            if (googleClientId) localStorage.setItem('mudhakkir_google_client_id', googleClientId);
+            localStorage.setItem('mudhakkir_hide_admin_public', String(isHidden));
+
+            const adminHeaders = getAdminAuthHeaders();
+            btnSaveAdminSettings.disabled = true;
+            btnSaveAdminSettings.textContent = 'جاري الحفظ...';
+
+            try {
+                await fetch('/api/admin-config', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        ...getAdminAuthHeaders()
+                    },
+                    body: JSON.stringify({ adminEmail, googleClientId, showAdminEntry })
+                });
+                showToast('تم حفظ إعدادات بريد المدير ومعرّف Google وحالة الإخفاء بنجاح! ✅', 'success');
+            } catch (err) {
+                showToast('تم الحفظ محلياً في المتصفح بنجاح! ✅', 'success');
+            } finally {
+                btnSaveAdminSettings.disabled = false;
+                btnSaveAdminSettings.textContent = '💾 حفظ إعدادات المدير وGoogle';
+            }
         });
     }
 
@@ -154,16 +354,13 @@ function initGitHubSyncUI() {
             const owner = ghOwnerInput.value.trim();
             const repo = ghRepoInput.value.trim();
             const token = ghTokenInput.value.trim();
-            if (googleClientIdInput) {
-                localStorage.setItem('mudhakkir_google_client_id', googleClientIdInput.value.trim());
-            }
 
             if (!owner || !repo || !token) {
                 showToast('يرجى ملء كافة حقول اسم المستخدم، والمستودع، والـ Token', 'error');
                 return;
             }
 
-            const adminPassword = sessionStorage.getItem(PASSWORD_KEY);
+            const adminHeaders = getAdminAuthHeaders();
             btnSaveGh.disabled = true;
             btnSaveGh.textContent = 'جاري التحقق...';
 
@@ -177,10 +374,30 @@ function initGitHubSyncUI() {
                 });
 
                 if (ghRes.status === 200) {
-                    localStorage.setItem(GH_CONFIG_KEY, JSON.stringify({ owner, repo, token }));
+                    const ghConfigObj = { owner, repo, token };
+                    localStorage.setItem(GH_CONFIG_KEY, JSON.stringify(ghConfigObj));
+
+                    // حفظ دائم على الخادم لعدم ضياع الربط أبداً
+                    fetch('/api/github-config', {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            ...getAdminAuthHeaders()
+                        },
+                        body: JSON.stringify(ghConfigObj)
+                    }).catch(() => {});
+
+                    if (adminAutoEmailInput && adminAutoEmailInput.value.trim()) {
+                        const aEmail = adminAutoEmailInput.value.trim().toLowerCase();
+                        localStorage.setItem('mudhakkir_admin_email', aEmail);
+                        fetch('/api/admin-config', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json', ...getAdminAuthHeaders() },
+                            body: JSON.stringify({ adminEmail: aEmail })
+                        }).catch(() => {});
+                    }
                     updateGitHubUI();
-                    if (ghSetupForm) ghSetupForm.classList.add('hidden');
-                    showToast('تم الاتصال بمستودع GitHub بنجاح! النشر التلقائي مفعّل الآن ✅', 'success');
+                    showToast('تم الاتصال بمستودع GitHub وحفظ الإعدادات بنجاح! النشر التلقائي مفعّل الآن ✅', 'success');
                     return;
                 } else if (ghRes.status === 401) {
                     showToast('رمز الـ Token غير صحيح أو منتهي الصلاحية (كود 401: تأكد من نسخ الرمز كاملاً)', 'error');
@@ -203,7 +420,7 @@ function initGitHubSyncUI() {
                         method: 'POST',
                         headers: {
                             'Content-Type': 'application/json',
-                            'x-admin-password': adminPassword,
+                            ...getAdminAuthHeaders(),
                             'x-github-owner': owner,
                             'x-github-repo': repo,
                             'x-github-token': token
@@ -257,7 +474,11 @@ loginForm.addEventListener('submit', async (e) => {
         });
 
         if (response.ok) {
-            sessionStorage.setItem(PASSWORD_KEY, password);
+            const data = await response.json().catch(() => ({}));
+            if (data.token) {
+                sessionStorage.setItem(TOKEN_KEY, data.token);
+            }
+            sessionStorage.removeItem(PASSWORD_KEY);
             loginError.classList.add('hidden');
             showAdminPanel();
             showToast('تم تسجيل الدخول بنجاح كمدير', 'success');
@@ -272,6 +493,7 @@ loginForm.addEventListener('submit', async (e) => {
 
 // === تسجيل الخروج ===
 logoutBtn.addEventListener('click', () => {
+    sessionStorage.removeItem(TOKEN_KEY);
     sessionStorage.removeItem(PASSWORD_KEY);
     adminPanel.classList.add('hidden');
     loginSection.classList.remove('hidden');
@@ -321,12 +543,12 @@ async function loadAdminData() {
 
 // === تحميل خانة إحصائية الزوار الشاملة للمدير ===
 async function loadVisitorAnalytics() {
-    const adminPassword = sessionStorage.getItem(PASSWORD_KEY);
-    if (!adminPassword) return;
+    const adminHeaders = getAdminAuthHeaders();
+    if (!adminHeaders.Authorization && !adminHeaders["x-admin-password"]) return;
 
     try {
         const res = await fetch('/api/stats/admin', {
-            headers: { 'x-admin-password': adminPassword }
+            headers: { ...getAdminAuthHeaders() }
         });
         if (!res.ok) return;
         const data = await res.json();
@@ -488,7 +710,7 @@ uploadForm.addEventListener('submit', async (e) => {
         return;
     }
 
-    const adminPassword = sessionStorage.getItem(PASSWORD_KEY);
+    const adminHeaders = getAdminAuthHeaders();
     const ghHeaders = getGitHubHeaders();
 
     progressContainer.classList.remove('hidden');
@@ -498,8 +720,11 @@ uploadForm.addEventListener('submit', async (e) => {
     try {
         let response;
 
-        // إذا تم اختيار ملفات محلية للرفع
-        if (htmlFile || pdfFile) {
+        const speakerPhotoFileInput = document.getElementById('file-speaker-photo-upload');
+        const speakerPhotoFile = speakerPhotoFileInput && speakerPhotoFileInput.files ? speakerPhotoFileInput.files[0] : null;
+
+        // إذا تم اختيار ملفات محلية للرفع (HTML أو PDF أو صورة المتحدث)
+        if (htmlFile || pdfFile || speakerPhotoFile) {
             const formData = new FormData();
             formData.append('title', title);
             formData.append('speaker', speaker);
@@ -516,6 +741,7 @@ uploadForm.addEventListener('submit', async (e) => {
 
             if (htmlFile) formData.append('htmlFile', htmlFile);
             if (pdfFile) formData.append('pdfFile', pdfFile);
+            if (speakerPhotoFile) formData.append('speakerPhotoFile', speakerPhotoFile);
 
             progressFill.style.width = '60%';
             progressText.textContent = '٦٠٪ جاري حفظ المادة ومزامنة البيانات...';
@@ -523,7 +749,7 @@ uploadForm.addEventListener('submit', async (e) => {
             response = await fetch('/api/upload', {
                 method: 'POST',
                 headers: {
-                    'x-admin-password': adminPassword,
+                    ...getAdminAuthHeaders(),
                     ...ghHeaders
                 },
                 body: formData
@@ -537,7 +763,7 @@ uploadForm.addEventListener('submit', async (e) => {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
-                    'x-admin-password': adminPassword,
+                    ...getAdminAuthHeaders(),
                     ...ghHeaders
                 },
                 body: JSON.stringify({
@@ -557,12 +783,11 @@ uploadForm.addEventListener('submit', async (e) => {
             });
         }
 
-        progressFill.style.width = '100%';
-        progressText.textContent = '١٠٠٪ تم الحفظ بنجاح!';
-
-        const result = await response.json();
+        const result = await response.json().catch(() => ({}));
 
         if (response.ok) {
+            progressFill.style.width = '100%';
+            progressText.textContent = '١٠٠٪ تم الحفظ بنجاح!';
             showToast(result.message || 'تمت إضافة المادة بنجاح', 'success');
             uploadForm.reset();
             setTimeout(() => {
@@ -571,7 +796,7 @@ uploadForm.addEventListener('submit', async (e) => {
             }, 1000);
             loadAdminData();
         } else {
-            showToast(result.error || 'فشل في حفظ المادة', 'error');
+            showToast(result.error || result.message || `فشل في حفظ المادة (${response.status})`, 'error');
             progressContainer.classList.add('hidden');
         }
     } catch (err) {
@@ -601,9 +826,12 @@ function setupEditModal() {
         editForm.addEventListener('submit', async (e) => {
             e.preventDefault();
             const id = editId.value;
-            const adminPassword = sessionStorage.getItem(PASSWORD_KEY);
+            const adminHeaders = getAdminAuthHeaders();
             const ghHeaders = getGitHubHeaders();
 
+            const newHtmlFile = editHtmlFile && editHtmlFile.files ? editHtmlFile.files[0] : null;
+            const editSpeakerPhotoInput = document.getElementById('edit-speaker-photo-file');
+            const newSpeakerPhotoFile = editSpeakerPhotoInput && editSpeakerPhotoInput.files ? editSpeakerPhotoInput.files[0] : null;
             const payload = {
                 title: editTitle.value.trim(),
                 speaker: editSpeaker.value.trim(),
@@ -620,26 +848,44 @@ function setupEditModal() {
             };
 
             try {
-                const res = await fetch(`/api/files/${id}`, {
-                    method: 'PUT',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'x-admin-password': adminPassword,
-                        ...ghHeaders
-                    },
-                    body: JSON.stringify(payload)
-                });
+                let fetchOptions;
+                if (newHtmlFile || newSpeakerPhotoFile) {
+                    const formData = new FormData();
+                    Object.entries(payload).forEach(([k, v]) => formData.append(k, v));
+                    if (newHtmlFile) formData.append('htmlFile', newHtmlFile);
+                    if (newSpeakerPhotoFile) formData.append('speakerPhotoFile', newSpeakerPhotoFile);
+                    fetchOptions = {
+                        method: 'PUT',
+                        headers: {
+                            ...getAdminAuthHeaders(),
+                            ...ghHeaders
+                        },
+                        body: formData
+                    };
+                } else {
+                    fetchOptions = {
+                        method: 'PUT',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            ...getAdminAuthHeaders(),
+                            ...ghHeaders
+                        },
+                        body: JSON.stringify(payload)
+                    };
+                }
 
-                const data = await res.json();
+                const res = await fetch(`/api/files/${id}`, fetchOptions);
+
+                const data = await res.json().catch(() => ({}));
                 if (res.ok) {
                     showToast(data.message || 'تم حفظ التعديلات بنجاح', 'success');
                     editModal.classList.add('hidden');
                     loadAdminData();
                 } else {
-                    showToast(data.error || 'فشل حفظ التعديلات', 'error');
+                    showToast(data.error || data.message || `فشل حفظ التعديلات (${res.status})`, 'error');
                 }
-            } catch {
-                showToast('تعذر الاتصال بالخادم لتحديث البيانات', 'error');
+            } catch (err) {
+                showToast(err && err.message ? err.message : 'تعذر الاتصال بالخادم لتحديث البيانات', 'error');
             }
         });
     }
@@ -659,12 +905,251 @@ window.openEditModal = function(id) {
     editDesc.value = item.description || '';
     if (editPdfUrl) editPdfUrl.value = item.pdfUrl || item.pdfFile || '';
     if (editHtmlUrl) editHtmlUrl.value = item.htmlUrl || item.htmlFile || '';
-    if (editCoverUrl) editCoverUrl.value = item.coverImage || '';
-    if (editSpeakerImageUrl) editSpeakerImageUrl.value = item.speakerImage || '';
+    if (editHtmlFile) editHtmlFile.value = '';
+    const editSpeakerPhotoFileEl = document.getElementById('edit-speaker-photo-file');
+    if (editSpeakerPhotoFileEl) editSpeakerPhotoFileEl.value = '';
+    if (editCoverUrl) editCoverUrl.value = item.coverImage || item.coverUrl || '';
+    const existingSpeakerImg = item.speakerImage || item.speakerPhoto || '';
+    if (editSpeakerImageUrl) {
+        editSpeakerImageUrl.value = existingSpeakerImg;
+        editSpeakerImageUrl.dataset.autoFilled = '';
+    }
     if (editSpeakerBio) editSpeakerBio.value = item.speakerBio || '';
+    updateSpeakerPreviewEl(document.getElementById('edit-speaker-photo-preview'), existingSpeakerImg);
+    const editStatusEl = document.getElementById('edit-speaker-photo-status');
+    const editStripEl = document.getElementById('edit-speaker-photo-strip');
+    if (editStatusEl) editStatusEl.classList.add('hidden');
+    if (editStripEl) { editStripEl.innerHTML = ''; editStripEl.classList.add('hidden'); }
 
     editModal.classList.remove('hidden');
 };
+
+// === جلب صورة المقدّم تلقائياً ومعاينتها ===
+function updateSpeakerPreviewEl(previewEl, rawUrl) {
+    if (!previewEl) return;
+    const trimmed = (rawUrl || '').trim();
+    if (!trimmed) {
+        previewEl.classList.add('hidden');
+        previewEl.removeAttribute('src');
+        return;
+    }
+    const resolved = typeof resolveSpeakerPhotoUrl === 'function'
+        ? resolveSpeakerPhotoUrl(trimmed)
+        : (typeof resolveImageUrl === 'function' ? resolveImageUrl(trimmed, 'speaker') : trimmed);
+    previewEl.setAttribute('referrerpolicy', 'no-referrer');
+    previewEl.src = resolved || trimmed;
+    previewEl.classList.remove('hidden');
+    previewEl.onerror = () => previewEl.classList.add('hidden');
+}
+
+function setupSpeakerPhotoAutoFetch() {
+    const bindPair = ({ nameInput, bioInput, urlInput, fetchBtn, previewEl, statusEl, stripEl, uploadBtn, uploadInput, googleBtn }) => {
+        if (!nameInput || !urlInput) return;
+        let debounceTimer = null;
+        let candidates = [];
+        let candidateIdx = 0;
+        let lastQueryKey = '';
+
+        const renderCandidatesUI = () => {
+            if (!statusEl || !stripEl) return;
+            if (candidates.length === 0) {
+                statusEl.classList.add('hidden');
+                stripEl.classList.add('hidden');
+                stripEl.innerHTML = '';
+                return;
+            }
+            const active = candidates[candidateIdx];
+            statusEl.textContent = `صورة ${toArabicNumerals(candidateIdx + 1)} من ${toArabicNumerals(candidates.length)} — المصدر: ${active.source || 'ويب'}`;
+            statusEl.classList.remove('hidden');
+
+            stripEl.innerHTML = '';
+            candidates.forEach((cand, idx) => {
+                const thumbBtn = document.createElement('button');
+                thumbBtn.type = 'button';
+                thumbBtn.title = `اعتماد هذه الصورة (${cand.source || ''})`;
+                thumbBtn.style.cssText = `padding: 0; border-radius: 50%; width: 38px; height: 38px; flex-shrink: 0; cursor: pointer; overflow: hidden; background: #1c0a12; border: 2px solid ${idx === candidateIdx ? 'var(--gold)' : 'rgba(255,255,255,0.2)'}; transform: ${idx === candidateIdx ? 'scale(1.08)' : 'scale(1)'}; transition: all 0.15s;`;
+
+                const img = document.createElement('img');
+                img.src = cand.url;
+                img.alt = 'صورة مرشحة';
+                img.setAttribute('referrerpolicy', 'no-referrer');
+                img.style.cssText = 'width: 100%; height: 100%; object-fit: cover; display: block;';
+                img.onerror = () => { thumbBtn.style.display = 'none'; };
+
+                thumbBtn.appendChild(img);
+                thumbBtn.addEventListener('click', () => {
+                    candidateIdx = idx;
+                    urlInput.value = cand.url;
+                    urlInput.dataset.autoFilled = '1';
+                    updateSpeakerPreviewEl(previewEl, cand.url);
+                    renderCandidatesUI();
+                });
+                stripEl.appendChild(thumbBtn);
+            });
+            stripEl.classList.remove('hidden');
+        };
+
+        const applyCandidate = (idx) => {
+            if (!candidates[idx]) return;
+            candidateIdx = idx;
+            urlInput.value = candidates[idx].url;
+            urlInput.dataset.autoFilled = '1';
+            updateSpeakerPreviewEl(previewEl, candidates[idx].url);
+            renderCandidatesUI();
+        };
+
+        const runLookup = async (isButtonClick) => {
+            const name = nameInput.value.trim();
+            const bio = bioInput ? bioInput.value.trim() : '';
+            if (name.length < 2) {
+                if (isButtonClick) showToast('اكتب اسم المقدّم أولاً للبحث عن صورته', 'info');
+                return;
+            }
+            if (!isButtonClick && urlInput.value.trim() && urlInput.dataset.autoFilled !== '1') {
+                return;
+            }
+
+            const queryKey = `${name}::${bio}`;
+            if (isButtonClick && queryKey === lastQueryKey && candidates.length > 1) {
+                const nextIdx = (candidateIdx + 1) % candidates.length;
+                applyCandidate(nextIdx);
+                return;
+            }
+
+            if (fetchBtn) {
+                fetchBtn.disabled = true;
+                fetchBtn.dataset.origText = fetchBtn.textContent;
+                fetchBtn.textContent = 'جاري البحث...';
+            }
+            try {
+                const qs = `name=${encodeURIComponent(name)}${bio ? `&bio=${encodeURIComponent(bio)}` : ''}`;
+                const res = await fetch(`/api/speaker-photo?${qs}`);
+                const data = await res.json().catch(() => ({}));
+                const list = Array.isArray(data.photos) && data.photos.length > 0
+                    ? data.photos
+                    : (data && data.found && data.photoUrl ? [{ url: data.photoUrl, source: data.source || 'ويب' }] : []);
+
+                if (list.length > 0) {
+                    candidates = list;
+                    lastQueryKey = queryKey;
+                    applyCandidate(0);
+                    if (isButtonClick) {
+                        showToast(`تم جلب ${toArabicNumerals(list.length)} صورة مرشحة — اضغط مجدداً للتنقّل بينها ✅`, 'success');
+                    }
+                } else {
+                    candidates = [];
+                    lastQueryKey = '';
+                    renderCandidatesUI();
+                    if (isButtonClick) showToast('لم يُعثر على صورة تلقائية لهذا الاسم، يمكنك لصق الرابط يدوياً', 'info');
+                }
+            } catch {
+                if (isButtonClick) showToast('تعذر الاتصال بخدمة جلب الصورة', 'error');
+            } finally {
+                if (fetchBtn) {
+                    fetchBtn.disabled = false;
+                    if (fetchBtn.dataset.origText) fetchBtn.textContent = fetchBtn.dataset.origText;
+                }
+            }
+        };
+
+        nameInput.addEventListener('input', () => {
+            clearTimeout(debounceTimer);
+            debounceTimer = setTimeout(() => runLookup(false), 1000);
+        });
+
+        urlInput.addEventListener('input', () => {
+            urlInput.dataset.autoFilled = '';
+            updateSpeakerPreviewEl(previewEl, urlInput.value);
+        });
+
+        if (fetchBtn) {
+            fetchBtn.addEventListener('click', () => runLookup(true));
+        }
+
+        if (uploadBtn && uploadInput) {
+            uploadBtn.addEventListener('click', () => uploadInput.click());
+            uploadInput.addEventListener('change', () => {
+                const file = uploadInput.files && uploadInput.files[0];
+                if (!file) return;
+                if (previewEl) {
+                    previewEl.src = URL.createObjectURL(file);
+                    previewEl.classList.remove('hidden');
+                }
+                if (statusEl) {
+                    statusEl.textContent = `📤 جاهزة للرفع من الجهاز: ${file.name}`;
+                    statusEl.classList.remove('hidden');
+                }
+            });
+        }
+
+        if (googleBtn) {
+            googleBtn.addEventListener('click', () => {
+                const name = nameInput.value.trim();
+                if (!name) {
+                    showToast('اكتب اسم المتحدث أولاً للبحث في صور جوجل', 'info');
+                    return;
+                }
+                window.open(`https://www.google.com/search?tbm=isch&q=${encodeURIComponent(name)}`, '_blank', 'noopener');
+            });
+        }
+    };
+
+    bindPair({
+        nameInput: document.getElementById('file-speaker'),
+        bioInput: fileSpeakerBioInput,
+        urlInput: fileSpeakerImageInput,
+        fetchBtn: document.getElementById('btn-fetch-speaker-photo'),
+        previewEl: document.getElementById('speaker-photo-preview'),
+        statusEl: document.getElementById('speaker-photo-status'),
+        stripEl: document.getElementById('speaker-photo-strip'),
+        uploadBtn: document.getElementById('btn-upload-speaker-photo'),
+        uploadInput: document.getElementById('file-speaker-photo-upload'),
+        googleBtn: document.getElementById('btn-google-speaker-search')
+    });
+
+    bindPair({
+        nameInput: editSpeaker,
+        bioInput: editSpeakerBio,
+        urlInput: editSpeakerImageUrl,
+        fetchBtn: document.getElementById('btn-edit-fetch-speaker-photo'),
+        previewEl: document.getElementById('edit-speaker-photo-preview'),
+        statusEl: document.getElementById('edit-speaker-photo-status'),
+        stripEl: document.getElementById('edit-speaker-photo-strip'),
+        uploadBtn: document.getElementById('btn-edit-upload-speaker-photo'),
+        uploadInput: document.getElementById('edit-speaker-photo-file'),
+        googleBtn: document.getElementById('btn-edit-google-speaker-search')
+    });
+
+    const btnSyncPhotos = document.getElementById('btn-sync-speaker-photos');
+    if (btnSyncPhotos) {
+        btnSyncPhotos.addEventListener('click', async () => {
+            const origText = btnSyncPhotos.textContent;
+            btnSyncPhotos.disabled = true;
+            btnSyncPhotos.textContent = '⏳ جاري البحث وتحديث الصور...';
+            try {
+                const res = await fetch('/api/speakers/sync-photos', {
+                    method: 'POST',
+                    headers: {
+                        ...getAdminAuthHeaders(),
+                        ...getGitHubHeaders()
+                    }
+                });
+                const data = await res.json().catch(() => ({}));
+                if (res.ok) {
+                    showToast(data.message || `تم تحديث ${data.totalUpdated || 0} صورة متحدث بنجاح`, 'success');
+                    await loadAdminData();
+                } else {
+                    showToast(data.error || 'تعذر تحديث صور المتحدثين', 'error');
+                }
+            } catch (err) {
+                showToast(err && err.message ? err.message : 'تعذر الاتصال بالخادم', 'error');
+            } finally {
+                btnSyncPhotos.disabled = false;
+                btnSyncPhotos.textContent = origText;
+            }
+        });
+    }
+}
 
 // === حذف مادة ===
 window.deleteMaterial = async function(id, title) {
@@ -672,27 +1157,27 @@ window.deleteMaterial = async function(id, title) {
         return;
     }
 
-    const adminPassword = sessionStorage.getItem(PASSWORD_KEY);
+    const adminHeaders = getAdminAuthHeaders();
     const ghHeaders = getGitHubHeaders();
 
     try {
         const response = await fetch(`/api/files/${id}`, {
             method: 'DELETE',
             headers: {
-                'x-admin-password': adminPassword,
+                ...getAdminAuthHeaders(),
                 ...ghHeaders
             }
         });
 
-        const data = await response.json();
+        const data = await response.json().catch(() => ({}));
         if (response.ok) {
             showToast(data.message || 'تم حذف المادة بنجاح', 'success');
             loadAdminData();
         } else {
-            showToast(data.error || 'فشل في حذف المادة', 'error');
+            showToast(data.error || data.message || `فشل في حذف المادة (${response.status})`, 'error');
         }
-    } catch {
-        showToast('تعذر الاتصال بالخادم لحذف المادة', 'error');
+    } catch (err) {
+        showToast(err && err.message ? err.message : 'تعذر الاتصال بالخادم لحذف المادة', 'error');
     }
 };
 

@@ -2,6 +2,9 @@
  * مُذَكِّر - منطق صفحة المادة والمعاينة
  */
 
+// ضع رابط حسابك الشخصي على تليجرام (مثل: https://t.me/YourUsername) لاستقبال الرسائل الخاصة، لأن القنوات لا تستقبل رسائل
+const TELEGRAM_FEEDBACK_URL = 'https://t.me/zain050';
+
 document.addEventListener('DOMContentLoaded', async () => {
     const params = new URLSearchParams(window.location.search);
     const itemId = params.get('id');
@@ -45,12 +48,8 @@ function renderItem(item) {
     document.getElementById('item-status-badge').textContent = `✓ ${item.reviewStatus || 'مراجَع'}`;
     document.getElementById('item-title').textContent = item.title;
 
-    // صورة الغلاف (الصفحة الأولى من ملف الـ PDF كغلاف مصمم جاهز تلقائياً أو الغلاف المخصص)
-    const coverEl = document.getElementById('item-cover-img');
-    if (coverEl) {
-        coverEl.src = resolveItemCover(item);
-        coverEl.onerror = () => { coverEl.src = 'assets/default-cover.svg'; };
-    }
+    // غلاف المادة بنسبة A4 موحّدة (رسم الصفحة الأولى من PDF عبر PDF.js أو الغلاف المخصص أو التصميم التفاعلي الموحّد)
+    renderItemDetailCover(item);
 
     const speakerLink = document.getElementById('item-speaker-link');
     const speakerNameEl = document.getElementById('item-speaker-name');
@@ -60,8 +59,10 @@ function renderItem(item) {
     if (speakerLink) speakerLink.href = `speaker.html?name=${encodeURIComponent(item.speaker || '')}`;
 
     if (speakerAvatarEl) {
-        if (item.speakerImage) {
-            speakerAvatarEl.src = resolveImageUrl(item.speakerImage, 'speaker');
+        speakerAvatarEl.setAttribute('referrerpolicy', 'no-referrer');
+        const rawSpeakerImg = item.speakerPhoto || item.speakerImage;
+        if (rawSpeakerImg) {
+            speakerAvatarEl.src = resolveSpeakerPhotoUrl(rawSpeakerImg);
             speakerAvatarEl.onerror = () => { speakerAvatarEl.src = 'assets/default-speaker.svg'; };
         } else {
             speakerAvatarEl.src = 'assets/default-speaker.svg';
@@ -79,45 +80,106 @@ function renderItem(item) {
         sourceLink.parentElement.style.display = 'none';
     }
 
+    // دالة ذكية لاستخراج معرّف ملف Google Drive من أي صيغة رابط
+    function extractGoogleDriveFileId(url) {
+        if (!url || typeof url !== 'string') return null;
+        const m = url.trim().match(/(?:file\/d\/|uc\?[^\s]*id=|open\?id=|document\/d\/|presentation\/d\/|[?&]id=)([a-zA-Z0-9_-]+)/);
+        return (m && m[1]) ? m[1] : null;
+    }
+
     // الروابط وأزرار الإجراءات
     const interactiveBtn = document.getElementById('btn-open-interactive');
     const pdfBtn = document.getElementById('btn-download-pdf');
+    const openPdfWindowBtn = document.getElementById('btn-open-pdf-window');
     const fullscreenBtn = document.getElementById('btn-fullscreen');
     const readerIframe = document.getElementById('reader-iframe');
     const readerSection = document.getElementById('reader-section');
     const readerTitle = document.querySelector('#reader-section .sub-section-title');
 
-    const rawHtml = item.htmlUrl || item.htmlFile || (item.type === 'html' ? item.filename : null);
-    const rawPdf = item.pdfUrl || item.pdfFile || (item.type === 'pdf' ? item.filename : null);
+    // دالة فحص إلزامية: هل الرابط لملف PDF أو من GitHub Releases (أياً كان الحقل أو نوع المادة)؟
+    function isPdfOrGitHubReleaseUrl(url) {
+        if (!url || typeof url !== 'string') return false;
+        const lower = url.trim().toLowerCase();
+        return lower.includes('.pdf') || (lower.includes('github.com') && lower.includes('/releases/download/'));
+    }
 
-    // فحص ذكي: هل الرابط المدخل في خانة التفاعلي هو في الحقيقة ملف PDF بالخطأ؟
+    // دالة موحّدة لتحويل أي رابط PDF أو GitHub Releases إلى رابط معاينة للقراءة دون إجبار المتصفح على التحميل
+    function buildPdfPreviewUrl(rawUrl) {
+        if (!rawUrl || typeof rawUrl !== 'string') return null;
+        const cleanUrl = rawUrl.trim();
+        // إذا كان رابط الـ PDF محلياً (/pdfs/... أو على نفس نطاق الموقع)، يُعرض مباشرةً دون gview
+        if (cleanUrl.startsWith('/pdfs/') || cleanUrl.startsWith('/') || cleanUrl.startsWith(window.location.origin + '/')) {
+            return cleanUrl;
+        }
+        const driveId = extractGoogleDriveFileId(cleanUrl);
+        if (driveId) {
+            return `https://drive.google.com/file/d/${driveId}/preview`;
+        }
+        const isNotDrive = !cleanUrl.includes('drive.google.com');
+        const isExternalHttp = /^https?:\/\//i.test(cleanUrl);
+        if (isNotDrive && (isPdfOrGitHubReleaseUrl(cleanUrl) || isExternalHttp)) {
+            return `https://docs.google.com/gview?embedded=true&url=${encodeURIComponent(cleanUrl)}`;
+        }
+        return getMaterialFileUrl(cleanUrl, 'preview');
+    }
+
+    const rawHtml = item.htmlUrl || item.htmlFile || item.interactiveUrl || (item.type === 'html' ? item.filename : null);
+    const rawPdf = item.pdfUrl || item.pdfFile || item.fileUrl || item.url || (item.type === 'pdf' ? item.filename : null) || (!rawHtml && isPdfOrGitHubReleaseUrl(item.filename) ? item.filename : null);
+
+    // فحص ذكي: أي رابط ينتهي بـ .pdf أو من GitHub Releases يُعامل كـ PDF حتى لو وُضع في حقل التفاعلي
     const isHtmlActuallyPdf = Boolean(
         rawHtml && (
             (rawPdf && rawHtml.trim() === rawPdf.trim()) ||
-            rawHtml.toLowerCase().includes('.pdf')
+            isPdfOrGitHubReleaseUrl(rawHtml)
         )
     );
 
     const hasHtml = isHtmlActuallyPdf ? null : rawHtml;
     const hasPdf = rawPdf || (isHtmlActuallyPdf ? rawHtml : null);
 
+    // تجهيز روابط الـ PDF (محلي /pdfs/، أو Google Drive، أو GitHub Releases / رابط مباشر)
+    const pdfDriveId = hasPdf ? extractGoogleDriveFileId(hasPdf) : null;
+    const isSameOriginPdf = Boolean(hasPdf && (hasPdf.trim().startsWith('/pdfs/') || hasPdf.trim().startsWith('/') || hasPdf.trim().startsWith(window.location.origin + '/')));
+    const isExternalDirectPdf = Boolean(hasPdf && !pdfDriveId && !isSameOriginPdf && /^https?:\/\//i.test(hasPdf.trim()));
+
+    const pdfPreviewUrl = hasPdf ? buildPdfPreviewUrl(hasPdf) : null;
+    let pdfDownloadUrl = null;
+    let pdfWindowUrl = pdfPreviewUrl;
+
+    if (isSameOriginPdf) {
+        pdfDownloadUrl = hasPdf.trim();
+        pdfWindowUrl = hasPdf.trim();
+    } else if (pdfDriveId) {
+        pdfDownloadUrl = `https://drive.google.com/uc?export=download&id=${pdfDriveId}`;
+        pdfWindowUrl = `https://drive.google.com/file/d/${pdfDriveId}/view`;
+    } else if (isExternalDirectPdf) {
+        pdfDownloadUrl = hasPdf.trim();
+        pdfWindowUrl = pdfPreviewUrl;
+    } else if (hasPdf) {
+        pdfDownloadUrl = getMaterialFileUrl(hasPdf, 'download');
+        pdfWindowUrl = pdfPreviewUrl;
+    }
+
     if (hasHtml) {
         const htmlViewUrl = getMaterialFileUrl(hasHtml, 'html', true);
-        const htmlPreviewUrl = getMaterialFileUrl(hasHtml, 'html', true);
-        interactiveBtn.href = htmlViewUrl;
+        const safeInteractiveIframeSrc = isPdfOrGitHubReleaseUrl(htmlViewUrl) ? buildPdfPreviewUrl(htmlViewUrl) : htmlViewUrl;
+        const readerPageUrl = `reader.html?id=${encodeURIComponent(item.id)}`;
+        interactiveBtn.href = readerPageUrl;
+        interactiveBtn.removeAttribute('target');
         interactiveBtn.style.display = 'inline-flex';
-        fullscreenBtn.href = htmlViewUrl;
-        readerIframe.src = htmlPreviewUrl;
+        fullscreenBtn.href = readerPageUrl;
+        fullscreenBtn.removeAttribute('target');
+        readerIframe.src = safeInteractiveIframeSrc;
         if (readerTitle) readerTitle.textContent = 'معاينة المطالعة التفاعلية داخل الموقع';
         readerSection.style.display = 'block';
         recordReadHistory(item.id, item.title);
     } else if (hasPdf) {
-        // إذا لم يتوفر ملف تفاعلي، نعرض ملف الـ PDF مباشرة داخل القارئ (يدعم معاينة Google Drive الممتازة)
         interactiveBtn.style.display = 'none';
-        const pdfPreviewUrl = getMaterialFileUrl(hasPdf, 'preview');
-        const pdfViewUrl = getMaterialFileUrl(hasPdf, 'view');
-        readerIframe.src = pdfPreviewUrl;
-        fullscreenBtn.href = pdfViewUrl;
+        const pdfReaderPageUrl = `pdf-reader.html?id=${encodeURIComponent(item.id)}`;
+        readerIframe.src = buildPdfPreviewUrl(hasPdf);
+        fullscreenBtn.href = pdfReaderPageUrl;
+        fullscreenBtn.removeAttribute('target');
+        fullscreenBtn.removeAttribute('rel');
         if (readerTitle) readerTitle.textContent = 'معاينة وقراءة ملف الـ PDF داخل الموقع';
         readerSection.style.display = 'block';
         recordReadHistory(item.id, item.title);
@@ -127,10 +189,20 @@ function renderItem(item) {
     }
 
     if (hasPdf) {
-        pdfBtn.href = getMaterialFileUrl(hasPdf, 'download');
+        const pdfReaderPageUrl = `pdf-reader.html?id=${encodeURIComponent(item.id)}`;
+        pdfBtn.href = pdfDownloadUrl;
+        pdfBtn.setAttribute('download', '');
+        pdfBtn.removeAttribute('target');
         pdfBtn.style.display = 'inline-flex';
+        if (openPdfWindowBtn) {
+            openPdfWindowBtn.href = pdfReaderPageUrl;
+            openPdfWindowBtn.removeAttribute('target');
+            openPdfWindowBtn.removeAttribute('rel');
+            openPdfWindowBtn.style.display = 'inline-flex';
+        }
     } else {
         pdfBtn.style.display = 'none';
+        if (openPdfWindowBtn) openPdfWindowBtn.style.display = 'none';
     }
 
     // زر المفضلة
@@ -152,6 +224,44 @@ function renderItem(item) {
             updateFavBtn();
         });
     }
+
+    // زر الإبلاغ عن خطأ مطبعي / اقتراح عبر تليجرام
+    const reportBtn = document.getElementById('btn-report-feedback');
+    if (reportBtn) {
+        const feedbackMsg = `السلام عليكم، لدي ملاحظة / اقتراح حول المادة:\nالعنوان: ${item.title || ''}\nالرابط: ${window.location.href}`;
+        reportBtn.href = `${TELEGRAM_FEEDBACK_URL}?text=${encodeURIComponent(feedbackMsg)}`;
+        reportBtn.style.display = 'inline-flex';
+    }
+
+    // زر مشاركة ونسخ رابط المادة
+    window.handleShareItem = async function() {
+        const url = window.location.href;
+        const pageTitle = item.title ? `مُذَكِّر | ${item.title}` : document.title;
+        if (navigator.share) {
+            try {
+                await navigator.share({
+                    title: pageTitle,
+                    text: `أنصحك بمطالعة هذه المادة في منصة مُذَكِّر: ${item.title || ''}`,
+                    url: url
+                });
+                return;
+            } catch {
+                // إلغاء المشاركة أو المتابعة للنسخ
+            }
+        }
+        try {
+            await navigator.clipboard.writeText(url);
+            showToast('تم نسخ رابط المادة إلى الحافظة بنجاح 📋', 'success');
+        } catch {
+            const tempInput = document.createElement('input');
+            tempInput.value = url;
+            document.body.appendChild(tempInput);
+            tempInput.select();
+            document.execCommand('copy');
+            document.body.removeChild(tempInput);
+            showToast('تم نسخ رابط المادة بنجاح 📋', 'success');
+        }
+    };
 
     // عرض حلقات السلسلة إن وجدت
     const episodesBox = document.getElementById('series-episodes-box');
@@ -179,6 +289,9 @@ function renderItem(item) {
 
     // تهيئة قسم التعليقات والمناقشات حول المادة
     initComments(item.id);
+
+    // تهيئة تجربة القراءة الاحترافية (شريط الأدوات، شريط التقدم، الفهرس، نسخ الاقتباس)
+    initProfessionalReader(item, Boolean(hasHtml));
 }
 
 // === إدارة التعليقات والمناقشات حول المادة ===
@@ -251,7 +364,7 @@ function initComments(itemId) {
                 return;
             }
 
-            const isAdmin = Boolean(sessionStorage.getItem('mudhakkir_admin_password'));
+            const isAdmin = Boolean(sessionStorage.getItem('mudhakkir_admin_token') || sessionStorage.getItem('mudhakkir_admin_password'));
 
             commentsList.innerHTML = comments.map(c => {
                 const dateStr = formatArabicDate(c.createdAt) || 'مؤخراً';
@@ -357,11 +470,13 @@ function initComments(itemId) {
     // إتاحة حذف التعليق للمدير
     window.deleteComment = async function(iId, cId) {
         if (!confirm('هل أنت متأكد من رغبتك في حذف هذا التعليق؟')) return;
+        const adminToken = sessionStorage.getItem('mudhakkir_admin_token');
         const adminPass = sessionStorage.getItem('mudhakkir_admin_password');
+        const headers = adminToken ? { 'Authorization': `Bearer ${adminToken}` } : { 'x-admin-password': adminPass || '' };
         try {
             const res = await fetch(`/api/comments/${iId}/${cId}`, {
                 method: 'DELETE',
-                headers: { 'x-admin-password': adminPass }
+                headers
             });
             if (res.ok) {
                 showToast('تم حذف التعليق بنجاح', 'success');
@@ -375,4 +490,401 @@ function initComments(itemId) {
             showToast('خطأ أثناء حذف التعليق', 'error');
         }
     };
+}
+
+// === تجربة القراءة الاحترافية (أوضاع القراءة، الخط، التقدم، الفهرس، نسخ الاقتباس) ===
+function initProfessionalReader(item, isInteractiveHtml) {
+    const PREFS_KEY = 'mudhakkir_reader_prefs';
+    const LINE_HEIGHTS = [
+        { val: 1.6, label: 'مضغوط' },
+        { val: 1.9, label: 'متوازن' },
+        { val: 2.2, label: 'واسع' }
+    ];
+
+    let prefs = { theme: 'dark', fontSize: 18, lineHeightIdx: 1 };
+    try {
+        const saved = JSON.parse(localStorage.getItem(PREFS_KEY) || 'null');
+        if (saved && typeof saved === 'object') {
+            prefs.theme = ['white', 'day', 'dark', 'sepia'].includes(saved.theme) ? saved.theme : 'dark';
+            prefs.fontSize = Math.min(26, Math.max(14, parseInt(saved.fontSize, 10) || 18));
+            prefs.lineHeightIdx = (saved.lineHeightIdx >= 0 && saved.lineHeightIdx < LINE_HEIGHTS.length) ? saved.lineHeightIdx : 1;
+        }
+    } catch {}
+
+    const progressBar = document.getElementById('reading-progress-bar');
+    const readerIframe = document.getElementById('reader-iframe');
+    const tocPanel = document.getElementById('reader-toc-panel');
+    const tocList = document.getElementById('reader-toc-list');
+    const btnToggleToc = document.getElementById('btn-toggle-toc');
+    const btnTbToc = document.getElementById('btn-tb-toc');
+    const btnCloseToc = document.getElementById('btn-close-toc');
+    const fontValEl = document.getElementById('reader-font-val');
+    const btnLineHeight = document.getElementById('btn-line-height');
+    const btnTbSaved = document.getElementById('btn-tb-saved');
+    const readerToolbar = document.getElementById('reader-toolbar');
+    const btnTbToggle = document.getElementById('btn-reader-tb-toggle');
+
+    if (btnTbSaved) {
+        btnTbSaved.textContent = isItemSaved(item.id) ? '⭐ محفوظة في مكتبتي' : '🤍 حفظ في محفوظاتي';
+        btnTbSaved.addEventListener('click', () => {
+            toggleSaveItem(item.id, item.title, btnTbSaved);
+        });
+    }
+
+    if (readerToolbar && btnTbToggle) {
+        const TB_COLLAPSE_KEY = 'mudhakkir_reader_tb_collapsed';
+        function applyToolbarCollapseState(collapsed) {
+            readerToolbar.classList.toggle('is-collapsed', collapsed);
+            btnTbToggle.setAttribute('aria-expanded', String(!collapsed));
+            btnTbToggle.textContent = collapsed ? '⚙️ أدوات القراءة' : '✕ إخفاء الأدوات';
+        }
+        let isCollapsed = localStorage.getItem(TB_COLLAPSE_KEY) === '1';
+        applyToolbarCollapseState(isCollapsed);
+        btnTbToggle.addEventListener('click', () => {
+            isCollapsed = !isCollapsed;
+            localStorage.setItem(TB_COLLAPSE_KEY, isCollapsed ? '1' : '0');
+            applyToolbarCollapseState(isCollapsed);
+        });
+    }
+
+    function saveAndApplyPrefs() {
+        localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+        document.documentElement.style.setProperty('--reader-font-size', `${prefs.fontSize}px`);
+        const lh = LINE_HEIGHTS[prefs.lineHeightIdx];
+        document.documentElement.style.setProperty('--reader-line-height', String(lh.val));
+
+        if (fontValEl) fontValEl.textContent = toArabicNumerals(prefs.fontSize);
+        if (btnLineHeight) btnLineHeight.textContent = `↕ تباعد: ${lh.label}`;
+
+        applyPrefsToSameOriginIframe();
+    }
+
+    function applyPrefsToSameOriginIframe() {
+        if (!isInteractiveHtml || !readerIframe) return;
+        try {
+            const doc = readerIframe.contentDocument;
+            if (!doc || !doc.head || !doc.body) return;
+
+            const isDefaultPrefs = (prefs.fontSize === 18 && prefs.lineHeightIdx === 1);
+            let styleEl = doc.getElementById('mudhakkir-reader-override');
+            if (isDefaultPrefs) {
+                if (styleEl) styleEl.remove();
+                return;
+            }
+
+            if (!styleEl) {
+                styleEl = doc.createElement('style');
+                styleEl.id = 'mudhakkir-reader-override';
+                doc.head.appendChild(styleEl);
+            }
+
+            const lhVal = LINE_HEIGHTS[prefs.lineHeightIdx].val;
+            styleEl.textContent = `
+                html, body {
+                    font-size: ${prefs.fontSize}px !important;
+                    line-height: ${lhVal} !important;
+                }
+                p, li, blockquote {
+                    font-size: ${prefs.fontSize}px !important;
+                    line-height: ${lhVal} !important;
+                }
+            `;
+        } catch {
+            // تجاهل الإطارات من نطاق خارجي
+        }
+    }
+
+    // ربط أزرار شريط الأدوات
+
+    const btnFontDec = document.getElementById('btn-font-dec');
+    const btnFontInc = document.getElementById('btn-font-inc');
+    if (btnFontDec) {
+        btnFontDec.addEventListener('click', () => {
+            if (prefs.fontSize > 14) {
+                prefs.fontSize -= 2;
+                saveAndApplyPrefs();
+            }
+        });
+    }
+    if (btnFontInc) {
+        btnFontInc.addEventListener('click', () => {
+            if (prefs.fontSize < 26) {
+                prefs.fontSize += 2;
+                saveAndApplyPrefs();
+            }
+        });
+    }
+    if (btnLineHeight) {
+        btnLineHeight.addEventListener('click', () => {
+            prefs.lineHeightIdx = (prefs.lineHeightIdx + 1) % LINE_HEIGHTS.length;
+            saveAndApplyPrefs();
+        });
+    }
+
+    function toggleToc() {
+        if (tocPanel) tocPanel.classList.toggle('hidden');
+    }
+    if (btnToggleToc) btnToggleToc.addEventListener('click', toggleToc);
+    if (btnTbToc) btnTbToc.addEventListener('click', () => {
+        if (tocPanel) {
+            tocPanel.classList.remove('hidden');
+            tocPanel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+    });
+    if (btnCloseToc && tocPanel) {
+        btnCloseToc.addEventListener('click', () => tocPanel.classList.add('hidden'));
+    }
+
+    // شريط التقدم العام للصفحة عبر requestAnimationFrame
+    let pageScrollRaf = null;
+    function updatePageProgress() {
+        if (!progressBar) return;
+        const scrollTop = window.scrollY || document.documentElement.scrollTop;
+        const docHeight = document.documentElement.scrollHeight - window.innerHeight;
+        const pct = docHeight > 0 ? Math.min(100, Math.max(0, (scrollTop / docHeight) * 100)) : 0;
+        progressBar.style.width = `${pct.toFixed(1)}%`;
+    }
+    window.addEventListener('scroll', () => {
+        if (pageScrollRaf) return;
+        pageScrollRaf = requestAnimationFrame(() => {
+            pageScrollRaf = null;
+            updatePageProgress();
+        });
+    }, { passive: true });
+    updatePageProgress();
+
+    // بناء الفهرس المتزامن ومراقبة التمرير داخل المحتوى التفاعلي أو الصفحة
+    function buildPageFallbackToc() {
+        if (!tocList) return;
+        const sections = [
+            { id: 'item-container', label: 'بطاقة المادة والتعريف' },
+            { id: 'reader-section', label: 'معاينة المادة والقراءة' },
+            { id: 'comments-section', label: 'التعليقات والفوائد' }
+        ];
+        tocList.innerHTML = '';
+        sections.forEach((sec, idx) => {
+            const target = document.getElementById(sec.id);
+            if (!target) return;
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = `reader-toc-item${idx === 0 ? ' active' : ''}`;
+            btn.textContent = sec.label;
+            btn.onclick = () => {
+                target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                tocList.querySelectorAll('.reader-toc-item').forEach(b => b.classList.remove('active'));
+                btn.classList.add('active');
+            };
+            tocList.appendChild(btn);
+        });
+    }
+
+    function setupSameOriginIframeFeatures() {
+        if (!isInteractiveHtml || !readerIframe) {
+            buildPageFallbackToc();
+            return;
+        }
+        try {
+            const doc = readerIframe.contentDocument;
+            const win = readerIframe.contentWindow;
+            if (!doc || !win) {
+                buildPageFallbackToc();
+                return;
+            }
+
+            applyPrefsToSameOriginIframe();
+
+            // استخراج العناوين للفهرس
+            const headings = Array.from(doc.querySelectorAll('h1, h2, h3'));
+            if (headings.length > 0 && tocList) {
+                tocList.innerHTML = '';
+                const tocButtons = [];
+                headings.forEach((h, idx) => {
+                    const text = (h.textContent || '').trim();
+                    if (!text) return;
+                    if (!h.id) h.id = `mudhakkir-sec-${idx}`;
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.className = `reader-toc-item ${h.tagName === 'H3' ? 'level-3' : ''}${idx === 0 ? ' active' : ''}`;
+                    btn.textContent = text;
+                    btn.onclick = () => {
+                        h.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    };
+                    tocList.appendChild(btn);
+                    tocButtons.push({ heading: h, btn });
+                });
+
+                let iframeScrollRaf = null;
+                let tocDebounce = null;
+                win.addEventListener('scroll', () => {
+                    if (!iframeScrollRaf) {
+                        iframeScrollRaf = requestAnimationFrame(() => {
+                            iframeScrollRaf = null;
+                            if (progressBar) {
+                                const maxScroll = doc.documentElement.scrollHeight - win.innerHeight;
+                                const pct = maxScroll > 0 ? Math.min(100, Math.max(0, (win.scrollY / maxScroll) * 100)) : 0;
+                                progressBar.style.width = `${pct.toFixed(1)}%`;
+                            }
+                        });
+                    }
+                    clearTimeout(tocDebounce);
+                    tocDebounce = setTimeout(() => {
+                        let currentIdx = 0;
+                        tocButtons.forEach((entry, i) => {
+                            if (entry.heading.getBoundingClientRect().top <= 120) currentIdx = i;
+                        });
+                        tocButtons.forEach((entry, i) => entry.btn.classList.toggle('active', i === currentIdx));
+                    }, 150);
+                }, { passive: true });
+            } else {
+                buildPageFallbackToc();
+            }
+        } catch {
+            buildPageFallbackToc();
+        }
+    }
+
+    if (readerIframe) {
+        readerIframe.addEventListener('load', setupSameOriginIframeFeatures);
+        try {
+            if (readerIframe.contentDocument && readerIframe.contentDocument.readyState === 'complete') {
+                setupSameOriginIframeFeatures();
+            }
+        } catch {}
+    }
+    buildPageFallbackToc();
+
+    saveAndApplyPrefs();
+}
+
+/**
+ * عرض غلاف المادة في item.html بنسبة A4 قياسية:
+ * 1) إذا أضاف المدير صورة غلاف مخصصة، تُعرض أولاً بنسبة A4 كاملة.
+ * 2) إذا وُجد ملف PDF (محلي /pdfs/... أو Drive عبر /api/proxy-pdf/:id)، تُرسم صفحته الأولى بدقة عالية عبر PDF.js.
+ * 3) عند تعذر الرسم، يُجرّب مصغّر Drive أو الغلاف التفاعلي الموحّد بدلاً من الخلفية الفارغة.
+ */
+async function renderItemDetailCover(item) {
+    const coverImg = document.getElementById('item-cover-img');
+    const coverCanvas = document.getElementById('item-cover-canvas');
+    const coverSkeleton = document.getElementById('item-cover-skeleton');
+    const coverFallback = document.getElementById('item-cover-fallback');
+    if (!coverImg && !coverCanvas) return;
+
+    const showInteractiveFallback = () => {
+        if (coverSkeleton) coverSkeleton.classList.add('hidden');
+        if (coverImg) coverImg.classList.add('hidden');
+        if (coverCanvas) coverCanvas.classList.add('hidden');
+        if (coverFallback) {
+            const title = escapeHtml((item && item.title) || 'مادة علمية');
+            const speaker = escapeHtml((item && item.speaker) || 'غير محدد');
+            const transcriber = escapeHtml((item && item.transcriber) || 'زين العابدين الخولاني');
+            coverFallback.innerHTML = `
+                <div class="mudhakkir-card-header-cover" style="height: 100%; padding: 24px 16px;">
+                    <img src="assets/logo.jpg" alt="شعار مذكر" class="mchc-logo">
+                    <div class="mchc-title">${title}</div>
+                    <div class="mchc-speaker">🎙️ ${speaker}</div>
+                    <div class="mchc-transcriber">تفريغ ومراجعة: ${transcriber}</div>
+                </div>
+            `;
+            coverFallback.classList.remove('hidden');
+        }
+    };
+
+    const showDriveThumbOrFallback = () => {
+        const driveThumb = resolvePdfCoverFallback(item);
+        if (driveThumb && coverImg) {
+            coverImg.setAttribute('referrerpolicy', 'no-referrer');
+            coverImg.onload = () => {
+                if (coverSkeleton) coverSkeleton.classList.add('hidden');
+                coverImg.classList.remove('hidden');
+            };
+            coverImg.onerror = showInteractiveFallback;
+            coverImg.src = driveThumb;
+            return;
+        }
+        showInteractiveFallback();
+    };
+
+    const rawPdf = item.pdfUrl || item.pdfFile || (item.type === 'pdf' ? item.filename : null);
+    const customCover = (item.coverImage && typeof item.coverImage === 'string' && item.coverImage.trim())
+        ? item.coverImage.trim()
+        : ((item.coverUrl && typeof item.coverUrl === 'string' && item.coverUrl.trim()) ? item.coverUrl.trim() : '');
+
+    // 1) غلاف مخصص أضافه المدير
+    if (customCover && coverImg) {
+        coverImg.setAttribute('referrerpolicy', 'no-referrer');
+        coverImg.onload = () => {
+            if (coverSkeleton) coverSkeleton.classList.add('hidden');
+            coverImg.classList.remove('hidden');
+        };
+        coverImg.onerror = () => {
+            if (rawPdf) renderPdfCover();
+            else showInteractiveFallback();
+        };
+        coverImg.src = resolveImageUrl(customCover, 'cover');
+        return;
+    }
+
+    // 2) رسم الصفحة الأولى من ملف الـ PDF عبر PDF.js
+    async function renderPdfCover() {
+        if (!rawPdf || !coverCanvas) {
+            showInteractiveFallback();
+            return;
+        }
+        if (coverSkeleton) coverSkeleton.classList.remove('hidden');
+
+        // انتظار تحميل مكتبة PDF.js المؤجلة (defer) بحد أقصى 4 ثوانٍ
+        let waited = 0;
+        while (!window.pdfjsLib && waited < 4000) {
+            await new Promise(r => setTimeout(r, 100));
+            waited += 100;
+        }
+        if (!window.pdfjsLib) {
+            showDriveThumbOrFallback();
+            return;
+        }
+
+        try {
+            window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+            const trimmedPdf = String(rawPdf).trim();
+            let pdfSourceUrl = `/api/proxy-pdf/${encodeURIComponent(item.id)}`;
+            if (trimmedPdf.startsWith('/pdfs/')) {
+                pdfSourceUrl = trimmedPdf;
+            } else if (trimmedPdf.startsWith(window.location.origin + '/pdfs/')) {
+                pdfSourceUrl = trimmedPdf.slice(window.location.origin.length);
+            }
+
+            const loadingTask = window.pdfjsLib.getDocument({
+                url: pdfSourceUrl,
+                cMapUrl: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/cmaps/',
+                cMapPacked: true,
+                standardFontDataUrl: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/standard_fonts/'
+            });
+            const pdfDoc = await loadingTask.promise;
+            const page = await pdfDoc.getPage(1);
+
+            const baseViewport = page.getViewport({ scale: 1 });
+            const targetWidth = 520;
+            const dpr = Math.min(window.devicePixelRatio || 1, 2);
+            const scale = (targetWidth / baseViewport.width) * dpr;
+            const viewport = page.getViewport({ scale });
+
+            coverCanvas.width = Math.round(viewport.width);
+            coverCanvas.height = Math.round(viewport.height);
+            const ctx = coverCanvas.getContext('2d');
+            await page.render({ canvasContext: ctx, viewport }).promise;
+
+            if (coverSkeleton) coverSkeleton.classList.add('hidden');
+            if (coverImg) coverImg.classList.add('hidden');
+            coverCanvas.classList.remove('hidden');
+        } catch (err) {
+            console.warn('PDF cover render fallback:', err);
+            showDriveThumbOrFallback();
+        }
+    }
+
+    if (rawPdf) {
+        await renderPdfCover();
+    } else {
+        showInteractiveFallback();
+    }
 }

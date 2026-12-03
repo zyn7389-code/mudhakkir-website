@@ -1941,10 +1941,10 @@ img {
     position: relative;
     width: calc(100% + 48px);
     margin: -24px -24px 16px -24px;
-    height: 180px;
+    height: 215px;
     overflow: hidden;
     border-radius: var(--radius) var(--radius) 0 0;
-    background: linear-gradient(135deg, #32071d 0%, #4A0E2E 50%, #1f0512 100%);
+    background: #faf6ee;
     border-bottom: 2px solid var(--gold);
 }
 
@@ -1952,8 +1952,79 @@ img {
     width: 100%;
     height: 100%;
     object-fit: cover;
+    object-position: top center;
     display: block;
     transition: transform 0.4s ease;
+}
+
+/* الغلاف التفاعلي الموحّد للبطاقات (مطابق لترويسة ملفات مُذكِر التفاعلية) */
+.mudhakkir-card-header-cover {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 28px 18px 14px;
+    background: linear-gradient(180deg, #fdfbf7 0%, #f5efe2 100%);
+    position: relative;
+    box-sizing: border-box;
+    color: #2c101d;
+}
+
+.mudhakkir-card-header-cover::after {
+    content: "";
+    position: absolute;
+    inset: 8px;
+    border: 1px solid rgba(74, 14, 46, 0.16);
+    border-radius: 8px;
+    pointer-events: none;
+}
+
+.mchc-logo {
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    object-fit: cover;
+    border: 2px solid var(--gold);
+    box-shadow: 0 2px 8px rgba(74, 14, 46, 0.22);
+    margin-bottom: 8px;
+    flex-shrink: 0;
+}
+
+.mchc-title {
+    font-size: 1rem;
+    font-weight: 800;
+    color: #4A0E2E;
+    line-height: 1.35;
+    margin: 0 0 6px;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    max-width: 94%;
+}
+
+.mchc-speaker {
+    font-size: 0.84rem;
+    font-weight: 700;
+    color: #6b2446;
+    margin: 0 0 4px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 90%;
+}
+
+.mchc-transcriber {
+    font-size: 0.75rem;
+    color: #5c4b52;
+    margin: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 90%;
 }
 
 .item-card:hover .item-card-cover {
@@ -2018,19 +2089,38 @@ img {
 }
 
 .item-cover-aside {
+    position: relative;
+    width: 100%;
+    max-width: 260px;
+    margin: 0 auto;
     border-radius: var(--radius);
     overflow: hidden;
-    box-shadow: 0 6px 24px rgba(0,0,0,0.4);
-    border: 2px solid var(--border);
-    background: #2b0c1b;
-    aspect-ratio: 16 / 11;
+    box-shadow: 0 8px 26px rgba(0, 0, 0, 0.35);
+    border: 1.5px solid rgba(247, 186, 7, 0.4);
+    background: #ffffff;
+    aspect-ratio: 210 / 297;
 }
 
-.item-cover-aside img {
+.item-cover-aside img,
+.item-cover-aside canvas {
     width: 100%;
     height: 100%;
-    object-fit: cover;
+    object-fit: contain;
     display: block;
+}
+
+.item-cover-skeleton {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, #f3ede2 25%, #faf6ee 50%, #f3ede2 75%);
+    background-size: 200% 100%;
+    animation: itemCoverShimmer 1.3s infinite linear;
+    z-index: 2;
+}
+
+@keyframes itemCoverShimmer {
+    0% { background-position: 200% 0; }
+    100% { background-position: -200% 0; }
 }
 
 .item-speaker-row {
@@ -2549,6 +2639,513 @@ img {
     color: #eedde1;
     white-space: pre-wrap;
     word-break: break-word;
+}
+
+/* ==============================
+   هياكل التحميل الأنيقة (Skeleton Loaders)
+   ============================== */
+@keyframes mudhakkir-shimmer {
+    0% { background-position: 200% 0; }
+    100% { background-position: -200% 0; }
+}
+
+.skeleton {
+    display: inline-block;
+    background: linear-gradient(
+        90deg,
+        rgba(255, 255, 255, 0.05) 25%,
+        rgba(247, 186, 7, 0.14) 50%,
+        rgba(255, 255, 255, 0.05) 75%
+    );
+    background-size: 200% 100%;
+    animation: mudhakkir-shimmer 1.5s infinite ease-in-out;
+    border-radius: 6px;
+}
+
+.skeleton-stat {
+    width: 48px;
+    height: 1.5rem;
+    vertical-align: middle;
+}
+
+.skeleton-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+    padding-bottom: 16px;
+}
+
+.skeleton-cover {
+    width: 100%;
+    height: 180px;
+    border-radius: 0;
+    display: block;
+}
+
+.skeleton-body {
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.skeleton-line {
+    height: 14px;
+    width: 100%;
+}
+
+.skeleton-line.short { width: 55%; }
+.skeleton-line.medium { width: 80%; }
+
+.skeleton-cat-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 28px 20px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+}
+
+.skeleton-circle {
+    width: 48px;
+    height: 48px;
+    border-radius: 50%;
+}
+
+/* ==============================
+   صفحة 404 المخصصة
+   ============================== */
+.error-404-section {
+    min-height: calc(100vh - 220px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 60px 0;
+}
+
+.error-404-card {
+    max-width: 560px;
+    margin: 0 auto;
+    text-align: center;
+    background: var(--bg-card);
+    border: 1.5px solid rgba(247, 186, 7, 0.35);
+    border-radius: var(--radius);
+    padding: 42px 28px;
+    box-shadow: 0 12px 35px rgba(0, 0, 0, 0.35);
+}
+
+.error-404-logo {
+    border-radius: 50%;
+    border: 2.5px solid var(--gold);
+    object-fit: cover;
+    margin: 0 auto 14px;
+    display: block;
+}
+
+.error-404-code {
+    font-size: 3.4rem;
+    font-weight: 800;
+    color: var(--gold);
+    line-height: 1.1;
+    margin-bottom: 8px;
+}
+
+.error-404-title {
+    font-size: 1.6rem;
+    color: var(--text);
+    margin-bottom: 12px;
+}
+
+.error-404-desc {
+    color: var(--text-muted);
+    font-size: 0.98rem;
+    line-height: 1.8;
+    margin-bottom: 24px;
+}
+
+.error-404-actions {
+    display: flex;
+    justify-content: center;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+/* ==============================
+   تجربة القراءة الاحترافية (Progress, Toolbar, TOC, Themes, Quote)
+   ============================== */
+.reading-progress-wrap {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 4px;
+    background: rgba(255, 255, 255, 0.08);
+    z-index: 9999;
+    pointer-events: none;
+}
+
+.reading-progress-bar {
+    height: 100%;
+    width: 0%;
+    background: linear-gradient(90deg, var(--gold), #ffe28a);
+    transition: width 0.15s ease-out;
+    box-shadow: 0 0 8px rgba(247, 186, 7, 0.55);
+}
+
+.reader-workspace {
+    display: flex;
+    gap: 16px;
+    align-items: stretch;
+}
+
+.reader-workspace .reader-frame-wrapper {
+    flex: 1;
+    min-width: 0;
+}
+
+.reader-toc-panel {
+    width: 265px;
+    flex-shrink: 0;
+    background: rgba(0, 0, 0, 0.25);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 12px;
+    max-height: 750px;
+    overflow-y: auto;
+}
+
+.reader-toc-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-weight: 700;
+    color: var(--gold);
+    padding-bottom: 8px;
+    margin-bottom: 10px;
+    border-bottom: 1px solid var(--border);
+    font-size: 0.95rem;
+}
+
+.reader-toc-close {
+    background: none;
+    border: none;
+    color: var(--text-muted);
+    font-size: 1.3rem;
+    cursor: pointer;
+    line-height: 1;
+}
+
+.reader-toc-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.reader-toc-item {
+    display: block;
+    width: 100%;
+    text-align: right;
+    background: transparent;
+    border: none;
+    color: var(--text-muted);
+    font-family: var(--font);
+    font-size: 0.86rem;
+    padding: 7px 10px;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: all 0.2s;
+    border-right: 2px solid transparent;
+    line-height: 1.5;
+}
+
+.reader-toc-item:hover {
+    background: rgba(247, 186, 7, 0.08);
+    color: var(--text);
+}
+
+.reader-toc-item.active {
+    background: rgba(247, 186, 7, 0.16);
+    color: var(--gold);
+    font-weight: 700;
+    border-right-color: var(--gold);
+}
+
+.reader-toc-item.level-3 {
+    padding-right: 20px;
+    font-size: 0.82rem;
+}
+
+/* شريط أدوات القراءة العائم القابل للطي */
+.reader-floating-toolbar {
+    position: fixed;
+    bottom: 20px;
+    left: 50%;
+    transform: translateX(-50%) translateY(0);
+    z-index: 950;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 14px;
+    background: rgba(24, 9, 15, 0.94);
+    backdrop-filter: blur(10px);
+    border: 1.5px solid rgba(247, 186, 7, 0.45);
+    border-radius: 999px;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.5);
+    max-width: calc(100vw - 88px);
+    overflow-x: auto;
+    white-space: nowrap;
+    opacity: 1;
+    transition: opacity 0.25s ease, transform 0.25s ease, visibility 0.25s ease;
+}
+
+.reader-floating-toolbar.is-collapsed {
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transform: translateX(-50%) translateY(24px);
+}
+
+.reader-tb-toggle-btn {
+    position: fixed;
+    bottom: 18px;
+    left: 16px;
+    z-index: 955;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 12px;
+    background: rgba(24, 9, 15, 0.92);
+    backdrop-filter: blur(8px);
+    color: var(--gold);
+    border: 1.5px solid rgba(247, 186, 7, 0.55);
+    border-radius: 999px;
+    font-family: var(--font);
+    font-size: 0.78rem;
+    font-weight: 700;
+    cursor: pointer;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+    transition: all 0.2s ease;
+}
+
+.reader-tb-toggle-btn:hover {
+    background: var(--gold);
+    color: #2b071a;
+}
+
+@media (max-width: 768px) {
+    .reader-floating-toolbar {
+        bottom: 66px;
+        max-width: calc(100vw - 24px);
+    }
+    .reader-tb-toggle-btn {
+        bottom: 14px;
+        left: 14px;
+        padding: 7px 11px;
+        font-size: 0.75rem;
+    }
+}
+
+.reader-tb-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.reader-tb-btn {
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    color: var(--text);
+    font-family: var(--font);
+    font-size: 0.8rem;
+    padding: 5px 10px;
+    border-radius: 999px;
+    cursor: pointer;
+    transition: all 0.2s;
+}
+
+.reader-tb-btn:hover,
+.reader-tb-btn.active {
+    background: var(--gold);
+    color: #2b071a;
+    border-color: var(--gold);
+    font-weight: 700;
+}
+
+.reader-tb-val {
+    font-size: 0.82rem;
+    color: var(--gold);
+    font-weight: 700;
+    min-width: 24px;
+    text-align: center;
+}
+
+.reader-tb-divider {
+    width: 1px;
+    height: 20px;
+    background: rgba(255, 255, 255, 0.16);
+}
+
+/* زر نسخ الاقتباس العائم */
+.quote-copy-fab {
+    position: fixed;
+    bottom: 76px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 960;
+    background: var(--gold);
+    color: #2b071a;
+    border: none;
+    border-radius: 999px;
+    padding: 9px 18px;
+    font-family: var(--font);
+    font-size: 0.88rem;
+    font-weight: 700;
+    cursor: pointer;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+    transition: transform 0.15s ease;
+}
+
+.quote-copy-fab:hover {
+    transform: translateX(-50%) scale(1.04);
+}
+
+@media (max-width: 768px) {
+    .reader-workspace {
+        flex-direction: column;
+    }
+    .reader-toc-panel {
+        width: 100%;
+        max-height: 280px;
+    }
+    .reader-frame-wrapper {
+        height: 580px;
+    }
+}
+
+/* شريط الإجراءات السريع أسفل بطاقات المواد */
+.item-card-footer-actions {
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid rgba(255, 255, 255, 0.07);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.item-card-quick-tools {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.btn-card-action {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background: rgba(255, 255, 255, 0.05);
+    color: var(--text-muted);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 6px;
+    padding: 4px 10px;
+    font-family: var(--font);
+    font-size: 0.78rem;
+    cursor: pointer;
+    text-decoration: none;
+    transition: all 0.2s;
+}
+
+.btn-card-action:hover {
+    color: var(--gold);
+    border-color: rgba(247, 186, 7, 0.5);
+    background: rgba(247, 186, 7, 0.1);
+}
+
+/* شريط التحديد بأربعة إجراءات */
+.quote-selection-bar {
+    position: fixed;
+    bottom: 76px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 965;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 10px;
+    background: rgba(24, 9, 15, 0.96);
+    border: 1.5px solid var(--gold);
+    border-radius: 999px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+    max-width: calc(100vw - 20px);
+    overflow-x: auto;
+    white-space: nowrap;
+}
+
+.quote-sel-btn {
+    background: rgba(247, 186, 7, 0.14);
+    color: var(--gold);
+    border: 1px solid rgba(247, 186, 7, 0.35);
+    border-radius: 999px;
+    padding: 6px 12px;
+    font-family: var(--font);
+    font-size: 0.8rem;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 0.15s;
+}
+
+.quote-sel-btn:hover {
+    background: var(--gold);
+    color: #2b071a;
+}
+
+mark.mudhakkir-highlight {
+    background: rgba(247, 186, 7, 0.35);
+    color: inherit;
+    padding: 1px 3px;
+    border-radius: 3px;
+    cursor: pointer;
+}
+
+.saved-quotes-list {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.saved-quote-card {
+    background: rgba(0, 0, 0, 0.25);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px;
+    text-align: right;
+}
+
+.saved-quote-meta {
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.78rem;
+    color: var(--gold);
+    margin-bottom: 6px;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.saved-quote-text {
+    font-size: 0.92rem;
+    line-height: 1.75;
+    color: var(--text);
+    margin: 0 0 10px;
+}
+
+.saved-quote-actions {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
 }
 
 

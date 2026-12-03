@@ -28,11 +28,11 @@ async function loadSpeakerItems(name) {
         metaEl.textContent = `إجمالي المواد المفرغة: ${toArabicNumerals(items.length)} مادة علمية`;
 
         // تحديث صورة ونبذة المقدّم إن وجدت
-        const speakerWithImg = items.find(i => i.speakerImage);
-        const avatarEl = document.getElementById('speaker-avatar-circle');
-        if (speakerWithImg && speakerWithImg.speakerImage && avatarEl) {
-            const resolvedImg = resolveImageUrl(speakerWithImg.speakerImage, 'speaker');
-            avatarEl.innerHTML = `<img src="${resolvedImg}" alt="${escapeHtml(name)}" style="width: 100%; height: 100%; border-radius: 50%; object-fit: cover;" onerror="this.outerHTML='🎙️'">`;
+        const speakerWithImg = items.find(i => i.speakerPhoto || i.speakerImage);
+        const avatarEl = document.getElementById('speaker-avatar-circle') || document.querySelector('.speaker-avatar-circle');
+        if (speakerWithImg && (speakerWithImg.speakerPhoto || speakerWithImg.speakerImage) && avatarEl) {
+            const resolvedImg = resolveSpeakerPhotoUrl(speakerWithImg.speakerPhoto || speakerWithImg.speakerImage);
+            avatarEl.innerHTML = `<img src="${resolvedImg}" alt="${escapeHtml(name)}" referrerpolicy="no-referrer" style="width: 100%; height: 100%; border-radius: 50%; object-fit: cover;" onerror="this.outerHTML='🎙️'">`;
         }
         const speakerWithBio = items.find(i => i.speakerBio);
         if (speakerWithBio && speakerWithBio.speakerBio) {
@@ -64,30 +64,23 @@ async function loadSpeakerItems(name) {
             const dateStr = formatArabicDate(item.uploadDate);
             const description = item.description || 'تفريغ محرَّر ومدقق كلمةً بكلمة على الأصل ومعد للمطالعة والتحميل.';
             
-            const coverUrl = resolveItemCover(item);
-
             const rawHtml = item.htmlUrl || item.htmlFile || (item.type === 'html' ? item.filename : null);
             const rawPdf = item.pdfUrl || item.pdfFile || (item.type === 'pdf' ? item.filename : null);
             const isHtmlPdf = Boolean(rawHtml && ((rawPdf && rawHtml.trim() === rawPdf.trim()) || rawHtml.toLowerCase().includes('.pdf')));
             const hasHtml = isHtmlPdf ? null : rawHtml;
             const hasPdf = rawPdf || (isHtmlPdf ? rawHtml : null);
 
-            const openHtmlTarget = hasHtml ? getMaterialFileUrl(hasHtml, 'html', true) : `item.html?id=${item.id}`;
-            const openPdfTarget = hasPdf ? getMaterialFileUrl(hasPdf, 'preview') : null;
+            const openHtmlTarget = hasHtml ? `reader.html?id=${item.id}` : `item.html?id=${item.id}`;
+            const openPdfTarget = hasPdf ? `pdf-reader.html?id=${item.id}` : null;
             const isSaved = isItemSaved(item.id);
 
             card.innerHTML = `
-                <div class="item-card-cover-wrap">
-                    <a href="item.html?id=${item.id}" style="display: block; width: 100%; height: 100%;">
-                        <img src="${coverUrl}" alt="${escapeHtml(item.title)}" class="item-card-cover" loading="lazy" onerror="this.src='assets/default-cover.svg'">
-                    </a>
-                    <span class="item-card-cover-status">✓ ${escapeHtml(status)}</span>
-                    <span class="item-card-cover-badge">📁 ${escapeHtml(category)}</span>
-                </div>
+                ${renderItemCardCoverHtml(item, category, status)}
                 <div class="item-card-top">
                     <div class="item-meta-row">
                         <span class="badge-tag">🔖 ${escapeHtml(type)}</span>
                         <span class="badge-tag">📅 ${dateStr}</span>
+                        <span class="badge-tag" title="عدد القراءات">👁️ ${toArabicNumerals(item.readCount || 0)} قراءة</span>
                     </div>
                     <h3 class="item-title">
                         <a href="item.html?id=${item.id}" style="color: inherit;">${escapeHtml(item.title)}</a>
@@ -106,15 +99,25 @@ async function loadSpeakerItems(name) {
                         </a>
                     `}
                     ${hasPdf ? `
-                        <a href="${openPdfTarget}" class="btn-item btn-item-pdf">
+                        <a href="${openPdfTarget}" class="btn-item btn-item-pdf" onclick="event.stopPropagation();">
                             📕 PDF
                         </a>
                     ` : ''}
                 </div>
-                <div style="margin-top: 10px; text-align: left;">
-                    <button class="btn-fav-toggle" onclick="toggleSaveItem('${item.id}', '${escapeHtml(item.title)}', this)">
+                <div class="item-card-footer-actions">
+                    <button type="button" class="btn-fav-toggle" onclick="event.stopPropagation(); toggleSaveItem('${item.id}', '${escapeHtml(item.title)}', this)">
                         ${isSaved ? '⭐ محفوظة في مكتبتي' : '🤍 حفظ في مكتبتي'}
                     </button>
+                    <div class="item-card-quick-tools">
+                        ${hasPdf ? `
+                            <a href="${getMaterialFileUrl(hasPdf, 'download')}" download target="_blank" rel="noopener noreferrer" class="btn-card-action" title="تحميل ملف PDF" onclick="event.stopPropagation();">
+                                📕 تحميل PDF
+                            </a>
+                        ` : ''}
+                        <button type="button" class="btn-card-action" title="مشاركة رابط المادة" onclick="shareMaterialCard(event, '${item.id}', '${escapeHtml(item.title)}')">
+                            🔗 مشاركة
+                        </button>
+                    </div>
                 </div>
             `;
 

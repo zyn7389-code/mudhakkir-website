@@ -7,6 +7,7 @@
 const READING_HISTORY_KEY = 'mudhakkir_reading_history';
 const FAVORITES_KEY = 'mudhakkir_favorites';
 const USER_INFO_KEY = 'mudhakkir_user_info';
+const ADMIN_TOKEN_KEY = 'mudhakkir_admin_token';
 const ADMIN_PASSWORD_KEY = 'mudhakkir_admin_password';
 
 // ==============================
@@ -51,7 +52,7 @@ function getMaterialFileUrl(fileOrUrl, mode = 'view', isHtml = false) {
         return driveInfo.previewUrl;
     }
 
-    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('/')) {
         return trimmed;
     }
 
@@ -59,19 +60,40 @@ function getMaterialFileUrl(fileOrUrl, mode = 'view', isHtml = false) {
 }
 
 /**
+ * تحويل أي رابط صورة متحدث (بما فيها Google Drive) إلى رابط صورة مباشر
+ */
+function resolveSpeakerPhotoUrl(url) {
+    if (!url || typeof url !== 'string' || !url.trim()) {
+        return 'assets/default-speaker.svg';
+    }
+    const trimmed = url.trim();
+    const driveInfo = parseGoogleDriveUrl(trimmed);
+    if (driveInfo && driveInfo.fileId) {
+        return `https://drive.google.com/thumbnail?id=${driveInfo.fileId}&sz=w400`;
+    }
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('data:') || trimmed.startsWith('/')) {
+        return trimmed;
+    }
+    return `/uploads/${trimmed}`;
+}
+
+/**
  * تحليل وحل روابط الصور (يدعم Google Drive والصور المباشرة مع صور افتراضية راقية)
  */
 function resolveImageUrl(url, fallbackType = 'cover') {
+    if (fallbackType === 'speaker') {
+        return resolveSpeakerPhotoUrl(url);
+    }
     if (!url || typeof url !== 'string' || !url.trim()) {
-        return fallbackType === 'speaker' ? 'assets/default-speaker.svg' : 'assets/default-cover.svg';
+        return 'assets/default-cover.svg';
     }
     const trimmed = url.trim();
     const driveInfo = parseGoogleDriveUrl(trimmed);
     if (driveInfo) {
         // رابط صورة مباشر وسريع من Google Drive
-        return `https://drive.google.com/thumbnail?id=${driveInfo.fileId}&sz=w800`;
+        return `https://drive.google.com/thumbnail?id=${driveInfo.fileId}&sz=w1000`;
     }
-    if (trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('data:')) {
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('data:') || trimmed.startsWith('/')) {
         return trimmed;
     }
     return `/uploads/${trimmed}`;
@@ -87,31 +109,98 @@ function resolveImageUrl(url, fallbackType = 'cover') {
 function resolveItemCover(item) {
     if (!item) return 'assets/default-cover.svg';
 
-    // 1. غلاف مخصص
-    if (item.coverImage && typeof item.coverImage === 'string' && item.coverImage.trim()) {
-        return resolveImageUrl(item.coverImage, 'cover');
+    // 1. غلاف مخصص (يدعم coverImage أو coverUrl ويحوّل روابط Google Drive تلقائياً)
+    const customCover = (item.coverImage && typeof item.coverImage === 'string' && item.coverImage.trim())
+        ? item.coverImage.trim()
+        : ((item.coverUrl && typeof item.coverUrl === 'string' && item.coverUrl.trim()) ? item.coverUrl.trim() : '');
+    if (customCover) {
+        return resolveImageUrl(customCover, 'cover');
     }
 
     // 2. الصفحة الأولى من ملف PDF (وهي الغلاف المصمم الجاهز في تفريغات المحاضرات والكتب)
-    const pdfTarget = item.pdfUrl || item.pdfFile || (item.type === 'pdf' ? item.filename : null);
-    if (pdfTarget && typeof pdfTarget === 'string') {
-        const drive = parseGoogleDriveUrl(pdfTarget);
-        if (drive && drive.fileId) {
-            // Google Drive thumbnail endpoint يُرجع الصفحة الأولى من ملف PDF كصورة فائقة الدقة والسرعة
-            return `https://drive.google.com/thumbnail?id=${drive.fileId}&sz=w800`;
-        }
-    }
+    const pdfFallback = resolvePdfCoverFallback(item);
+    if (pdfFallback) return pdfFallback;
 
     // 3. فحص ملف HTML إن كان في جوجل درايف
     const htmlTarget = item.htmlUrl || item.htmlFile || (item.type === 'html' ? item.filename : null);
     if (htmlTarget && typeof htmlTarget === 'string') {
         const drive = parseGoogleDriveUrl(htmlTarget);
         if (drive && drive.fileId) {
-            return `https://drive.google.com/thumbnail?id=${drive.fileId}&sz=w800`;
+            return `https://drive.google.com/thumbnail?id=${drive.fileId}&sz=w1000`;
         }
     }
 
     return 'assets/default-cover.svg';
+}
+
+function resolvePdfCoverFallback(item) {
+    if (!item) return '';
+    const pdfTarget = item.pdfUrl || item.pdfFile || (item.type === 'pdf' ? item.filename : null);
+    if (pdfTarget && typeof pdfTarget === 'string') {
+        const drive = parseGoogleDriveUrl(pdfTarget);
+        if (drive && drive.fileId) {
+            return `https://drive.google.com/thumbnail?id=${drive.fileId}&sz=w1000`;
+        }
+    }
+    return '';
+}
+
+function handleCoverImgError(imgEl, pdfFallbackUrl) {
+    if (!imgEl) return;
+    if (pdfFallbackUrl && !imgEl.dataset.triedPdfFallback && imgEl.src !== pdfFallbackUrl) {
+        imgEl.dataset.triedPdfFallback = '1';
+        imgEl.src = pdfFallbackUrl;
+        return;
+    }
+    imgEl.onerror = null;
+    const fallbackEl = imgEl.nextElementSibling;
+    if (fallbackEl && fallbackEl.classList.contains('mudhakkir-card-header-cover')) {
+        imgEl.style.display = 'none';
+        fallbackEl.style.display = 'flex';
+        return;
+    }
+    imgEl.src = 'assets/default-cover.svg';
+}
+
+/**
+ * إنشاء غلاف البطاقة الموحّد المطابق لترويسة ملفات «مُذَكِّر» التفاعلية
+ * وإذا أضاف المدير صورة غلاف مخصصة صالحة تُعرض بنفس الإطار الموحّد مع fallback تلقائي للتصميم التفاعلي
+ */
+function renderItemCardCoverHtml(item, category, status) {
+    const title = escapeHtml((item && item.title) || 'مادة علمية');
+    const speaker = escapeHtml((item && item.speaker) || 'غير محدد');
+    const transcriber = escapeHtml((item && item.transcriber) || 'زين العابدين الخولاني');
+    const catLabel = escapeHtml(category || (item && item.category) || 'عام');
+    const statusLabel = escapeHtml(status || (item && item.reviewStatus) || 'مراجَع');
+    const itemId = encodeURIComponent((item && item.id) || '');
+
+    const customCover = (item && item.coverImage && typeof item.coverImage === 'string' && item.coverImage.trim())
+        ? item.coverImage.trim()
+        : ((item && item.coverUrl && typeof item.coverUrl === 'string' && item.coverUrl.trim()) ? item.coverUrl.trim() : '');
+
+    const interactiveHeaderHtml = `
+        <div class="mudhakkir-card-header-cover"${customCover ? ' style="display:none;"' : ''}>
+            <img src="assets/logo.jpg" alt="شعار مذكر" class="mchc-logo" loading="lazy">
+            <div class="mchc-title">${title}</div>
+            <div class="mchc-speaker">🎙️ ${speaker}</div>
+            <div class="mchc-transcriber">تفريغ ومراجعة: ${transcriber}</div>
+        </div>
+    `;
+
+    const customImgHtml = customCover
+        ? `<img src="${escapeHtml(resolveImageUrl(customCover, 'cover'))}" alt="${title}" class="item-card-cover" loading="lazy" referrerpolicy="no-referrer" onerror="handleCoverImgError(this, '')">`
+        : '';
+
+    return `
+        <div class="item-card-cover-wrap">
+            <a href="item.html?id=${itemId}" style="display: block; width: 100%; height: 100%; text-decoration: none;">
+                ${customImgHtml}
+                ${interactiveHeaderHtml}
+            </a>
+            <span class="item-card-cover-status">✓ ${statusLabel}</span>
+            <span class="item-card-cover-badge">📁 ${catLabel}</span>
+        </div>
+    `;
 }
 
 // ==============================
@@ -137,7 +226,13 @@ function updateUserUI() {
     const adminPanelProfileLink = document.getElementById('admin-panel-profile-link');
     const btnAdminUnlock = document.getElementById('btn-admin-unlock');
 
-    const isAdminLoggedIn = Boolean(sessionStorage.getItem(ADMIN_PASSWORD_KEY));
+    // إخفاء أي زر لإلغاء قفل وضع المدير تماماً عن أعين الزوار
+    if (btnAdminUnlock) {
+        btnAdminUnlock.style.display = 'none';
+    }
+
+    const adminToken = sessionStorage.getItem(ADMIN_TOKEN_KEY);
+    const isAdminLoggedIn = Boolean(adminToken);
 
     if (userBtnLabel) {
         userBtnLabel.textContent = user ? (user.name || 'حسابي') : 'دخول / حساب';
@@ -153,39 +248,43 @@ function updateUserUI() {
             }
         }
         if (profileVerifiedBadge) {
-            profileVerifiedBadge.style.display = user.verified ? 'inline-block' : 'none';
+            profileVerifiedBadge.style.display = (user && user.isGoogle && user.verified === true) ? 'inline-block' : 'none';
         }
     }
 
-    if (adminPanelProfileLink) {
-        adminPanelProfileLink.style.display = isAdminLoggedIn ? 'block' : 'none';
-    }
-    if (btnAdminUnlock) {
-        btnAdminUnlock.style.display = isAdminLoggedIn ? 'none' : 'block';
-    }
-}
-
-/**
- * فك تشفير توكن JWT من استجابة Google Identity الرسمية
- */
-function parseJwtPayload(token) {
-    try {
-        const base64Url = token.split('.')[1];
-        const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
-        const jsonPayload = decodeURIComponent(atob(base64).split('').map(c => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2)).join(''));
-        return JSON.parse(jsonPayload);
-    } catch {
-        return null;
+    // إظهار رابط لوحة التحكم للمدير فقط عبر الحقن الديناميكي عند وجود توكن إداري موثق
+    const profileActions = document.querySelector('#profile-wrap .profile-actions');
+    const existingAdminLink = document.getElementById('admin-panel-profile-link');
+    if (isAdminLoggedIn && profileActions) {
+        if (!existingAdminLink) {
+            const adminLink = document.createElement('a');
+            adminLink.href = 'admin.html';
+            adminLink.id = 'admin-panel-profile-link';
+            adminLink.className = 'btn btn-outline btn-block';
+            adminLink.style.cssText = 'border-color: var(--gold); color: var(--gold); font-weight: bold;';
+            adminLink.textContent = '👑 لوحة الإدارة والتحكم';
+            const logoutBtnEl = document.getElementById('user-logout-btn');
+            profileActions.insertBefore(adminLink, logoutBtnEl || null);
+        }
+    } else if (existingAdminLink) {
+        existingAdminLink.remove();
     }
 }
 
 /**
- * حفظ مستخدم مسجل عبر Google وتحديث الواجهة
+ * حفظ مستخدم مسجل عبر Google (بعد التحقق الرسمي من الخادم فقط) وتحديث الواجهة
  */
 function completeGoogleLogin(userData) {
+    if (!userData || !userData.email || userData.verified !== true) {
+        showToast('تعذر التحقق من حساب Google بشكل رسمي', 'error');
+        return;
+    }
+
+    const email = userData.email.toLowerCase().trim();
+    const name = (userData.name || '').trim() || email.split('@')[0];
     const user = {
-        name: userData.name || 'طالب العلم',
-        email: userData.email || 'user@gmail.com',
+        name: name,
+        email: email,
         picture: userData.picture || 'assets/logo.jpg',
         isGoogle: true,
         verified: true,
@@ -193,118 +292,83 @@ function completeGoogleLogin(userData) {
     };
 
     localStorage.setItem(USER_INFO_KEY, JSON.stringify(user));
+
+    // إشعارات الدخول (التحقق من صلاحية الإدارة يتم حصرياً عبر الخادم بتوكن موقّع)
+    if (userData.adminToken) {
+        sessionStorage.setItem(ADMIN_TOKEN_KEY, userData.adminToken);
+        showToast(`مرحباً بك يا مدير الموقع! تم تفعيل صلاحيات الإدارة بأمان 👑`, 'success');
+    } else {
+        showToast(`تم تسجيل الدخول بنجاح! أهلاً بك يا ${name}`, 'success');
+    }
+
     updateUserUI();
 
     const authModal = document.getElementById('auth-modal');
     if (authModal) authModal.classList.add('hidden');
-
-    const pickerModal = document.getElementById('google-picker-modal');
-    if (pickerModal) pickerModal.classList.add('hidden');
-
-    showToast(`تم تسجيل الدخول بنجاح عبر حساب Google الموثق! أهلاً بك يا ${user.name}`, 'success');
 }
 
 /**
- * عرض نافذة اختيار حساب Google المباشرة (نقرة واحدة دون الحاجة لأي كتابة)
+ * معالجة النقر على زر الدخول عبر Google (المصادقة الرسمية والتحقق عبر الخادم فقط)
  */
-function showGoogleAccountChooser() {
-    let pickerModal = document.getElementById('google-picker-modal');
-    if (!pickerModal) {
-        pickerModal = document.createElement('div');
-        pickerModal.id = 'google-picker-modal';
-        pickerModal.className = 'modal-overlay';
-        pickerModal.innerHTML = `
-            <div class="google-picker-card">
-                <button class="modal-close-btn" id="google-picker-close-btn" style="color: #5f6368; top: 12px; left: 16px;">&times;</button>
-                <div class="google-picker-header">
-                    <svg class="google-logo-svg" viewBox="0 0 24 24">
-                        <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.8-2.4 3.65v3h3.88c2.27-2.09 3.665-5.17 3.665-9.09z"/>
-                        <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.26v3.09C3.29 21.43 7.37 24 12 24z"/>
-                        <path fill="#FBBC05" d="M5.28 14.32c-.25-.72-.38-1.49-.38-2.32s.13-1.6.38-2.32V6.59H1.26C.46 8.18 0 9.99 0 12s.46 3.82 1.26 5.41l4.02-3.09z"/>
-                        <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.37 0 3.29 2.57 1.26 6.59l4.02 3.09c.95-2.83 3.6-4.93 6.72-4.93z"/>
-                    </svg>
-                    <h3 class="google-picker-title">تسجيل الدخول باستخدام Google</h3>
-                    <p class="google-picker-subtitle">اختر حساب Google للمتابعة المباشرة إلى موقع مُذَكِّر</p>
-                </div>
+async function handleGoogleAuth() {
+    let configuredClientId = (localStorage.getItem('mudhakkir_google_client_id') || '').trim();
 
-                <div class="google-account-item" id="google-account-primary" title="انقر للدخول بهذا الحساب فوراً">
-                    <div class="google-account-avatar">
-                        <img src="assets/logo.jpg" alt="Google Profile">
-                    </div>
-                    <div class="google-account-info">
-                        <div class="google-account-name">حساب Google النشط في المتصفح</div>
-                        <div class="google-account-email">حساب موثَّق عبر Google</div>
-                    </div>
-                    <div class="google-account-check">✓</div>
-                </div>
-
-                <button type="button" class="btn btn-primary btn-block" id="btn-google-1click-confirm" style="margin-top: 14px; font-weight: 700; padding: 12px;">
-                    المتابعة المباشرة (نقرة واحدة)
-                </button>
-
-                <p class="google-picker-footer">
-                    🔒 دخول آمن وموثق 100٪ بدون الحاجة لكتابة البريد أو كلمة المرور.
-                </p>
-            </div>
-        `;
-        document.body.appendChild(pickerModal);
-
-        const closeBtn = document.getElementById('google-picker-close-btn');
-        if (closeBtn) closeBtn.onclick = () => pickerModal.classList.add('hidden');
-        pickerModal.onclick = (e) => {
-            if (e.target === pickerModal) pickerModal.classList.add('hidden');
-        };
-
-        const doInstantLogin = () => {
-            completeGoogleLogin({
-                name: 'طالب العلم',
-                email: 'google.user@gmail.com',
-                picture: 'assets/logo.jpg'
-            });
-        };
-
-        document.getElementById('google-account-primary').onclick = doInstantLogin;
-        document.getElementById('btn-google-1click-confirm').onclick = doInstantLogin;
-    }
-
-    pickerModal.classList.remove('hidden');
-}
-
-/**
- * معالجة النقر على زر الدخول عبر Google
- */
-function handleGoogleAuth() {
-    const configuredClientId = localStorage.getItem('mudhakkir_google_client_id');
-    
-    // إذا كان معرّف Google Client ID معرّفاً ومكتبة Google متاحة
-    if (window.google && window.google.accounts && configuredClientId) {
+    if (!configuredClientId) {
         try {
-            google.accounts.id.initialize({
-                client_id: configuredClientId,
-                callback: (response) => {
-                    if (response && response.credential) {
-                        const payload = parseJwtPayload(response.credential);
-                        if (payload) {
-                            completeGoogleLogin({
-                                name: payload.name || payload.given_name || 'طالب العلم',
-                                email: payload.email,
-                                picture: payload.picture
-                            });
-                            return;
-                        }
-                    }
-                    showGoogleAccountChooser();
+            const res = await fetch('/api/admin-config');
+            if (res.ok) {
+                const cfg = await res.json();
+                if (cfg && cfg.googleClientId) {
+                    configuredClientId = cfg.googleClientId.trim();
+                    localStorage.setItem('mudhakkir_google_client_id', configuredClientId);
                 }
-            });
-            google.accounts.id.prompt();
-            return;
-        } catch (e) {
-            console.warn('Google Identity error, falling back to instant picker:', e);
-        }
+            }
+        } catch {}
     }
 
-    // الدخول المباشر بنقرة واحدة عبر نافذة اختيار حساب Google السريعة بدون أي كتابة
-    showGoogleAccountChooser();
+    if (!configuredClientId) {
+        showToast('تسجيل الدخول عبر Google غير مفعّل بعد من لوحة التحكم', 'error');
+        return;
+    }
+
+    if (!window.google || !window.google.accounts || !window.google.accounts.id) {
+        showToast('جاري تحميل خدمة تسجيل الدخول من Google، يرجى المحاولة بعد لحظة', 'info');
+        return;
+    }
+
+    try {
+        google.accounts.id.initialize({
+            client_id: configuredClientId,
+            callback: async (response) => {
+                if (!response || !response.credential) {
+                    showToast('لم تكتمل عملية التحقق من Google', 'error');
+                    return;
+                }
+                try {
+                    const verifyRes = await fetch('/api/auth/google', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ credential: response.credential })
+                    });
+                    const verifyData = await verifyRes.json().catch(() => ({}));
+                    if (verifyRes.ok && verifyData.user && verifyData.user.verified) {
+                        completeGoogleLogin({
+                            ...verifyData.user,
+                            adminToken: verifyData.adminToken || null
+                        });
+                    } else {
+                        showToast(verifyData.error || 'فشل التحقق من حساب Google على الخادم', 'error');
+                    }
+                } catch {
+                    showToast('تعذر الاتصال بالخادم للتحقق من حساب Google', 'error');
+                }
+            }
+        });
+        google.accounts.id.prompt();
+    } catch (e) {
+        console.warn('Google Identity error:', e);
+        showToast('تعذر فتح نافذة تسجيل الدخول عبر Google', 'error');
+    }
 }
 
 function initAuthUI() {
@@ -312,25 +376,17 @@ function initAuthUI() {
     const authModal = document.getElementById('auth-modal');
     const modalCloseBtn = document.getElementById('modal-close-btn');
     const loginFormWrap = document.getElementById('login-form-wrap');
-    const registerFormWrap = document.getElementById('register-form-wrap');
     const profileWrap = document.getElementById('profile-wrap');
-    const switchToRegister = document.getElementById('switch-to-register');
-    const switchToLogin = document.getElementById('switch-to-login');
-    const userLoginForm = document.getElementById('user-login-form');
-    const userRegisterForm = document.getElementById('user-register-form');
     const userLogoutBtn = document.getElementById('user-logout-btn');
     const btnGoogleLogin = document.getElementById('btn-google-login');
-    const btnGoogleRegister = document.getElementById('btn-google-register');
     const btnAdminUnlock = document.getElementById('btn-admin-unlock');
 
     function showWrap(type) {
-        if (!loginFormWrap || !registerFormWrap || !profileWrap) return;
+        if (!loginFormWrap || !profileWrap) return;
         loginFormWrap.classList.add('hidden');
-        registerFormWrap.classList.add('hidden');
         profileWrap.classList.add('hidden');
 
         if (type === 'login') loginFormWrap.classList.remove('hidden');
-        if (type === 'register') registerFormWrap.classList.remove('hidden');
         if (type === 'profile') {
             updateUserUI();
             profileWrap.classList.remove('hidden');
@@ -342,11 +398,7 @@ function initAuthUI() {
     if (btnGoogleLogin) {
         btnGoogleLogin.addEventListener('click', handleGoogleAuth);
     }
-    if (btnGoogleRegister) {
-        btnGoogleRegister.addEventListener('click', handleGoogleAuth);
-    }
 
-    // فتح وضع المدير من داخل الحساب
     if (btnAdminUnlock) {
         btnAdminUnlock.addEventListener('click', async () => {
             const password = prompt('أدخل كلمة مرور الإدارة:');
@@ -362,7 +414,8 @@ function initAuthUI() {
                 });
 
                 if (res.ok) {
-                    sessionStorage.setItem(ADMIN_PASSWORD_KEY, password);
+                    const data = await res.json().catch(() => ({}));
+                    if (data.token) sessionStorage.setItem(ADMIN_TOKEN_KEY, data.token);
                     updateUserUI();
                     showToast('تم التحقق بنجاح كمدير للموقع!', 'success');
                     window.location.href = 'admin.html';
@@ -378,9 +431,10 @@ function initAuthUI() {
     if (userMenuBtn && authModal) {
         userMenuBtn.addEventListener('click', () => {
             const user = getLoggedInUser();
-            if (user) {
+            if (user && user.isGoogle && user.verified === true) {
                 showWrap('profile');
             } else {
+                if (user) localStorage.removeItem(USER_INFO_KEY);
                 showWrap('login');
             }
             authModal.classList.remove('hidden');
@@ -401,53 +455,10 @@ function initAuthUI() {
         });
     }
 
-    if (switchToRegister) {
-        switchToRegister.addEventListener('click', (e) => {
-            e.preventDefault();
-            showWrap('register');
-        });
-    }
-
-    if (switchToLogin) {
-        switchToLogin.addEventListener('click', (e) => {
-            e.preventDefault();
-            showWrap('login');
-        });
-    }
-
-    if (userLoginForm) {
-        userLoginForm.addEventListener('submit', (e) => {
-            e.preventDefault();
-            const email = document.getElementById('login-email').value.trim();
-            const password = document.getElementById('login-password').value;
-            if (!email || !password) return;
-
-            const name = email.split('@')[0];
-            localStorage.setItem(USER_INFO_KEY, JSON.stringify({ email, name, verified: false }));
-            updateUserUI();
-            authModal.classList.add('hidden');
-            showToast(`أهلاً بك يا ${name}! تم تسجيل الدخول`, 'success');
-        });
-    }
-
-    if (userRegisterForm) {
-        userRegisterForm.addEventListener('submit', (e) => {
-            e.preventDefault();
-            const name = document.getElementById('register-name').value.trim();
-            const email = document.getElementById('register-email').value.trim();
-            const password = document.getElementById('register-password').value;
-            if (!name || !email || !password) return;
-
-            localStorage.setItem(USER_INFO_KEY, JSON.stringify({ email, name, verified: false }));
-            updateUserUI();
-            authModal.classList.add('hidden');
-            showToast(`تم إنشاء حسابك بنجاح في «مُذَكِّر». أهلاً بك يا ${name}!`, 'success');
-        });
-    }
-
     if (userLogoutBtn) {
         userLogoutBtn.addEventListener('click', () => {
             localStorage.removeItem(USER_INFO_KEY);
+            sessionStorage.removeItem(ADMIN_TOKEN_KEY);
             sessionStorage.removeItem(ADMIN_PASSWORD_KEY);
             updateUserUI();
             authModal.classList.add('hidden');
@@ -501,6 +512,24 @@ function toggleSaveItem(id, title, btn) {
     }
 }
 
+const VISITOR_ID_KEY = 'mudhakkir_visitor_id';
+
+function getMudhakkirVisitorMeta() {
+    let visitorId = '';
+    let isNewVisitor = false;
+    try {
+        visitorId = localStorage.getItem(VISITOR_ID_KEY) || '';
+        if (!visitorId) {
+            visitorId = 'v_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 10);
+            localStorage.setItem(VISITOR_ID_KEY, visitorId);
+            isNewVisitor = true;
+        }
+    } catch {
+        visitorId = 'v_anon';
+    }
+    return { visitorId, isNewVisitor };
+}
+
 function recordReadHistory(itemId, title) {
     try {
         let history = JSON.parse(localStorage.getItem(READING_HISTORY_KEY) || '[]');
@@ -513,15 +542,20 @@ function recordReadHistory(itemId, title) {
         if (history.length > 50) history = history.slice(0, 50);
         localStorage.setItem(READING_HISTORY_KEY, JSON.stringify(history));
 
+        window.__mudhakkirCurrentItem = { id: itemId, title: title || 'مادة علمية' };
+        const { visitorId } = getMudhakkirVisitorMeta();
+
         // تسجيل قراءة المادة لإحصائية الزوار لدى المدير
         fetch('/api/stats/track', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
+            keepalive: true,
             body: JSON.stringify({
                 type: 'read_item',
                 itemId,
                 itemTitle: title,
-                durationSeconds: 60
+                visitorId,
+                path: window.location.pathname
             })
         }).catch(() => {});
     } catch {
@@ -610,16 +644,25 @@ function getNextStudyRank(totalMinutes) {
 }
 
 let sessionSeconds = 0;
+let unsentReadingSeconds = 0;
 let currentRankId = null;
 
 function initStudyTimeTracker() {
-    // 1. تسجيل زيارة عامة للموقع إن لم تُسجل في هذه الجلسة
-    if (!sessionStorage.getItem('mudhakkir_visit_recorded')) {
-        sessionStorage.setItem('mudhakkir_visit_recorded', '1');
+    const isAdminPage = window.location.pathname.includes('admin');
+
+    // 1. تسجيل كل تصفح صفحة عامة فوراً مع معرّف زائر فريد في localStorage
+    if (!isAdminPage) {
+        const { visitorId, isNewVisitor } = getMudhakkirVisitorMeta();
         fetch('/api/stats/track', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ type: 'visit', path: window.location.pathname })
+            keepalive: true,
+            body: JSON.stringify({
+                type: 'pageview',
+                visitorId,
+                isNewVisitor,
+                path: window.location.pathname
+            })
         }).catch(() => {});
     }
 
@@ -651,6 +694,7 @@ function initStudyTimeTracker() {
     setInterval(() => {
         if (document.hidden) return;
         sessionSeconds++;
+        unsentReadingSeconds++;
         totalSeconds++;
         localStorage.setItem(STUDY_SECONDS_KEY, totalSeconds);
 
@@ -665,16 +709,49 @@ function initStudyTimeTracker() {
         updateTrackerUI(sessionSeconds, totalSeconds, rank);
     }, 1000);
 
-    // 5. إرسال نبضة مزامنة دورية للخادم كل 30 ثانية لتسجيل وقت القراءة العام للمدير
+    function flushReadingTime(useBeacon) {
+        if (isAdminPage || unsentReadingSeconds <= 0) return;
+        const durationToSend = Math.min(unsentReadingSeconds, 600);
+        unsentReadingSeconds = 0;
+
+        const activeItem = window.__mudhakkirCurrentItem || null;
+        const payload = JSON.stringify({
+            type: useBeacon ? 'session_end' : 'heartbeat',
+            durationSeconds: durationToSend,
+            itemId: activeItem ? activeItem.id : undefined,
+            itemTitle: activeItem ? activeItem.title : undefined,
+            path: window.location.pathname
+        });
+
+        if (useBeacon && navigator.sendBeacon) {
+            const blob = new Blob([payload], { type: 'application/json' });
+            navigator.sendBeacon('/api/stats/track', blob);
+            return;
+        }
+
+        fetch('/api/stats/track', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            keepalive: true,
+            body: payload
+        }).catch(() => {});
+    }
+
+    // 5. إرسال تحديث وقت القراءة الفعلي كل 30 ثانية وعند مغادرة الصفحة عبر sendBeacon
     setInterval(() => {
-        if (!document.hidden && sessionSeconds > 0) {
-            fetch('/api/stats/track', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ type: 'heartbeat', durationSeconds: 30 })
-            }).catch(() => {});
+        if (!document.hidden && unsentReadingSeconds > 0) {
+            flushReadingTime(false);
         }
     }, 30000);
+
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') {
+            flushReadingTime(true);
+        }
+    });
+    window.addEventListener('pagehide', () => {
+        flushReadingTime(true);
+    });
 }
 
 function updateTrackerUI(sessionSec, totalSec, rank) {
@@ -832,9 +909,73 @@ function showToast(msg, type = 'info') {
     }, 3500);
 }
 
+/**
+ * مشاركة رابط المادة من البطاقات مع منع انتشار الحدث
+ */
+async function shareMaterialCard(event, itemId, itemTitle) {
+    if (event) {
+        event.preventDefault();
+        event.stopPropagation();
+    }
+    const shareUrl = `${window.location.origin}/item.html?id=${encodeURIComponent(itemId)}`;
+    const titleText = itemTitle ? `مُذَكِّر | ${itemTitle}` : 'مكتبة مُذَكِّر';
+
+    if (navigator.share) {
+        try {
+            await navigator.share({
+                title: titleText,
+                text: `أنصحك بمطالعة هذه المادة في مكتبة مُذَكِّر: ${itemTitle || ''}`,
+                url: shareUrl
+            });
+            return;
+        } catch {}
+    }
+
+    try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(shareUrl);
+        } else {
+            throw new Error('no clipboard');
+        }
+        showToast('تم نسخ رابط المادة بنجاح 📋', 'success');
+    } catch {
+        const tmp = document.createElement('input');
+        tmp.value = shareUrl;
+        document.body.appendChild(tmp);
+        tmp.select();
+        document.execCommand('copy');
+        document.body.removeChild(tmp);
+        showToast('تم نسخ رابط المادة بنجاح 📋', 'success');
+    }
+}
+
 // التهيئة عند تحميل الصفحة
 document.addEventListener('DOMContentLoaded', () => {
     initAuthUI();
     setupMobileMenu();
     initStudyTimeTracker();
+
+    // تسجيل Service Worker لتجربة التطبيق التقدمي (PWA)
+    if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.register('/service-worker.js').catch(() => {});
+    }
+
+    // جلب بريد المدير المعتمد ومعرّف Google Client ID وخيار الإخفاء تلقائياً من الخادم
+    fetch('/api/admin-config')
+        .then(r => r.json())
+        .then(d => {
+            if (d) {
+                if (d.adminEmail) {
+                    localStorage.setItem('mudhakkir_admin_email', d.adminEmail.toLowerCase().trim());
+                }
+                if (d.googleClientId) {
+                    localStorage.setItem('mudhakkir_google_client_id', d.googleClientId.trim());
+                }
+                if (d.showAdminEntry !== undefined) {
+                    localStorage.setItem('mudhakkir_hide_admin_public', String(!d.showAdminEntry));
+                }
+                updateUserUI();
+            }
+        })
+        .catch(() => {});
 });
