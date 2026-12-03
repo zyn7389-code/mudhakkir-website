@@ -420,6 +420,8 @@ function getMaterialById(id) {
 const REDIS_REST_URL = (process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL || '').replace(/\/+$/, '');
 const REDIS_REST_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN || '';
 const STATS_REDIS_KEY = 'mudhakkir:analytics';
+const COMMENTS_REDIS_KEY = 'mudhakkir:comments';
+const TMP_COMMENTS_FILE = '/tmp/mudhakkir_comments.json';
 
 function hasRedisConfig() {
   return Boolean(REDIS_REST_URL && REDIS_REST_TOKEN);
@@ -516,28 +518,97 @@ async function writeStatsDataAsync(stats) {
   }
 }
 
-/** قراءة بيانات التعليقات */
+/** قراءة بيانات التعليقات محلياً أو من /tmp على Vercel */
 function readCommentsData() {
+  const sourcePath = (IS_VERCEL && fs.existsSync(TMP_COMMENTS_FILE)) ? TMP_COMMENTS_FILE : COMMENTS_FILE;
   try {
-    if (!fs.existsSync(COMMENTS_FILE)) {
+    if (!fs.existsSync(sourcePath)) {
       return {};
     }
-    const raw = fs.readFileSync(COMMENTS_FILE, 'utf-8');
-    return JSON.parse(raw);
+    const raw = fs.readFileSync(sourcePath, 'utf-8');
+    const parsed = JSON.parse(raw);
+    return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
   } catch (err) {
     console.error('Error reading comments:', err);
     return {};
   }
 }
 
-/** كتابة بيانات التعليقات */
+/** كتابة بيانات التعليقات محلياً أو في /tmp على Vercel */
 function writeCommentsData(data) {
+  const safeData = (data && typeof data === 'object' && !Array.isArray(data)) ? data : {};
+  if (IS_VERCEL) {
+    try {
+      fs.writeFileSync(TMP_COMMENTS_FILE, JSON.stringify(safeData, null, 2), 'utf-8');
+      return true;
+    } catch (err) {
+      console.warn('Vercel /tmp comments write error:', err.message);
+      return false;
+    }
+  }
   try {
-    fs.writeFileSync(COMMENTS_FILE, JSON.stringify(data, null, 2), 'utf-8');
+    fs.writeFileSync(COMMENTS_FILE, JSON.stringify(safeData, null, 2), 'utf-8');
     return true;
   } catch (err) {
     console.warn('Comments write error:', err.message);
     return false;
+  }
+}
+
+/** قراءة بيانات التعليقات من Upstash Redis (مع الرجوع للملف المحلي عند عدم تهيئة Redis) */
+async function readCommentsDataAsync() {
+  if (!hasRedisConfig()) {
+    return readCommentsData();
+  }
+  try {
+    const res = await fetch(REDIS_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${REDIS_REST_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(['GET', COMMENTS_REDIS_KEY])
+    });
+    if (!res.ok) {
+      throw new Error(`Redis GET comments failed: ${res.status}`);
+    }
+    const payload = await res.json();
+    if (!payload || payload.result === null || payload.result === undefined) {
+      return readCommentsData();
+    }
+    const parsed = typeof payload.result === 'string' ? JSON.parse(payload.result) : payload.result;
+    return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+  } catch (err) {
+    console.error('Redis read comments error:', err.message);
+    return readCommentsData();
+  }
+}
+
+/** حفظ بيانات التعليقات في Upstash Redis (مع نسخة احتياطية محلية) */
+async function writeCommentsDataAsync(data) {
+  const safeData = (data && typeof data === 'object' && !Array.isArray(data)) ? data : {};
+  if (!hasRedisConfig()) {
+    return writeCommentsData(safeData);
+  }
+  try {
+    const res = await fetch(REDIS_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${REDIS_REST_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(['SET', COMMENTS_REDIS_KEY, JSON.stringify(safeData)])
+    });
+    if (!res.ok) {
+      throw new Error(`Redis SET comments failed: ${res.status}`);
+    }
+    if (!IS_VERCEL) {
+      writeCommentsData(safeData);
+    }
+    return true;
+  } catch (err) {
+    console.error('Redis write comments error:', err.message);
+    return writeCommentsData(safeData);
   }
 }
 
@@ -1012,7 +1083,7 @@ app.get('/api/admin/backup', requireAdmin, async (req, res) => {
 
     const stats = await readStatsDataAsync();
     const adminConfig = readAdminConfig();
-    const comments = readCommentsData();
+    const comments = await readCommentsDataAsync();
     const ghCfg = readGitHubConfig();
 
     const categoriesMap = {};
@@ -1822,12 +1893,15 @@ app.get('/api/render-html/:fileId', async (req, res) => {
  * GET /api/comments/:itemId
  * جلب جميع التعليقات الخاصة بمادة علمية معينة
  */
-app.get('/api/comments/:itemId', (req, res) => {
+app.get('/api/comments/:itemId', async (req, res) => {
   try {
-    const { itemId } = req.params;
-    const commentsData = readCommentsData();
-    const list = commentsData[itemId] || [];
+    const itemId = String(req.params.itemId || '').trim();
+    const commentsData = await readCommentsDataAsync();
+    const list = Array.isArray(commentsData[itemId]) ? commentsData[itemId] : [];
     const sorted = [...list].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
     res.json(sorted);
   } catch (err) {
     res.status(500).json({ error: 'تعذر جلب التعليقات' });
@@ -1857,9 +1931,9 @@ function checkCommentRateLimit(req, res, next) {
  * POST /api/comments/:itemId
  * إضافة تعليق جديد (يتطلب أن يكون المستخدم مسجلاً في الموقع)
  */
-app.post('/api/comments/:itemId', checkCommentRateLimit, (req, res) => {
+app.post('/api/comments/:itemId', checkCommentRateLimit, async (req, res) => {
   try {
-    const { itemId } = req.params;
+    const itemId = String(req.params.itemId || '').trim();
     const material = getMaterialById(itemId);
     if (!material) {
       return res.status(404).json({ error: 'المادة غير موجودة' });
@@ -1908,12 +1982,15 @@ app.post('/api/comments/:itemId', checkCommentRateLimit, (req, res) => {
       createdAt: new Date().toISOString()
     };
 
-    const commentsData = readCommentsData();
-    if (!commentsData[itemId]) {
+    const commentsData = await readCommentsDataAsync();
+    if (!Array.isArray(commentsData[itemId])) {
       commentsData[itemId] = [];
     }
     commentsData[itemId].unshift(newComment);
-    writeCommentsData(commentsData);
+    const saved = await writeCommentsDataAsync(commentsData);
+    if (!saved) {
+      return res.status(500).json({ error: 'تعذر حفظ التعليق في قاعدة البيانات' });
+    }
 
     res.status(201).json({
       success: true,
@@ -1930,11 +2007,12 @@ app.post('/api/comments/:itemId', checkCommentRateLimit, (req, res) => {
  * DELETE /api/comments/:itemId/:commentId
  * حذف تعليق (للمدير)
  */
-app.delete('/api/comments/:itemId/:commentId', requireAdmin, (req, res) => {
+app.delete('/api/comments/:itemId/:commentId', requireAdmin, async (req, res) => {
   try {
-    const { itemId, commentId } = req.params;
-    const commentsData = readCommentsData();
-    if (!commentsData[itemId]) {
+    const itemId = String(req.params.itemId || '').trim();
+    const commentId = String(req.params.commentId || '').trim();
+    const commentsData = await readCommentsDataAsync();
+    if (!Array.isArray(commentsData[itemId])) {
       return res.status(404).json({ error: 'المادة غير موجودة' });
     }
 
@@ -1945,7 +2023,10 @@ app.delete('/api/comments/:itemId/:commentId', requireAdmin, (req, res) => {
       return res.status(404).json({ error: 'التعليق غير موجود' });
     }
 
-    writeCommentsData(commentsData);
+    const saved = await writeCommentsDataAsync(commentsData);
+    if (!saved) {
+      return res.status(500).json({ error: 'تعذر حفظ التعديل بعد حذف التعليق' });
+    }
     res.json({ success: true, message: 'تم حذف التعليق بنجاح' });
   } catch (err) {
     res.status(500).json({ error: 'تعذر حذف التعليق' });

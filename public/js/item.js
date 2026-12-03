@@ -370,14 +370,18 @@ function initComments(itemId) {
     async function loadComments() {
         if (!commentsList) return;
         try {
-            const res = await fetch(`/api/comments/${itemId}`);
-            const comments = await res.json();
+            const res = await fetch(`/api/comments/${encodeURIComponent(itemId)}`, {
+                cache: 'no-store'
+            });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const rawComments = await res.json();
+            const comments = Array.isArray(rawComments) ? rawComments : [];
 
             if (commentsCountBadge) {
                 commentsCountBadge.textContent = toArabicNumerals(comments.length);
             }
 
-            if (!comments || comments.length === 0) {
+            if (comments.length === 0) {
                 commentsList.innerHTML = `
                     <div class="empty-comments" style="text-align: center; padding: 32px 16px; background: rgba(0,0,0,0.15); border-radius: var(--radius); border: 1px dashed var(--border); margin-top: 16px;">
                         <span style="font-size: 2.2rem; display: block; margin-bottom: 6px;">💭</span>
@@ -391,9 +395,12 @@ function initComments(itemId) {
 
             commentsList.innerHTML = comments.map(c => {
                 const dateStr = formatArabicDate(c.createdAt) || 'مؤخراً';
-                const avatarContent = isSafeAvatarUrl(c.userAvatar)
-                    ? `<img src="${escapeHtml(c.userAvatar.trim())}" alt="${escapeHtml(c.userName)}" class="comment-item-avatar-img">`
-                    : `<span>${escapeHtml((c.userName || 'ط')[0].toUpperCase())}</span>`;
+                const safeAuthor = String(c.userName || 'طالب علم').trim() || 'طالب علم';
+                const authorInitial = escapeHtml(safeAuthor[0].toUpperCase());
+                const hasValidAvatar = typeof isSafeAvatarUrl === 'function' && isSafeAvatarUrl(c.userAvatar);
+                const avatarContent = hasValidAvatar
+                    ? `<img src="${escapeHtml(String(c.userAvatar).trim())}" alt="${escapeHtml(safeAuthor)}" class="comment-item-avatar-img">`
+                    : `<span>${authorInitial}</span>`;
 
                 const verifiedBadge = c.isGoogle
                     ? `<span class="comment-verified-pill" title="حساب Google موثق">✓ موثق عبر Google</span>`
@@ -413,7 +420,7 @@ function initComments(itemId) {
                         <div class="comment-item-body">
                             <div class="comment-item-header">
                                 <div class="comment-item-user-info">
-                                    <span class="comment-item-author">${escapeHtml(c.userName)}</span>
+                                    <span class="comment-item-author">${escapeHtml(safeAuthor)}</span>
                                     ${verifiedBadge}
                                 </div>
                                 <div style="display: flex; align-items: center; gap: 8px;">
@@ -428,6 +435,14 @@ function initComments(itemId) {
                     </div>
                 `;
             }).join('');
+
+            commentsList.querySelectorAll('.comment-item-avatar-img').forEach(img => {
+                img.addEventListener('error', () => {
+                    const span = document.createElement('span');
+                    span.textContent = (img.alt && img.alt[0]) ? img.alt[0].toUpperCase() : 'ط';
+                    img.replaceWith(span);
+                });
+            });
 
             commentsList.querySelectorAll('.btn-comment-delete').forEach(btn => {
                 btn.addEventListener('click', () => {

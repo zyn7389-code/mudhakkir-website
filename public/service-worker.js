@@ -4,7 +4,7 @@
  * مع استبعاد مسارات الإدارة وطلبات التعديل تماماً للأمان.
  */
 
-const CACHE_NAME = 'mudhakkir-pwa-v23';
+const CACHE_NAME = 'mudhakkir-pwa-v24';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -54,11 +54,7 @@ function isAdminOrUnsafeRequest(request) {
   const p = url.pathname;
   return (
     p.startsWith('/admin') ||
-    p.startsWith('/api/verify-admin') ||
-    p.startsWith('/api/admin-config') ||
-    p.startsWith('/api/github-') ||
-    p.startsWith('/api/stats/admin') ||
-    p.startsWith('/api/auth/')
+    p.startsWith('/api/')
   );
 }
 
