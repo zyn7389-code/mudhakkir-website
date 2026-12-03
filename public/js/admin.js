@@ -1213,6 +1213,46 @@ function setupExportButton() {
             showToast('جاري تصدير وتحميل files.json كنسخة احتياطية...', 'info');
         });
     }
+
+    const btnAdminBackup = document.getElementById('btn-admin-backup');
+    if (btnAdminBackup) {
+        btnAdminBackup.addEventListener('click', async () => {
+            const origText = btnAdminBackup.textContent;
+            btnAdminBackup.disabled = true;
+            btnAdminBackup.textContent = '⏳ جاري تجهيز النسخة...';
+            try {
+                const res = await fetch('/api/admin/backup', {
+                    method: 'GET',
+                    credentials: 'same-origin',
+                    headers: { ...getAdminAuthHeaders() }
+                });
+                if (!res.ok) {
+                    const errData = await res.json().catch(() => ({}));
+                    throw new Error(errData.error || `تعذر تصدير النسخة الاحتياطية (${res.status})`);
+                }
+                const blob = await res.blob();
+                const cd = res.headers.get('Content-Disposition') || '';
+                const match = cd.match(/filename="?([^";]+)"?/i);
+                const today = new Date().toISOString().slice(0, 10);
+                const filename = (match && match[1]) ? match[1] : `mudhakkir-backup-${today}.json`;
+
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = filename;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                URL.revokeObjectURL(url);
+                showToast('تم تحميل النسخة الاحتياطية بنجاح 💾', 'success');
+            } catch (err) {
+                showToast(err && err.message ? err.message : 'تعذر الاتصال بالخادم لتصدير النسخة الاحتياطية', 'error');
+            } finally {
+                btnAdminBackup.disabled = false;
+                btnAdminBackup.textContent = origText;
+            }
+        });
+    }
 }
 
 // === استخراج الصفحة الأولى من ملف PDF كصورة A4 JPEG (< 150KB) ===

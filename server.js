@@ -832,6 +832,101 @@ app.get('/api/health', (req, res) => {
 });
 
 /**
+ * GET /api/admin/backup
+ * تصدير نسخة احتياطية شاملة ومحمية للمدير بصيغة JSON منسّق
+ */
+app.get('/api/admin/backup', requireAdmin, async (req, res) => {
+  try {
+    let files = readFilesData();
+    const ghCreds = extractGitHubCreds(req);
+
+    // جلب أحدث نسخة من data/files.json من GitHub إن توفرت بيانات الربط
+    if (ghCreds.token && ghCreds.owner && ghCreds.repo) {
+      try {
+        const branchQuery = ghCreds.branch ? `?ref=${encodeURIComponent(ghCreds.branch)}` : '';
+        const ghRes = await fetch(
+          `https://api.github.com/repos/${encodeURIComponent(ghCreds.owner)}/${encodeURIComponent(ghCreds.repo)}/contents/data/files.json${branchQuery}`,
+          {
+            method: 'GET',
+            headers: {
+              'User-Agent': 'Mudhakkir-Website-Backup',
+              'Authorization': `Bearer ${ghCreds.token}`,
+              'Accept': 'application/vnd.github+json',
+            },
+          }
+        );
+        if (ghRes.ok) {
+          const ghData = await ghRes.json().catch(() => null);
+          if (ghData && ghData.content) {
+            const decoded = Buffer.from(ghData.content, 'base64').toString('utf-8');
+            const parsed = JSON.parse(decoded);
+            if (Array.isArray(parsed)) {
+              files = parsed;
+            }
+          }
+        }
+      } catch (e) {
+        console.warn('Backup GitHub fetch fallback:', e.message);
+      }
+    }
+
+    const stats = await readStatsDataAsync();
+    const adminConfig = readAdminConfig();
+    const comments = readCommentsData();
+    const ghCfg = readGitHubConfig();
+
+    const categoriesMap = {};
+    const speakersMap = {};
+    files.forEach((f) => {
+      const cat = (f.category || 'عام').trim();
+      categoriesMap[cat] = (categoriesMap[cat] || 0) + 1;
+      const spk = (f.speaker || '').trim();
+      if (spk) {
+        if (!speakersMap[spk]) {
+          speakersMap[spk] = {
+            name: spk,
+            itemsCount: 0,
+            speakerImage: f.speakerPhoto || f.speakerImage || '',
+            speakerBio: f.speakerBio || '',
+          };
+        }
+        speakersMap[spk].itemsCount += 1;
+      }
+    });
+
+    const today = new Date().toISOString().slice(0, 10);
+    const backupPayload = {
+      app: 'mudhakkir',
+      exportedAt: new Date().toISOString(),
+      totalMaterials: files.length,
+      categories: Object.keys(categoriesMap).map((name) => ({ name, count: categoriesMap[name] })),
+      speakers: Object.values(speakersMap),
+      materials: files,
+      analytics: stats,
+      settings: {
+        adminConfig,
+        github: {
+          configured: Boolean(ghCfg.owner && ghCfg.repo && ghCfg.token),
+          source: ghCfg.source || 'file',
+          owner: ghCfg.owner || '',
+          repo: ghCfg.repo || '',
+          branch: ghCfg.branch || 'main',
+        },
+      },
+      comments,
+    };
+
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="mudhakkir-backup-${today}.json"`);
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(JSON.stringify(backupPayload, null, 2));
+  } catch (err) {
+    console.error('Admin backup error:', err);
+    res.status(500).json({ error: err.message || 'تعذر إنشاء النسخة الاحتياطية' });
+  }
+});
+
+/**
  * GET /api/export-data
  * تصدير ملف files.json للتحميل المباشر
  */
