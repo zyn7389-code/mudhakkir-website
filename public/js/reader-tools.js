@@ -519,7 +519,7 @@
         bindIframeDoc(doc) {
             if (!doc || hasBuiltInQuoteSystem(doc)) return;
             bindDoc(doc);
-            restoreHighlightsInDoc(doc);
+            requestAnimationFrame(() => restoreHighlightsInDoc(doc));
         }
     };
 };

@@ -388,6 +388,7 @@ function readFilesData() {
 /** كتابة بيانات المواد (في الذاكرة و/tmp على Vercel دون إسقاط الطلب، أو محلياً) */
 function writeFilesData(data) {
   memoryFilesCache = Array.isArray(data) ? data : [];
+  invalidateRegisteredHtmlIdsCache();
   if (IS_VERCEL) {
     try {
       fs.writeFileSync(TMP_DATA_FILE, JSON.stringify(memoryFilesCache, null, 2), 'utf-8');
@@ -1826,26 +1827,59 @@ app.get('/api/proxy-pdf/:id', async (req, res) => {
   }
 });
 
-/** التحقق من أن معرّف ملف Google Drive مسجّل فعلياً ضمن مواد الموقع */
+const HTML_IDS_CACHE_TTL_MS = 5 * 60 * 1000;
+let registeredHtmlCache = {
+  sources: null,
+  verifiedMap: new Map(),
+  expiresAt: 0
+};
+
+function invalidateRegisteredHtmlIdsCache() {
+  registeredHtmlCache = {
+    sources: null,
+    verifiedMap: new Map(),
+    expiresAt: 0
+  };
+}
+
+/** التحقق من أن معرّف ملف Google Drive مسجّل فعلياً ضمن مواد الموقع (مع كاش 5 دقائق بالذاكرة) */
 function isRegisteredHtmlFileId(fileId) {
   if (!fileId || typeof fileId !== 'string') return false;
-  const materials = getAllMaterials();
-  const containsFileId = (val) => typeof val === 'string' && val.includes(fileId);
-  return materials.some((m) => {
-    if (!m || typeof m !== 'object') return false;
-    if (containsFileId(m.htmlUrl) || containsFileId(m.htmlFile) || containsFileId(m.filename)) {
-      return true;
-    }
-    if (Array.isArray(m.episodes)) {
-      return m.episodes.some((ep) => ep && (
-        containsFileId(ep.htmlUrl) ||
-        containsFileId(ep.htmlFile) ||
-        containsFileId(ep.filename) ||
-        containsFileId(ep.url)
-      ));
-    }
-    return false;
-  });
+  const now = Date.now();
+  if (!registeredHtmlCache.sources || now >= registeredHtmlCache.expiresAt) {
+    const materials = getAllMaterials();
+    const sources = [];
+    const pushIfStr = (val) => {
+      if (typeof val === 'string' && val.trim()) sources.push(val);
+    };
+    materials.forEach((m) => {
+      if (!m || typeof m !== 'object') return;
+      pushIfStr(m.htmlUrl);
+      pushIfStr(m.htmlFile);
+      pushIfStr(m.filename);
+      if (Array.isArray(m.episodes)) {
+        m.episodes.forEach((ep) => {
+          if (!ep) return;
+          pushIfStr(ep.htmlUrl);
+          pushIfStr(ep.htmlFile);
+          pushIfStr(ep.filename);
+          pushIfStr(ep.url);
+        });
+      }
+    });
+    registeredHtmlCache = {
+      sources,
+      verifiedMap: new Map(),
+      expiresAt: now + HTML_IDS_CACHE_TTL_MS
+    };
+  }
+
+  if (registeredHtmlCache.verifiedMap.has(fileId)) {
+    return registeredHtmlCache.verifiedMap.get(fileId);
+  }
+  const found = registeredHtmlCache.sources.some((s) => s.includes(fileId));
+  registeredHtmlCache.verifiedMap.set(fileId, found);
+  return found;
 }
 
 /**
@@ -1932,39 +1966,41 @@ app.get('/api/render-html/:fileId', async (req, res) => {
   function pruneQuoteOptions() {
     var root = document.body || document.documentElement;
     if (!root) return;
-    var candidates = root.querySelectorAll('button, [role="button"], label, a, span, div, li');
+    var candidates = root.querySelectorAll('button, [role="button"], label, input[type="checkbox"], input[type="radio"]');
     for (var i = 0; i < candidates.length; i++) {
       var el = candidates[i];
       if (el.getAttribute('data-mudhakkir-removed') === '1') continue;
       var text = (el.textContent || '').trim();
-      if (!TARGETS[text]) continue;
-
-      var target = el.closest('button, [role="button"], label');
-      if (target && (target.textContent || '').trim() === text) {
-        deactivateAndHide(target);
-      } else if (el.children.length === 0 || el.querySelector('input[type="checkbox"], input[type="radio"]')) {
-        deactivateAndHide(el);
+      if (!TARGETS[text]) {
+        if (el.tagName === 'INPUT') {
+          var parentLabel = el.closest('label');
+          if (!parentLabel || !TARGETS[(parentLabel.textContent || '').trim()]) continue;
+          el = parentLabel;
+          if (el.getAttribute('data-mudhakkir-removed') === '1') continue;
+        } else {
+          continue;
+        }
       }
+      deactivateAndHide(el);
     }
   }
 
   pruneQuoteOptions();
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', pruneQuoteOptions);
+    document.addEventListener('DOMContentLoaded', pruneQuoteOptions, { once: true });
   }
-  window.addEventListener('load', pruneQuoteOptions);
 
   if (typeof MutationObserver !== 'undefined') {
+    var debounceTimer = null;
     var observer = new MutationObserver(function () {
-      pruneQuoteOptions();
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(pruneQuoteOptions, 150);
     });
     var observeTarget = document.body || document.documentElement;
     if (observeTarget) {
       observer.observe(observeTarget, {
         childList: true,
-        subtree: true,
-        attributes: true,
-        attributeFilter: ['class', 'aria-pressed', 'aria-selected', 'aria-checked', 'checked']
+        subtree: true
       });
     }
   }
@@ -1976,6 +2012,7 @@ app.get('/api/render-html/:fileId', async (req, res) => {
       : `${rawHtmlContent}\n${quoteOptionsCleanupScript}`;
 
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800');
     res.setHeader('Content-Security-Policy', 'sandbox allow-same-origin allow-scripts allow-popups allow-forms');
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     res.setHeader('X-Content-Type-Options', 'nosniff');

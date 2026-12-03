@@ -4,7 +4,7 @@
  * مع استبعاد مسارات الإدارة وطلبات التعديل تماماً للأمان.
  */
 
-const CACHE_NAME = 'mudhakkir-pwa-v26';
+const CACHE_NAME = 'mudhakkir-pwa-v27';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -48,11 +48,16 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
+function isRenderHtmlRequest(pathname) {
+  return pathname.startsWith('/api/render-html/');
+}
+
 function isAdminOrUnsafeRequest(request) {
   if (request.method !== 'GET') return true;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return true;
   const p = url.pathname.toLowerCase();
+  if (isRenderHtmlRequest(p)) return false;
   return (
     p.startsWith('/admin') ||
     p.startsWith('/api/') ||
@@ -77,6 +82,24 @@ self.addEventListener('fetch', (event) => {
   }
 
   const url = new URL(event.request.url);
+
+  // Stale-While-Revalidate لمسار المحاضرات التفاعلية /api/render-html/
+  if (isRenderHtmlRequest(url.pathname.toLowerCase())) {
+    event.respondWith(
+      caches.open(CACHE_NAME).then((cache) =>
+        cache.match(event.request).then((cached) => {
+          const networkPromise = fetch(event.request).then((res) => {
+            if (res && res.ok) {
+              cache.put(event.request, res.clone());
+            }
+            return res;
+          }).catch(() => cached);
+          return cached || networkPromise;
+        })
+      )
+    );
+    return;
+  }
 
   // Cache-First للأصول الثابتة
   if (isStaticAsset(url.pathname)) {
