@@ -60,17 +60,38 @@ function getMaterialFileUrl(fileOrUrl, mode = 'view', isHtml = false) {
 }
 
 /**
+ * تحويل أي رابط صورة متحدث (بما فيها Google Drive) إلى رابط صورة مباشر
+ */
+function resolveSpeakerPhotoUrl(url) {
+    if (!url || typeof url !== 'string' || !url.trim()) {
+        return 'assets/default-speaker.svg';
+    }
+    const trimmed = url.trim();
+    const driveInfo = parseGoogleDriveUrl(trimmed);
+    if (driveInfo && driveInfo.fileId) {
+        return `https://drive.google.com/thumbnail?id=${driveInfo.fileId}&sz=w400`;
+    }
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('data:') || trimmed.startsWith('/')) {
+        return trimmed;
+    }
+    return `/uploads/${trimmed}`;
+}
+
+/**
  * تحليل وحل روابط الصور (يدعم Google Drive والصور المباشرة مع صور افتراضية راقية)
  */
 function resolveImageUrl(url, fallbackType = 'cover') {
+    if (fallbackType === 'speaker') {
+        return resolveSpeakerPhotoUrl(url);
+    }
     if (!url || typeof url !== 'string' || !url.trim()) {
-        return fallbackType === 'speaker' ? 'assets/default-speaker.svg' : 'assets/default-cover.svg';
+        return 'assets/default-cover.svg';
     }
     const trimmed = url.trim();
     const driveInfo = parseGoogleDriveUrl(trimmed);
     if (driveInfo) {
         // رابط صورة مباشر وسريع من Google Drive
-        return `https://drive.google.com/thumbnail?id=${driveInfo.fileId}&sz=w800`;
+        return `https://drive.google.com/thumbnail?id=${driveInfo.fileId}&sz=w1000`;
     }
     if (trimmed.startsWith('http://') || trimmed.startsWith('https://') || trimmed.startsWith('data:') || trimmed.startsWith('/')) {
         return trimmed;

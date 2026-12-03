@@ -63,8 +63,10 @@ function renderItem(item) {
     if (speakerLink) speakerLink.href = `speaker.html?name=${encodeURIComponent(item.speaker || '')}`;
 
     if (speakerAvatarEl) {
-        if (item.speakerImage) {
-            speakerAvatarEl.src = resolveImageUrl(item.speakerImage, 'speaker');
+        speakerAvatarEl.setAttribute('referrerpolicy', 'no-referrer');
+        const rawSpeakerImg = item.speakerPhoto || item.speakerImage;
+        if (rawSpeakerImg) {
+            speakerAvatarEl.src = resolveSpeakerPhotoUrl(rawSpeakerImg);
             speakerAvatarEl.onerror = () => { speakerAvatarEl.src = 'assets/default-speaker.svg'; };
         } else {
             speakerAvatarEl.src = 'assets/default-speaker.svg';

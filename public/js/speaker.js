@@ -28,11 +28,11 @@ async function loadSpeakerItems(name) {
         metaEl.textContent = `إجمالي المواد المفرغة: ${toArabicNumerals(items.length)} مادة علمية`;
 
         // تحديث صورة ونبذة المقدّم إن وجدت
-        const speakerWithImg = items.find(i => i.speakerImage);
-        const avatarEl = document.getElementById('speaker-avatar-circle');
-        if (speakerWithImg && speakerWithImg.speakerImage && avatarEl) {
-            const resolvedImg = resolveImageUrl(speakerWithImg.speakerImage, 'speaker');
-            avatarEl.innerHTML = `<img src="${resolvedImg}" alt="${escapeHtml(name)}" style="width: 100%; height: 100%; border-radius: 50%; object-fit: cover;" onerror="this.outerHTML='🎙️'">`;
+        const speakerWithImg = items.find(i => i.speakerPhoto || i.speakerImage);
+        const avatarEl = document.getElementById('speaker-avatar-circle') || document.querySelector('.speaker-avatar-circle');
+        if (speakerWithImg && (speakerWithImg.speakerPhoto || speakerWithImg.speakerImage) && avatarEl) {
+            const resolvedImg = resolveSpeakerPhotoUrl(speakerWithImg.speakerPhoto || speakerWithImg.speakerImage);
+            avatarEl.innerHTML = `<img src="${resolvedImg}" alt="${escapeHtml(name)}" referrerpolicy="no-referrer" style="width: 100%; height: 100%; border-radius: 50%; object-fit: cover;" onerror="this.outerHTML='🎙️'">`;
         }
         const speakerWithBio = items.find(i => i.speakerBio);
         if (speakerWithBio && speakerWithBio.speakerBio) {

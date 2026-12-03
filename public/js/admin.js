@@ -919,19 +919,23 @@ function updateSpeakerPreviewEl(previewEl, rawUrl) {
         previewEl.removeAttribute('src');
         return;
     }
-    const resolved = typeof resolveImageUrl === 'function' ? resolveImageUrl(trimmed, 'speaker') : trimmed;
+    const resolved = typeof resolveSpeakerPhotoUrl === 'function'
+        ? resolveSpeakerPhotoUrl(trimmed)
+        : (typeof resolveImageUrl === 'function' ? resolveImageUrl(trimmed, 'speaker') : trimmed);
+    previewEl.setAttribute('referrerpolicy', 'no-referrer');
     previewEl.src = resolved || trimmed;
     previewEl.classList.remove('hidden');
     previewEl.onerror = () => previewEl.classList.add('hidden');
 }
 
 function setupSpeakerPhotoAutoFetch() {
-    const bindPair = ({ nameInput, urlInput, fetchBtn, previewEl }) => {
+    const bindPair = ({ nameInput, bioInput, urlInput, fetchBtn, previewEl }) => {
         if (!nameInput || !urlInput) return;
         let debounceTimer = null;
 
         const runLookup = async (forceToast) => {
             const name = nameInput.value.trim();
+            const bio = bioInput ? bioInput.value.trim() : '';
             if (name.length < 2) {
                 if (forceToast) showToast('اكتب اسم المقدّم أولاً للبحث عن صورته', 'info');
                 return;
@@ -945,7 +949,8 @@ function setupSpeakerPhotoAutoFetch() {
                 fetchBtn.textContent = 'جاري البحث...';
             }
             try {
-                const res = await fetch(`/api/speaker-photo?name=${encodeURIComponent(name)}`);
+                const qs = `name=${encodeURIComponent(name)}${bio ? `&bio=${encodeURIComponent(bio)}` : ''}`;
+                const res = await fetch(`/api/speaker-photo?${qs}`);
                 const data = await res.json().catch(() => ({}));
                 if (data && data.found && data.photoUrl) {
                     urlInput.value = data.photoUrl;
@@ -982,6 +987,7 @@ function setupSpeakerPhotoAutoFetch() {
 
     bindPair({
         nameInput: document.getElementById('file-speaker'),
+        bioInput: fileSpeakerBioInput,
         urlInput: fileSpeakerImageInput,
         fetchBtn: document.getElementById('btn-fetch-speaker-photo'),
         previewEl: document.getElementById('speaker-photo-preview')
@@ -989,10 +995,41 @@ function setupSpeakerPhotoAutoFetch() {
 
     bindPair({
         nameInput: editSpeaker,
+        bioInput: editSpeakerBio,
         urlInput: editSpeakerImageUrl,
         fetchBtn: document.getElementById('btn-edit-fetch-speaker-photo'),
         previewEl: document.getElementById('edit-speaker-photo-preview')
     });
+
+    const btnSyncPhotos = document.getElementById('btn-sync-speaker-photos');
+    if (btnSyncPhotos) {
+        btnSyncPhotos.addEventListener('click', async () => {
+            const origText = btnSyncPhotos.textContent;
+            btnSyncPhotos.disabled = true;
+            btnSyncPhotos.textContent = '⏳ جاري البحث وتحديث الصور...';
+            try {
+                const res = await fetch('/api/speakers/sync-photos', {
+                    method: 'POST',
+                    headers: {
+                        ...getAdminAuthHeaders(),
+                        ...getGitHubHeaders()
+                    }
+                });
+                const data = await res.json().catch(() => ({}));
+                if (res.ok) {
+                    showToast(data.message || `تم تحديث ${data.totalUpdated || 0} صورة متحدث بنجاح`, 'success');
+                    await loadAdminData();
+                } else {
+                    showToast(data.error || 'تعذر تحديث صور المتحدثين', 'error');
+                }
+            } catch (err) {
+                showToast(err && err.message ? err.message : 'تعذر الاتصال بالخادم', 'error');
+            } finally {
+                btnSyncPhotos.disabled = false;
+                btnSyncPhotos.textContent = origText;
+            }
+        });
+    }
 }
 
 // === حذف مادة ===
