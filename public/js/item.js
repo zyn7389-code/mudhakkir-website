@@ -2,8 +2,8 @@
  * مُذَكِّر - منطق صفحة المادة والمعاينة
  */
 
-// ضع رابط حسابك الشخصي على تليجرام (مثل: https://t.me/YourUsername) لاستقبال الرسائل الخاصة، لأن القنوات لا تستقبل رسائل
-const TELEGRAM_FEEDBACK_URL = 'https://t.me/zain050';
+// رابط التواصل والإبلاغ عن الأخطاء عبر واتساب
+const WHATSAPP_FEEDBACK_URL = 'https://wa.me/967770213958';
 
 document.addEventListener('DOMContentLoaded', async () => {
     const params = new URLSearchParams(window.location.search);
@@ -225,11 +225,13 @@ function renderItem(item) {
         });
     }
 
-    // زر الإبلاغ عن خطأ مطبعي / اقتراح عبر تليجرام
+    // زر الإبلاغ عن خطأ مطبعي / اقتراح عبر واتساب
     const reportBtn = document.getElementById('btn-report-feedback');
     if (reportBtn) {
-        const feedbackMsg = `السلام عليكم، لدي ملاحظة / اقتراح حول المادة:\nالعنوان: ${item.title || ''}\nالرابط: ${window.location.href}`;
-        reportBtn.href = `${TELEGRAM_FEEDBACK_URL}?text=${encodeURIComponent(feedbackMsg)}`;
+        const feedbackMsg = `السلام عليكم، أود الإبلاغ عن خطأ مطبعي أو تقديم اقتراح بخصوص مادة: ${item.title || ''}\nالرابط: ${window.location.href}`;
+        reportBtn.href = `${WHATSAPP_FEEDBACK_URL}?text=${encodeURIComponent(feedbackMsg)}`;
+        reportBtn.target = '_blank';
+        reportBtn.rel = 'noopener noreferrer';
         reportBtn.style.display = 'inline-flex';
     }
 

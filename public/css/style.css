@@ -3444,3 +3444,73 @@ mark.mudhakkir-highlight {
 
 
 
+
+/* =========================================================
+   أزرار التواصل عبر واتساب وترتيب الروابط (تذييل + صفحة عن المشروع)
+   ========================================================= */
+.footer-links {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+}
+
+.footer-whatsapp-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 16px;
+    border-radius: 999px;
+    border: 1px solid rgba(247, 186, 7, 0.45);
+    background: rgba(247, 186, 7, 0.08);
+    color: var(--gold);
+    font-size: 0.9rem;
+    font-weight: 700;
+    transition: background-color var(--transition), border-color var(--transition), color var(--transition), transform var(--transition);
+}
+
+.footer-whatsapp-link:hover {
+    background: rgba(247, 186, 7, 0.18);
+    border-color: var(--gold);
+    color: #fff;
+    transform: translateY(-1px);
+}
+
+.btn-whatsapp {
+    background-color: var(--primary);
+    color: var(--gold);
+    border: 2px solid var(--gold);
+    padding: 10px 28px;
+    border-radius: var(--radius-btn);
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    transition: all var(--transition);
+}
+
+.btn-whatsapp:hover {
+    background-color: var(--gold);
+    color: var(--primary);
+    border-color: var(--gold);
+    box-shadow: 0 0 15px var(--gold-glow);
+}
+
+@media (max-width: 600px) {
+    .footer-links {
+        width: 100%;
+        gap: 8px;
+    }
+
+    .footer-telegram-link,
+    .footer-whatsapp-link {
+        font-size: 0.86rem;
+        padding: 6px 14px;
+    }
+
+    .about-actions .btn-whatsapp {
+        width: 100%;
+        justify-content: center;
+    }
+}
