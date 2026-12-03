@@ -115,30 +115,69 @@ app.get('/service-worker.js', (req, res) => {
   res.sendFile(path.join(PUBLIC_DIR, 'service-worker.js'));
 });
 
+function getRequestBaseUrl(req) {
+  const protoRaw = req.headers['x-forwarded-proto'] || req.protocol || 'https';
+  const proto = String(protoRaw).split(',')[0].trim() || 'https';
+  const host = req.headers.host || 'mudhakkir-website-o58u.vercel.app';
+  return `${proto}://${host}`;
+}
+
 app.get('/robots.txt', (req, res) => {
+  const baseUrl = getRequestBaseUrl(req);
+  const robotsTxt = [
+    'User-agent: *',
+    'Allow: /',
+    'Disallow: /admin.html',
+    'Disallow: /api/',
+    'Disallow: /data/',
+    'Disallow: /uploads/',
+    '',
+    `Sitemap: ${baseUrl}/sitemap.xml`,
+    ''
+  ].join('\n');
   res.type('text/plain; charset=utf-8');
-  res.sendFile(path.join(PUBLIC_DIR, 'robots.txt'));
+  res.send(robotsTxt);
 });
 
 app.get('/sitemap.xml', (req, res) => {
-  const baseUrl = process.env.SITE_URL || `https://${req.get('host') || 'mudhakkir-website-o58u.vercel.app'}`;
+  const baseUrl = getRequestBaseUrl(req);
   const staticUrls = [
     { loc: `${baseUrl}/`, changefreq: 'daily', priority: '1.0' },
     { loc: `${baseUrl}/library.html`, changefreq: 'daily', priority: '0.9' },
+    { loc: `${baseUrl}/about.html`, changefreq: 'monthly', priority: '0.8' },
     { loc: `${baseUrl}/speaker.html`, changefreq: 'weekly', priority: '0.7' }
   ];
   let materialUrls = [];
   try {
     const files = getAllMaterials();
-    materialUrls = files.filter(f => f && f.id).map(f => ({
-      loc: `${baseUrl}/item.html?id=${encodeURIComponent(f.id)}`,
-      lastmod: f.updatedAt || f.uploadDate ? new Date(f.updatedAt || f.uploadDate).toISOString().split('T')[0] : undefined,
-      changefreq: 'weekly',
-      priority: '0.8'
-    }));
-  } catch {}
+    materialUrls = files
+      .filter((f) => f && f.id)
+      .map((f) => {
+        const rawDate = f.updatedAt || f.uploadDate;
+        let lastmod;
+        if (rawDate) {
+          const parsedDate = new Date(rawDate);
+          if (!Number.isNaN(parsedDate.getTime())) {
+            lastmod = parsedDate.toISOString().split('T')[0];
+          }
+        }
+        return {
+          loc: `${baseUrl}/item.html?id=${encodeURIComponent(f.id)}`,
+          lastmod,
+          changefreq: 'weekly',
+          priority: '0.8'
+        };
+      });
+  } catch (err) {
+    console.warn('Sitemap materials read warning:', err.message);
+  }
   const allUrls = [...staticUrls, ...materialUrls];
-  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${allUrls.map(u => `  <url>\n    <loc>${u.loc}</loc>${u.lastmod ? `\n    <lastmod>${u.lastmod}</lastmod>` : ''}\n    <changefreq>${u.changefreq}</changefreq>\n    <priority>${u.priority}</priority>\n  </url>`).join('\n')}\n</urlset>\n`;
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${allUrls
+    .map(
+      (u) =>
+        `  <url>\n    <loc>${escapeHtmlServer(u.loc)}</loc>${u.lastmod ? `\n    <lastmod>${u.lastmod}</lastmod>` : ''}\n    <changefreq>${u.changefreq}</changefreq>\n    <priority>${u.priority}</priority>\n  </url>`
+    )
+    .join('\n')}\n</urlset>\n`;
   res.type('application/xml; charset=utf-8');
   res.send(xml);
 });

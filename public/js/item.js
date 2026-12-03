@@ -292,6 +292,9 @@ function renderItem(item) {
 
     // تهيئة تجربة القراءة الاحترافية (شريط الأدوات، شريط التقدم، الفهرس، نسخ الاقتباس)
     initProfessionalReader(item, Boolean(hasHtml));
+
+    // جلب وعرض المواد ذات الصلة
+    loadRelatedMaterials(item);
 }
 
 // === إدارة التعليقات والمناقشات حول المادة ===
@@ -936,4 +939,166 @@ async function renderItemDetailCover(item) {
     }
 
     await tryRenderPdfDirect();
+}
+
+// === جلب وعرض المواد ذات الصلة (بحد أقصى 3 مواد) ===
+async function loadRelatedMaterials(currentItem) {
+    const section = document.getElementById('related-materials-section');
+    const grid = document.getElementById('related-materials-grid');
+    if (!section || !grid || !currentItem) return;
+
+    try {
+        const res = await fetch('/api/files');
+        if (!res.ok) return;
+        const allFiles = await res.json();
+        if (!Array.isArray(allFiles)) return;
+
+        const currentId = String(currentItem.id || '');
+        const candidates = allFiles.filter(f => f && String(f.id || '') !== currentId);
+
+        if (candidates.length === 0) {
+            grid.innerHTML = '';
+            section.classList.add('hidden');
+            return;
+        }
+
+        const byNewest = (a, b) => new Date(b.uploadDate || 0) - new Date(a.uploadDate || 0);
+        const curSpeaker = (currentItem.speaker || '').trim();
+        const curCategory = (currentItem.category || '').trim();
+
+        const selected = [];
+        const pickedIds = new Set();
+
+        const pickFrom = (list) => {
+            for (const f of list) {
+                if (selected.length >= 3) break;
+                const fid = String(f.id || '');
+                if (!fid || pickedIds.has(fid)) continue;
+                pickedIds.add(fid);
+                selected.push(f);
+            }
+        };
+
+        // 1) أولوية لمواد نفس المقدّم
+        if (curSpeaker) {
+            const sameSpeaker = candidates
+                .filter(f => (f.speaker || '').trim() === curSpeaker)
+                .sort(byNewest);
+            pickFrom(sameSpeaker);
+        }
+
+        // 2) استكمال بمواد نفس التصنيف
+        if (selected.length < 3 && curCategory) {
+            const sameCategory = candidates
+                .filter(f => (f.category || '').trim() === curCategory)
+                .sort(byNewest);
+            pickFrom(sameCategory);
+        }
+
+        // 3) استكمال بأحدث المواد المتاحة
+        if (selected.length < 3) {
+            const latest = [...candidates].sort(byNewest);
+            pickFrom(latest);
+        }
+
+        if (selected.length === 0) {
+            grid.innerHTML = '';
+            section.classList.add('hidden');
+            return;
+        }
+
+        grid.innerHTML = '';
+        selected.forEach(item => {
+            grid.appendChild(createRelatedItemCard(item));
+        });
+        section.classList.remove('hidden');
+    } catch (err) {
+        console.warn('Failed to load related materials:', err);
+        section.classList.add('hidden');
+    }
+}
+
+function createRelatedItemCard(item) {
+    const card = document.createElement('div');
+    card.className = 'item-card';
+
+    const speakerName = item.speaker || 'غير محدد';
+    const category = item.category || 'عام';
+    const type = item.type || 'محاضرة';
+    const status = item.reviewStatus || 'مراجَع';
+    const dateStr = formatArabicDate(item.uploadDate);
+    const description = item.description || 'تفريغ محرَّر ومدقق كلمةً كلمةً على الأصل ومعد للمطالعة والتحميل.';
+
+    const rawSpeakerImg = item.speakerPhoto || item.speakerImage;
+    const speakerImgUrl = rawSpeakerImg ? resolveSpeakerPhotoUrl(rawSpeakerImg) : null;
+    const speakerAvatarHtml = speakerImgUrl
+        ? `<img src="${speakerImgUrl}" alt="${escapeHtml(speakerName)}" class="speaker-avatar-tiny" referrerpolicy="no-referrer" onerror="this.outerHTML='🎙️'">`
+        : `🎙️`;
+
+    const rawHtml = item.htmlUrl || item.htmlFile || (item.type === 'html' ? item.filename : null);
+    const rawPdf = item.pdfUrl || item.pdfFile || (item.type === 'pdf' ? item.filename : null);
+    const isHtmlPdf = Boolean(rawHtml && ((rawPdf && rawHtml.trim() === rawPdf.trim()) || rawHtml.toLowerCase().includes('.pdf')));
+    const hasHtml = isHtmlPdf ? null : rawHtml;
+    const hasPdf = rawPdf || (isHtmlPdf ? rawHtml : null);
+
+    const openHtmlTarget = hasHtml ? `reader.html?id=${encodeURIComponent(item.id)}` : `item.html?id=${encodeURIComponent(item.id)}`;
+    const openPdfTarget = hasPdf ? `pdf-reader.html?id=${encodeURIComponent(item.id)}` : null;
+    const isSaved = isItemSaved(item.id);
+    const safeTitleAttr = escapeHtml(item.title || '').replace(/'/g, '&#39;');
+    const safeIdAttr = escapeHtml(String(item.id || '')).replace(/'/g, '&#39;');
+
+    card.innerHTML = `
+        ${renderItemCardCoverHtml(item, category, status)}
+        <div class="item-card-top">
+            <div class="item-meta-row">
+                <a href="speaker.html?name=${encodeURIComponent(speakerName)}" class="item-speaker">
+                    ${speakerAvatarHtml}
+                    <span>${escapeHtml(speakerName)}</span>
+                </a>
+                <span class="badge-tag">🔖 ${escapeHtml(type)}</span>
+            </div>
+            <h3 class="item-title">
+                <a href="item.html?id=${encodeURIComponent(item.id)}" style="color: inherit;">${escapeHtml(item.title)}</a>
+            </h3>
+            <div class="item-badges">
+                <span class="badge-tag">📅 ${dateStr}</span>
+                <span class="badge-tag" title="عدد القراءات">👁️ ${toArabicNumerals(item.readCount || 0)} قراءة</span>
+            </div>
+            <p class="item-desc">${escapeHtml(description)}</p>
+        </div>
+
+        <div class="item-actions">
+            ${hasHtml ? `
+                <a href="${openHtmlTarget}" class="btn-item btn-item-interactive" onclick="recordReadHistory('${safeIdAttr}', '${safeTitleAttr}')">
+                    🌐 تفاعلي
+                </a>
+            ` : `
+                <a href="item.html?id=${encodeURIComponent(item.id)}" class="btn-item btn-item-interactive">
+                    📖 صفحة المادة
+                </a>
+            `}
+            ${hasPdf ? `
+                <a href="${openPdfTarget}" class="btn-item btn-item-pdf" onclick="event.stopPropagation();">
+                    📕 PDF
+                </a>
+            ` : ''}
+        </div>
+        <div class="item-card-footer-actions">
+            <button type="button" class="btn-fav-toggle" onclick="event.stopPropagation(); toggleSaveItem('${safeIdAttr}', '${safeTitleAttr}', this)">
+                ${isSaved ? '⭐ محفوظة في مكتبتي' : '🤍 حفظ في مكتبتي'}
+            </button>
+            <div class="item-card-quick-tools">
+                ${hasPdf ? `
+                    <a href="${getMaterialFileUrl(hasPdf, 'download')}" download target="_blank" rel="noopener noreferrer" class="btn-card-action" title="تحميل ملف PDF" onclick="event.stopPropagation();">
+                        📕 تحميل PDF
+                    </a>
+                ` : ''}
+                <button type="button" class="btn-card-action" title="مشاركة رابط المادة" onclick="shareMaterialCard(event, '${safeIdAttr}', '${safeTitleAttr}')">
+                    🔗 مشاركة
+                </button>
+            </div>
+        </div>
+    `;
+
+    return card;
 }

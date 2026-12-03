@@ -4,11 +4,12 @@
  * مع استبعاد مسارات الإدارة وطلبات التعديل تماماً للأمان.
  */
 
-const CACHE_NAME = 'mudhakkir-pwa-v19';
+const CACHE_NAME = 'mudhakkir-pwa-v20';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
   '/library.html',
+  '/about.html',
   '/item.html',
   '/reader.html',
   '/pdf-reader.html',

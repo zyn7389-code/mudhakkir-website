@@ -3149,5 +3149,221 @@ mark.mudhakkir-highlight {
     flex-wrap: wrap;
 }
 
+/* =========================================================
+   صفحة عن مُذَكِّر (about.html)
+   ========================================================= */
+.about-hero {
+    padding: 64px 0 44px;
+    background: radial-gradient(circle at top center, rgba(74, 14, 46, 0.55), transparent 70%);
+    border-bottom: 1px solid var(--border);
+    text-align: center;
+}
+
+.about-hero-logo {
+    width: 88px;
+    height: 88px;
+    border-radius: 50%;
+    border: 2px solid var(--gold);
+    object-fit: cover;
+    margin: 0 auto 18px;
+    display: block;
+    box-shadow: 0 0 24px var(--gold-glow);
+}
+
+.about-hero .page-title {
+    margin-bottom: 14px;
+}
+
+.about-lead {
+    max-width: 720px;
+    margin: 0 auto;
+    font-size: 1.15rem;
+    color: var(--text);
+    line-height: 2;
+}
+
+.about-section {
+    padding: 56px 0;
+}
+
+.about-section-header {
+    text-align: center;
+    margin-bottom: 36px;
+}
+
+.about-section-title {
+    font-size: 1.8rem;
+    color: var(--heading);
+    margin-bottom: 10px;
+}
+
+.about-section-subtitle {
+    color: var(--text-muted);
+    font-size: 1rem;
+    max-width: 620px;
+    margin: 0 auto;
+}
+
+.about-intro-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 32px 28px;
+    max-width: 860px;
+    margin: 0 auto;
+    box-shadow: var(--shadow);
+    position: relative;
+}
+
+.about-intro-card::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    right: 28px;
+    left: 28px;
+    height: 3px;
+    background: linear-gradient(90deg, transparent, var(--gold), transparent);
+    border-radius: 0 0 4px 4px;
+}
+
+.about-intro-card p {
+    font-size: 1.08rem;
+    line-height: 2;
+    color: var(--text);
+}
+
+.about-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 24px;
+}
+
+.about-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 28px 24px;
+    box-shadow: var(--shadow);
+    transition: transform var(--transition), border-color var(--transition), box-shadow var(--transition);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.about-card:hover {
+    transform: translateY(-4px);
+    border-color: var(--gold);
+    box-shadow: var(--shadow-hover);
+}
+
+.about-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.about-card-icon {
+    font-size: 1.9rem;
+    line-height: 1;
+}
+
+.about-card-num {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    background: rgba(247, 186, 7, 0.14);
+    border: 1px solid var(--gold);
+    color: var(--gold);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 700;
+    font-size: 0.95rem;
+}
+
+.about-card-title {
+    font-size: 1.25rem;
+    color: var(--heading);
+}
+
+.about-card-desc {
+    color: var(--text-muted);
+    font-size: 0.98rem;
+    line-height: 1.85;
+}
+
+.about-cta {
+    background: linear-gradient(135deg, rgba(74, 14, 46, 0.75), rgba(39, 18, 26, 0.95));
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 36px 24px;
+    text-align: center;
+    max-width: 860px;
+    margin: 0 auto;
+    box-shadow: var(--shadow);
+}
+
+.about-cta-title {
+    font-size: 1.5rem;
+    color: var(--heading);
+    margin-bottom: 10px;
+}
+
+.about-cta-desc {
+    color: var(--text-muted);
+    margin-bottom: 24px;
+    font-size: 1rem;
+}
+
+.about-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+}
+
+@media (max-width: 900px) {
+    .about-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+@media (max-width: 600px) {
+    .about-hero {
+        padding: 44px 0 32px;
+    }
+    .about-section {
+        padding: 40px 0;
+    }
+    .about-intro-card,
+    .about-card,
+    .about-cta {
+        padding: 22px 18px;
+    }
+    .about-actions .btn,
+    .about-actions .btn-telegram {
+        width: 100%;
+        justify-content: center;
+    }
+}
+
+/* =========================================================
+   قسم مواد ذات صلة (views/item.html)
+   ========================================================= */
+.related-section {
+    margin-top: 36px;
+}
+
+.related-section-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 18px;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
 
 
