@@ -76,6 +76,8 @@ const fileSpeakerBioInput = document.getElementById('file-speaker-bio');
 const googleClientIdInput = document.getElementById('google-client-id');
 
 let cachedAdminFiles = [];
+let extractedAddCoverFile = null;
+let extractedEditCoverFile = null;
 
 document.addEventListener('DOMContentLoaded', () => {
     checkAuth();
@@ -83,6 +85,7 @@ document.addEventListener('DOMContentLoaded', () => {
     setupExportButton();
     initGitHubSyncUI();
     setupSpeakerPhotoAutoFetch();
+    setupPdfCoverExtraction();
 
     const btnRefreshStats = document.getElementById('btn-refresh-stats');
     if (btnRefreshStats) {
@@ -723,8 +726,8 @@ uploadForm.addEventListener('submit', async (e) => {
         const speakerPhotoFileInput = document.getElementById('file-speaker-photo-upload');
         const speakerPhotoFile = speakerPhotoFileInput && speakerPhotoFileInput.files ? speakerPhotoFileInput.files[0] : null;
 
-        // إذا تم اختيار ملفات محلية للرفع (HTML أو PDF أو صورة المتحدث)
-        if (htmlFile || pdfFile || speakerPhotoFile) {
+        // إذا تم اختيار ملفات محلية للرفع (HTML أو PDF أو صورة المتحدث أو غلاف مستخرج)
+        if (htmlFile || pdfFile || speakerPhotoFile || extractedAddCoverFile) {
             const formData = new FormData();
             formData.append('title', title);
             formData.append('speaker', speaker);
@@ -742,6 +745,7 @@ uploadForm.addEventListener('submit', async (e) => {
             if (htmlFile) formData.append('htmlFile', htmlFile);
             if (pdfFile) formData.append('pdfFile', pdfFile);
             if (speakerPhotoFile) formData.append('speakerPhotoFile', speakerPhotoFile);
+            if (extractedAddCoverFile) formData.append('coverFile', extractedAddCoverFile);
 
             progressFill.style.width = '60%';
             progressText.textContent = '٦٠٪ جاري حفظ المادة ومزامنة البيانات...';
@@ -790,6 +794,11 @@ uploadForm.addEventListener('submit', async (e) => {
             progressText.textContent = '١٠٠٪ تم الحفظ بنجاح!';
             showToast(result.message || 'تمت إضافة المادة بنجاح', 'success');
             uploadForm.reset();
+            extractedAddCoverFile = null;
+            const addCovPrev = document.getElementById('add-cover-preview');
+            const addCovStat = document.getElementById('add-cover-status');
+            if (addCovPrev) addCovPrev.classList.add('hidden');
+            if (addCovStat) addCovStat.classList.add('hidden');
             setTimeout(() => {
                 progressContainer.classList.add('hidden');
                 progressFill.style.width = '0%';
@@ -849,11 +858,12 @@ function setupEditModal() {
 
             try {
                 let fetchOptions;
-                if (newHtmlFile || newSpeakerPhotoFile) {
+                if (newHtmlFile || newSpeakerPhotoFile || extractedEditCoverFile) {
                     const formData = new FormData();
                     Object.entries(payload).forEach(([k, v]) => formData.append(k, v));
                     if (newHtmlFile) formData.append('htmlFile', newHtmlFile);
                     if (newSpeakerPhotoFile) formData.append('speakerPhotoFile', newSpeakerPhotoFile);
+                    if (extractedEditCoverFile) formData.append('coverFile', extractedEditCoverFile);
                     fetchOptions = {
                         method: 'PUT',
                         headers: {
@@ -908,6 +918,21 @@ window.openEditModal = function(id) {
     if (editHtmlFile) editHtmlFile.value = '';
     const editSpeakerPhotoFileEl = document.getElementById('edit-speaker-photo-file');
     if (editSpeakerPhotoFileEl) editSpeakerPhotoFileEl.value = '';
+    extractedEditCoverFile = null;
+    const editCoverPdfExtract = document.getElementById('edit-cover-pdf-extract');
+    if (editCoverPdfExtract) editCoverPdfExtract.value = '';
+    const editCoverPreview = document.getElementById('edit-cover-preview');
+    const editCoverStatus = document.getElementById('edit-cover-status');
+    if (editCoverStatus) editCoverStatus.classList.add('hidden');
+    if (editCoverPreview) {
+        const curCov = item.coverImage || item.coverUrl || '';
+        if (curCov && !curCov.includes('default-cover.svg')) {
+            editCoverPreview.src = typeof resolveImageUrl === 'function' ? resolveImageUrl(curCov, 'cover') : curCov;
+            editCoverPreview.classList.remove('hidden');
+        } else {
+            editCoverPreview.classList.add('hidden');
+        }
+    }
     if (editCoverUrl) editCoverUrl.value = item.coverImage || item.coverUrl || '';
     const existingSpeakerImg = item.speakerImage || item.speakerPhoto || '';
     if (editSpeakerImageUrl) {
@@ -1186,6 +1211,126 @@ function setupExportButton() {
     if (btnExportJson) {
         btnExportJson.addEventListener('click', () => {
             showToast('جاري تصدير وتحميل files.json كنسخة احتياطية...', 'info');
+        });
+    }
+}
+
+// === استخراج الصفحة الأولى من ملف PDF كصورة A4 JPEG (< 150KB) ===
+async function extractPdfFirstPageAsJpegFile(pdfFile) {
+    let waited = 0;
+    while (!window.pdfjsLib && waited < 4000) {
+        await new Promise(r => setTimeout(r, 100));
+        waited += 100;
+    }
+    if (!window.pdfjsLib) {
+        throw new Error('مكتبة PDF.js غير جاهزة بعد، أعد المحاولة بعد لحظة');
+    }
+    window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+    const buf = await pdfFile.arrayBuffer();
+    const pdfDoc = await window.pdfjsLib.getDocument({
+        data: buf,
+        cMapUrl: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/cmaps/',
+        cMapPacked: true,
+        standardFontDataUrl: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/standard_fonts/'
+    }).promise;
+
+    const page = await pdfDoc.getPage(1);
+    const baseVp = page.getViewport({ scale: 1 });
+    const targetWidth = 700;
+    const scale = targetWidth / baseVp.width;
+    const viewport = page.getViewport({ scale });
+
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(viewport.width);
+    canvas.height = Math.round(viewport.height);
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    await page.render({ canvasContext: ctx, viewport }).promise;
+
+    const toJpegBlob = (q) => new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', q));
+    let blob = await toJpegBlob(0.82);
+    if (blob && blob.size > 150 * 1024) {
+        blob = await toJpegBlob(0.68);
+    }
+    if (blob && blob.size > 150 * 1024) {
+        blob = await toJpegBlob(0.55);
+    }
+    if (!blob) throw new Error('تعذر تحويل صفحة الغلاف إلى صورة JPEG');
+    return new File([blob], 'cover.jpg', { type: 'image/jpeg' });
+}
+
+function setupPdfCoverExtraction() {
+    const addPdfInput = document.getElementById('file-pdf');
+    const addCoverPreview = document.getElementById('add-cover-preview');
+    const addCoverStatus = document.getElementById('add-cover-status');
+
+    if (addPdfInput) {
+        addPdfInput.addEventListener('change', async () => {
+            const pdfFile = addPdfInput.files && addPdfInput.files[0];
+            if (!pdfFile) {
+                extractedAddCoverFile = null;
+                if (addCoverPreview) addCoverPreview.classList.add('hidden');
+                if (addCoverStatus) addCoverStatus.classList.add('hidden');
+                return;
+            }
+            if (addCoverStatus) {
+                addCoverStatus.textContent = '⏳ جاري استخراج الصفحة الأولى كغلاف A4...';
+                addCoverStatus.classList.remove('hidden');
+            }
+            try {
+                const jpgFile = await extractPdfFirstPageAsJpegFile(pdfFile);
+                extractedAddCoverFile = jpgFile;
+                if (addCoverPreview) {
+                    addCoverPreview.src = URL.createObjectURL(jpgFile);
+                    addCoverPreview.classList.remove('hidden');
+                }
+                if (addCoverStatus) {
+                    const kb = Math.round(jpgFile.size / 1024);
+                    addCoverStatus.textContent = `✅ تم استخراج غلاف A4 جاهز للرفع (${toArabicNumerals(kb)} KB)`;
+                    addCoverStatus.classList.remove('hidden');
+                }
+            } catch (err) {
+                extractedAddCoverFile = null;
+                if (addCoverStatus) {
+                    addCoverStatus.textContent = `⚠️ تعذر استخراج الغلاف تلقائياً: ${err.message}`;
+                    addCoverStatus.classList.remove('hidden');
+                }
+            }
+        });
+    }
+
+    const btnEditExtract = document.getElementById('btn-edit-extract-cover');
+    const editPdfExtractInput = document.getElementById('edit-cover-pdf-extract');
+    const editCoverPreview = document.getElementById('edit-cover-preview');
+    const editCoverStatus = document.getElementById('edit-cover-status');
+
+    if (btnEditExtract && editPdfExtractInput) {
+        btnEditExtract.addEventListener('click', () => editPdfExtractInput.click());
+        editPdfExtractInput.addEventListener('change', async () => {
+            const pdfFile = editPdfExtractInput.files && editPdfExtractInput.files[0];
+            if (!pdfFile) return;
+            if (editCoverStatus) {
+                editCoverStatus.textContent = '⏳ جاري استخراج الصفحة الأولى كغلاف A4...';
+                editCoverStatus.classList.remove('hidden');
+            }
+            try {
+                const jpgFile = await extractPdfFirstPageAsJpegFile(pdfFile);
+                extractedEditCoverFile = jpgFile;
+                if (editCoverPreview) {
+                    editCoverPreview.src = URL.createObjectURL(jpgFile);
+                    editCoverPreview.classList.remove('hidden');
+                }
+                if (editCoverStatus) {
+                    const kb = Math.round(jpgFile.size / 1024);
+                    editCoverStatus.textContent = `✅ غلاف A4 مستخرج وجاهز للحفظ (${toArabicNumerals(kb)} KB) — اضغط «حفظ التعديلات» لاعتماده`;
+                    editCoverStatus.classList.remove('hidden');
+                }
+            } catch (err) {
+                extractedEditCoverFile = null;
+                showToast(err.message || 'تعذر استخراج الغلاف من الـ PDF', 'error');
+            }
         });
     }
 }

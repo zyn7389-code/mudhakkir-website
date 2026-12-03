@@ -11,6 +11,7 @@
     <link rel="shortcut icon" href="assets/logo.jpg" type="image/jpeg">
     <link rel="apple-touch-icon" href="assets/logo.jpg">
     <script src="https://accounts.google.com/gsi/client" async defer></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" defer></script>
 </head>
 <body>
     <!-- الرأس -->
@@ -273,8 +274,12 @@
                     <div class="form-grid-2">
                         <div class="form-group">
                             <label for="file-cover-url">رابط صورة الغلاف (اختياري - يُستخرج من الصفحة الأولى تلقائياً)</label>
-                            <input type="url" id="file-cover-url" class="form-input" placeholder="اتركه فارغاً لاعتماد الصفحة الأولى من ملف الـ PDF كغلاف مصمم جاهز">
-                            <small class="form-hint">💡 يتم تلقائياً استخراج الصفحة الأولى من ملف الـ PDF كغلاف جاهز وجميل للمادة، ويمكنك وضع رابط مخصص هنا إن شئت.</small>
+                            <div style="display: flex; gap: 8px; align-items: center;">
+                                <img id="add-cover-preview" alt="معاينة الغلاف المستخرج" class="hidden" style="width: 36px; height: 50px; object-fit: contain; border-radius: 4px; border: 1px solid var(--gold); background: #fff; flex-shrink: 0;">
+                                <input type="url" id="file-cover-url" class="form-input" placeholder="اتركه فارغاً لاعتماد الصفحة الأولى من ملف الـ PDF كغلاف مصمم جاهز" style="flex: 1;">
+                            </div>
+                            <div id="add-cover-status" class="hidden" style="font-size: 0.78rem; color: var(--gold); margin-top: 4px;"></div>
+                            <small class="form-hint">💡 عند اختيار ملف PDF من الجهاز تُستخرج صفحته الأولى تلقائياً كصورة A4 خفيفة وتُرفع للمستودع.</small>
                         </div>
                         <div class="form-group">
                             <label for="file-speaker-image">رابط صورة المقدِّم (Google Drive أو رابط مباشر)</label>
@@ -428,7 +433,13 @@
                 <div class="form-grid-2">
                     <div class="form-group">
                         <label>رابط صورة الغلاف (Google Drive أو مباشر)</label>
-                        <input type="url" id="edit-cover-url" class="form-input" placeholder="https://drive.google.com/file/d/... أو رابط صورة">
+                        <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
+                            <img id="edit-cover-preview" alt="معاينة الغلاف" class="hidden" style="width: 36px; height: 50px; object-fit: contain; border-radius: 4px; border: 1px solid var(--gold); background: #fff; flex-shrink: 0;">
+                            <input type="url" id="edit-cover-url" class="form-input" placeholder="https://drive.google.com/file/d/... أو رابط صورة" style="flex: 1; min-width: 160px;">
+                            <input type="file" id="edit-cover-pdf-extract" accept=".pdf" class="hidden">
+                            <button type="button" id="btn-edit-extract-cover" class="btn btn-outline btn-sm" title="اختر ملف PDF من جهازك لاستخراج صفحته الأولى كغلاف A4 فقط" style="white-space: nowrap;">📄 استخراج الصفحة الأولى كغلاف A4</button>
+                        </div>
+                        <div id="edit-cover-status" class="hidden" style="font-size: 0.78rem; color: var(--gold); margin-top: 4px;"></div>
                     </div>
                     <div class="form-group">
                         <label>رابط صورة المقدّم (Google Drive أو مباشر)</label>

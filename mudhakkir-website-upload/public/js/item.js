@@ -757,10 +757,11 @@ function initProfessionalReader(item, isInteractiveHtml) {
 }
 
 /**
- * عرض غلاف المادة في item.html بنسبة A4 قياسية:
- * 1) الأولوية دائماً لرسم الصفحة الأولى من ملف الـ PDF عبر PDF.js من المسار الموحّد /api/proxy-pdf/:id
- *    (مع تجاهل أي coverImage/coverUrl قديم ما دام للمادة ملف PDF).
- * 2) إذا لم يكن للمادة ملف PDF أو تعذر رسمه لأي سبب، يُعرض الغلاف التفاعلي الموحّد بدلاً من الغلاف العنابي الفارغ.
+ * عرض غلاف المادة في item.html بنسبة A4 قياسية (تجنب حد 4.5MB في Vercel):
+ * 1) إذا وُجدت صورة غلاف محفوظة (في public/images/covers/... أو رابط مباشر)، تُعرض فوراً بنسبة A4 (object-fit: contain).
+ * 2) إذا كان ملف الـ PDF على Google Drive، تُعرض مصغّرة Drive مباشرةً (sz=w1200).
+ * 3) إذا كان ملف الـ PDF محلياً (/pdfs/... أو /library-pdfs/... أو /uploads/ أو مسار نسبي)، يُمرّر رابطه المباشر إلى PDF.js بدون المرور عبر /api/proxy-pdf.
+ * 4) عند تعذر كل ما سبق أو عدم وجود PDF، يُعرض الغلاف التفاعلي الموحّد بنسبة A4 (دون الغلاف العنابي القديم).
  */
 async function renderItemDetailCover(item) {
     const coverImg = document.getElementById('item-cover-img');
@@ -812,9 +813,55 @@ async function renderItemDetailCover(item) {
         (item.type === 'pdf' ? item.filename : null) ||
         (item.filename && String(item.filename).toLowerCase().includes('.pdf') ? item.filename : null);
 
-    // 1) الأولوية القصوى: رسم الصفحة الأولى من ملف الـ PDF عبر /api/proxy-pdf/:id
-    if (rawPdf && coverCanvas) {
+    const resolveDirectLocalPdfCandidates = (pdfStr) => {
+        const trimmed = String(pdfStr || '').trim();
+        if (!trimmed) return [];
+        if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+            if (trimmed.startsWith(window.location.origin)) {
+                return [trimmed.slice(window.location.origin.length)];
+            }
+            return [trimmed];
+        }
+        const withoutPublic = trimmed.replace(/^\/?public\//i, '');
+        if (withoutPublic.startsWith('/pdfs/') || withoutPublic.startsWith('/library-pdfs/') || withoutPublic.startsWith('/uploads/')) {
+            return [withoutPublic];
+        }
+        if (withoutPublic.startsWith('pdfs/') || withoutPublic.startsWith('library-pdfs/') || withoutPublic.startsWith('uploads/')) {
+            return ['/' + withoutPublic];
+        }
+        const cleanBase = withoutPublic.replace(/^\/+/, '');
+        return [`/pdfs/${cleanBase}`, `/${cleanBase}`, `/uploads/${cleanBase}`];
+    };
+
+    const tryRenderPdfDirect = async () => {
+        if (!rawPdf) {
+            showInteractiveFallback();
+            return;
+        }
+
+        // 2) ملف PDF على Google Drive -> مصغّرة Drive مباشرةً (سريعة ولا تخضع لحد 4.5MB)
+        const drive = parseGoogleDriveUrl(String(rawPdf).trim());
+        if (drive && drive.fileId && coverImg) {
+            if (coverSkeleton) coverSkeleton.classList.remove('hidden');
+            coverImg.setAttribute('referrerpolicy', 'no-referrer');
+            coverImg.onload = () => {
+                if (coverSkeleton) coverSkeleton.classList.add('hidden');
+                if (coverCanvas) coverCanvas.classList.add('hidden');
+                if (coverFallback) coverFallback.classList.add('hidden');
+                coverImg.classList.remove('hidden');
+            };
+            coverImg.onerror = showInteractiveFallback;
+            coverImg.src = `https://drive.google.com/thumbnail?id=${drive.fileId}&sz=w1200`;
+            return;
+        }
+
+        // 3) ملف PDF محلي (/pdfs/ أو /library-pdfs/ أو /uploads/ أو نسبي) -> تمرير مباشر إلى PDF.js
+        if (!coverCanvas) {
+            showInteractiveFallback();
+            return;
+        }
         if (coverSkeleton) coverSkeleton.classList.remove('hidden');
+
         try {
             const pdfjs = await ensurePdfJsLoaded();
             if (!pdfjs) {
@@ -823,16 +870,27 @@ async function renderItemDetailCover(item) {
             }
             pdfjs.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 
-            const pdfProxyUrl = `/api/proxy-pdf/${encodeURIComponent(item.id)}`;
-            const loadingTask = pdfjs.getDocument({
-                url: pdfProxyUrl,
-                cMapUrl: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/cmaps/',
-                cMapPacked: true,
-                standardFontDataUrl: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/standard_fonts/'
-            });
-            const pdfDoc = await loadingTask.promise;
-            const page = await pdfDoc.getPage(1);
+            const candidates = resolveDirectLocalPdfCandidates(rawPdf);
+            let pdfDoc = null;
+            for (const candidateUrl of candidates) {
+                try {
+                    const loadingTask = pdfjs.getDocument({
+                        url: candidateUrl,
+                        cMapUrl: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/cmaps/',
+                        cMapPacked: true,
+                        standardFontDataUrl: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/standard_fonts/'
+                    });
+                    pdfDoc = await loadingTask.promise;
+                    if (pdfDoc) break;
+                } catch {}
+            }
 
+            if (!pdfDoc) {
+                showInteractiveFallback();
+                return;
+            }
+
+            const page = await pdfDoc.getPage(1);
             const baseViewport = page.getViewport({ scale: 1 });
             const targetWidth = 560;
             const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -850,29 +908,32 @@ async function renderItemDetailCover(item) {
             if (coverImg) coverImg.classList.add('hidden');
             if (coverFallback) coverFallback.classList.add('hidden');
             coverCanvas.classList.remove('hidden');
-            return;
         } catch (err) {
-            console.warn('PDF cover render error:', err);
+            console.warn('Direct PDF cover render error:', err);
             showInteractiveFallback();
-            return;
         }
-    }
+    };
 
-    // 2) إذا لم يكن للمادة ملف PDF، اعرض الغلاف المخصص إن وُجد وإلا الغلاف التفاعلي الموحّد
+    // 1) صورة غلاف محفوظة (في public/images/covers/... أو رابط صورة مباشر صالح)
     const customCover = (item.coverImage && typeof item.coverImage === 'string' && item.coverImage.trim())
         ? item.coverImage.trim()
         : ((item.coverUrl && typeof item.coverUrl === 'string' && item.coverUrl.trim()) ? item.coverUrl.trim() : '');
 
     if (customCover && !customCover.includes('default-cover.svg') && coverImg) {
+        if (coverSkeleton) coverSkeleton.classList.remove('hidden');
         coverImg.setAttribute('referrerpolicy', 'no-referrer');
         coverImg.onload = () => {
             if (coverSkeleton) coverSkeleton.classList.add('hidden');
+            if (coverCanvas) coverCanvas.classList.add('hidden');
+            if (coverFallback) coverFallback.classList.add('hidden');
             coverImg.classList.remove('hidden');
         };
-        coverImg.onerror = showInteractiveFallback;
+        coverImg.onerror = () => {
+            tryRenderPdfDirect();
+        };
         coverImg.src = resolveImageUrl(customCover, 'cover');
         return;
     }
 
-    showInteractiveFallback();
+    await tryRenderPdfDirect();
 }
