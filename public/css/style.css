@@ -597,7 +597,7 @@ img {
 .footer {
     background-color: var(--primary);
     border-top: 3px solid var(--gold);
-    padding: 30px 0;
+    padding: 38px 0 32px;
     text-align: center;
     margin-top: auto;
 }
@@ -606,29 +606,106 @@ img {
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 8px;
+    gap: 12px;
 }
 
-.footer-title {
-    font-size: 1.3rem;
+.footer-title,
+.footer-tagline {
+    font-family: var(--font-heading);
+    font-size: 1.15rem;
+    font-weight: 700;
     color: var(--gold);
+    line-height: 1.7;
+    margin: 0;
+}
+
+.footer-desc {
+    color: var(--text);
+    font-size: 0.96rem;
+    line-height: 1.85;
+    max-width: 640px;
+    margin: 0 auto;
+}
+
+.footer-rights {
+    color: var(--text-muted);
+    font-size: 0.92rem;
+    line-height: 1.85;
+    max-width: 640px;
+    margin: 0 auto;
+}
+
+.footer-links {
+    margin: 4px 0;
+}
+
+.footer-telegram-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 16px;
+    border-radius: 999px;
+    border: 1px solid rgba(247, 186, 7, 0.45);
+    background: rgba(247, 186, 7, 0.08);
+    color: var(--gold);
+    font-size: 0.9rem;
+    font-weight: 700;
+    transition: background-color var(--transition), border-color var(--transition), transform var(--transition);
+}
+
+.footer-telegram-link:hover {
+    background: rgba(247, 186, 7, 0.18);
+    border-color: var(--gold);
+    color: #fff;
+    transform: translateY(-1px);
 }
 
 .footer-copy {
     color: var(--text-muted);
-    font-size: 0.9rem;
-}
-
-.footer-desc {
-    color: var(--text-muted);
-    font-size: 0.95rem;
-    max-width: 550px;
-    margin: 4px auto;
+    font-size: 0.88rem;
+    line-height: 1.75;
+    margin: 2px 0 0;
 }
 
 .footer-love {
     color: var(--text);
     font-size: 0.9rem;
+}
+
+.footer-dua {
+    color: var(--gold);
+    font-size: 0.96rem;
+    line-height: 1.85;
+    max-width: 620px;
+    margin: 4px auto 0;
+    padding-top: 12px;
+    border-top: 1px solid rgba(247, 186, 7, 0.25);
+}
+
+@media (max-width: 600px) {
+    .footer {
+        padding: 30px 0 26px;
+    }
+
+    .footer-inner {
+        gap: 10px;
+    }
+
+    .footer-tagline {
+        font-size: 1.03rem;
+        line-height: 1.65;
+    }
+
+    .footer-desc,
+    .footer-rights,
+    .footer-dua {
+        font-size: 0.9rem;
+        line-height: 1.8;
+    }
+
+    .footer-copy {
+        font-size: 0.84rem;
+    }
 }
 
 /* ==============================
