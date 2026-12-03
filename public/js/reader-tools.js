@@ -501,25 +501,32 @@
     }
 
     function hasBuiltInQuoteSystem(doc) {
-        if (!doc || !doc.documentElement) return false;
+        if (!doc || !doc.body) return false;
         try {
-            const html = doc.documentElement.innerHTML || '';
-            if (html.includes('مشاركة المقتطف')) return true;
-            if (doc.querySelector('#quote-modal, #quoteModal, .quote-modal, .selection-toolbar, #selection-toolbar, #share-quote-modal')) {
+            if (doc.querySelector('#quote-modal, #quoteModal, .quote-modal, .selection-toolbar, #selection-toolbar, #share-quote-modal, [data-quote-tool]')) {
                 return true;
+            }
+            const scripts = doc.getElementsByTagName('script');
+            for (let i = 0; i < scripts.length; i++) {
+                const txt = scripts[i].textContent;
+                if (txt && txt.includes('مشاركة المقتطف')) return true;
             }
         } catch {}
         return false;
     }
 
     bindDoc(document);
-    restoreHighlightsInDoc(document);
+    if (getHighlights().some(h => h.itemId === item.id)) {
+        restoreHighlightsInDoc(document);
+    }
 
     return {
         bindIframeDoc(doc) {
             if (!doc || hasBuiltInQuoteSystem(doc)) return;
             bindDoc(doc);
-            requestAnimationFrame(() => restoreHighlightsInDoc(doc));
+            if (getHighlights().some(h => h.itemId === item.id)) {
+                requestAnimationFrame(() => restoreHighlightsInDoc(doc));
+            }
         }
     };
 };

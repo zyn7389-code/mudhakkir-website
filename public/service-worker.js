@@ -4,7 +4,7 @@
  * مع استبعاد مسارات الإدارة وطلبات التعديل تماماً للأمان.
  */
 
-const CACHE_NAME = 'mudhakkir-pwa-v27';
+const CACHE_NAME = 'mudhakkir-pwa-v28';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -83,7 +83,7 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(event.request.url);
 
-  // Stale-While-Revalidate لمسار المحاضرات التفاعلية /api/render-html/
+  // Cache-First with background revalidation لمسار المحاضرات التفاعلية /api/render-html/
   if (isRenderHtmlRequest(url.pathname.toLowerCase())) {
     event.respondWith(
       caches.open(CACHE_NAME).then((cache) =>
@@ -94,7 +94,11 @@ self.addEventListener('fetch', (event) => {
             }
             return res;
           }).catch(() => cached);
-          return cached || networkPromise;
+          if (cached) {
+            event.waitUntil(networkPromise);
+            return cached;
+          }
+          return networkPromise;
         })
       )
     );

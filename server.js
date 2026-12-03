@@ -1985,25 +1985,17 @@ app.get('/api/render-html/:fileId', async (req, res) => {
     }
   }
 
-  pruneQuoteOptions();
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', pruneQuoteOptions, { once: true });
+    function schedulePrune() {
+    setTimeout(pruneQuoteOptions, 40);
   }
 
-  if (typeof MutationObserver !== 'undefined') {
-    var debounceTimer = null;
-    var observer = new MutationObserver(function () {
-      if (debounceTimer) clearTimeout(debounceTimer);
-      debounceTimer = setTimeout(pruneQuoteOptions, 150);
-    });
-    var observeTarget = document.body || document.documentElement;
-    if (observeTarget) {
-      observer.observe(observeTarget, {
-        childList: true,
-        subtree: true
-      });
-    }
-  }
+  document.addEventListener('click', schedulePrune, true);
+  document.addEventListener('mouseup', function () {
+    setTimeout(pruneQuoteOptions, 80);
+  }, true);
+  document.addEventListener('touchend', function () {
+    setTimeout(pruneQuoteOptions, 120);
+  }, true);
 })();
 </script>`;
 
@@ -2011,8 +2003,11 @@ app.get('/api/render-html/:fileId', async (req, res) => {
       ? rawHtmlContent.replace(/<\/body>/i, () => `${quoteOptionsCleanupScript}\n</body>`)
       : `${rawHtmlContent}\n${quoteOptionsCleanupScript}`;
 
+    res.removeHeader('Set-Cookie');
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800');
+    res.setHeader('CDN-Cache-Control', 'public, s-maxage=86400, stale-while-revalidate=604800');
+    res.setHeader('Vercel-CDN-Cache-Control', 'public, s-maxage=86400, stale-while-revalidate=604800');
     res.setHeader('Content-Security-Policy', 'sandbox allow-same-origin allow-scripts allow-popups allow-forms');
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     res.setHeader('X-Content-Type-Options', 'nosniff');
