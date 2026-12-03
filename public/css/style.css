@@ -1942,7 +1942,7 @@ img {
     width: calc(100% + 48px);
     margin: -24px -24px 16px -24px;
     height: auto;
-    aspect-ratio: 10 / 11;
+    aspect-ratio: 20 / 19;
     overflow: hidden;
     border-radius: var(--radius) var(--radius) 0 0;
     background: #ffffff;
