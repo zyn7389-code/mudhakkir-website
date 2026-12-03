@@ -503,14 +503,7 @@
     function hasBuiltInQuoteSystem(doc) {
         if (!doc || !doc.body) return false;
         try {
-            if (doc.querySelector('#quote-modal, #quoteModal, .quote-modal, .selection-toolbar, #selection-toolbar, #share-quote-modal, [data-quote-tool]')) {
-                return true;
-            }
-            const scripts = doc.getElementsByTagName('script');
-            for (let i = 0; i < scripts.length; i++) {
-                const txt = scripts[i].textContent;
-                if (txt && txt.includes('مشاركة المقتطف')) return true;
-            }
+            return Boolean(doc.querySelector('#quote-modal, #quoteModal, .quote-modal, .selection-toolbar, #selection-toolbar, #share-quote-modal, [data-quote-tool]'));
         } catch {}
         return false;
     }

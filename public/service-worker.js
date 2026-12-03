@@ -4,7 +4,7 @@
  * مع استبعاد مسارات الإدارة وطلبات التعديل تماماً للأمان.
  */
 
-const CACHE_NAME = 'mudhakkir-pwa-v28';
+const CACHE_NAME = 'mudhakkir-pwa-v29';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -48,8 +48,25 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
+const APP_SHELL_PAGES = new Set([
+  '/',
+  '/index.html',
+  '/library.html',
+  '/about.html',
+  '/item.html',
+  '/reader.html',
+  '/pdf-reader.html',
+  '/speaker.html',
+  '/404.html'
+]);
+
 function isRenderHtmlRequest(pathname) {
   return pathname.startsWith('/api/render-html/');
+}
+
+function isLocalInteractiveHtmlRequest(pathname) {
+  if (pathname.startsWith('/uploads/') && pathname.endsWith('.html')) return true;
+  return pathname.endsWith('.html') && !APP_SHELL_PAGES.has(pathname);
 }
 
 function isAdminOrUnsafeRequest(request) {
@@ -83,8 +100,9 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(event.request.url);
 
-  // Cache-First with background revalidation لمسار المحاضرات التفاعلية /api/render-html/
-  if (isRenderHtmlRequest(url.pathname.toLowerCase())) {
+  // Cache-First with background revalidation للمحاضرات التفاعلية (/api/render-html/ والملفات المحلية)
+  const lowerPath = url.pathname.toLowerCase();
+  if (isRenderHtmlRequest(lowerPath) || isLocalInteractiveHtmlRequest(lowerPath)) {
     event.respondWith(
       caches.open(CACHE_NAME).then((cache) =>
         cache.match(event.request).then((cached) => {
