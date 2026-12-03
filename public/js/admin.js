@@ -720,8 +720,11 @@ uploadForm.addEventListener('submit', async (e) => {
     try {
         let response;
 
-        // إذا تم اختيار ملفات محلية للرفع
-        if (htmlFile || pdfFile) {
+        const speakerPhotoFileInput = document.getElementById('file-speaker-photo-upload');
+        const speakerPhotoFile = speakerPhotoFileInput && speakerPhotoFileInput.files ? speakerPhotoFileInput.files[0] : null;
+
+        // إذا تم اختيار ملفات محلية للرفع (HTML أو PDF أو صورة المتحدث)
+        if (htmlFile || pdfFile || speakerPhotoFile) {
             const formData = new FormData();
             formData.append('title', title);
             formData.append('speaker', speaker);
@@ -738,6 +741,7 @@ uploadForm.addEventListener('submit', async (e) => {
 
             if (htmlFile) formData.append('htmlFile', htmlFile);
             if (pdfFile) formData.append('pdfFile', pdfFile);
+            if (speakerPhotoFile) formData.append('speakerPhotoFile', speakerPhotoFile);
 
             progressFill.style.width = '60%';
             progressText.textContent = '٦٠٪ جاري حفظ المادة ومزامنة البيانات...';
@@ -826,6 +830,8 @@ function setupEditModal() {
             const ghHeaders = getGitHubHeaders();
 
             const newHtmlFile = editHtmlFile && editHtmlFile.files ? editHtmlFile.files[0] : null;
+            const editSpeakerPhotoInput = document.getElementById('edit-speaker-photo-file');
+            const newSpeakerPhotoFile = editSpeakerPhotoInput && editSpeakerPhotoInput.files ? editSpeakerPhotoInput.files[0] : null;
             const payload = {
                 title: editTitle.value.trim(),
                 speaker: editSpeaker.value.trim(),
@@ -843,10 +849,11 @@ function setupEditModal() {
 
             try {
                 let fetchOptions;
-                if (newHtmlFile) {
+                if (newHtmlFile || newSpeakerPhotoFile) {
                     const formData = new FormData();
                     Object.entries(payload).forEach(([k, v]) => formData.append(k, v));
-                    formData.append('htmlFile', newHtmlFile);
+                    if (newHtmlFile) formData.append('htmlFile', newHtmlFile);
+                    if (newSpeakerPhotoFile) formData.append('speakerPhotoFile', newSpeakerPhotoFile);
                     fetchOptions = {
                         method: 'PUT',
                         headers: {
@@ -899,6 +906,8 @@ window.openEditModal = function(id) {
     if (editPdfUrl) editPdfUrl.value = item.pdfUrl || item.pdfFile || '';
     if (editHtmlUrl) editHtmlUrl.value = item.htmlUrl || item.htmlFile || '';
     if (editHtmlFile) editHtmlFile.value = '';
+    const editSpeakerPhotoFileEl = document.getElementById('edit-speaker-photo-file');
+    if (editSpeakerPhotoFileEl) editSpeakerPhotoFileEl.value = '';
     if (editCoverUrl) editCoverUrl.value = item.coverImage || item.coverUrl || '';
     const existingSpeakerImg = item.speakerImage || item.speakerPhoto || '';
     if (editSpeakerImageUrl) {
@@ -934,7 +943,7 @@ function updateSpeakerPreviewEl(previewEl, rawUrl) {
 }
 
 function setupSpeakerPhotoAutoFetch() {
-    const bindPair = ({ nameInput, bioInput, urlInput, fetchBtn, previewEl, statusEl, stripEl }) => {
+    const bindPair = ({ nameInput, bioInput, urlInput, fetchBtn, previewEl, statusEl, stripEl, uploadBtn, uploadInput, googleBtn }) => {
         if (!nameInput || !urlInput) return;
         let debounceTimer = null;
         let candidates = [];
@@ -1056,6 +1065,33 @@ function setupSpeakerPhotoAutoFetch() {
         if (fetchBtn) {
             fetchBtn.addEventListener('click', () => runLookup(true));
         }
+
+        if (uploadBtn && uploadInput) {
+            uploadBtn.addEventListener('click', () => uploadInput.click());
+            uploadInput.addEventListener('change', () => {
+                const file = uploadInput.files && uploadInput.files[0];
+                if (!file) return;
+                if (previewEl) {
+                    previewEl.src = URL.createObjectURL(file);
+                    previewEl.classList.remove('hidden');
+                }
+                if (statusEl) {
+                    statusEl.textContent = `📤 جاهزة للرفع من الجهاز: ${file.name}`;
+                    statusEl.classList.remove('hidden');
+                }
+            });
+        }
+
+        if (googleBtn) {
+            googleBtn.addEventListener('click', () => {
+                const name = nameInput.value.trim();
+                if (!name) {
+                    showToast('اكتب اسم المتحدث أولاً للبحث في صور جوجل', 'info');
+                    return;
+                }
+                window.open(`https://www.google.com/search?tbm=isch&q=${encodeURIComponent(name)}`, '_blank', 'noopener');
+            });
+        }
     };
 
     bindPair({
@@ -1065,7 +1101,10 @@ function setupSpeakerPhotoAutoFetch() {
         fetchBtn: document.getElementById('btn-fetch-speaker-photo'),
         previewEl: document.getElementById('speaker-photo-preview'),
         statusEl: document.getElementById('speaker-photo-status'),
-        stripEl: document.getElementById('speaker-photo-strip')
+        stripEl: document.getElementById('speaker-photo-strip'),
+        uploadBtn: document.getElementById('btn-upload-speaker-photo'),
+        uploadInput: document.getElementById('file-speaker-photo-upload'),
+        googleBtn: document.getElementById('btn-google-speaker-search')
     });
 
     bindPair({
@@ -1075,7 +1114,10 @@ function setupSpeakerPhotoAutoFetch() {
         fetchBtn: document.getElementById('btn-edit-fetch-speaker-photo'),
         previewEl: document.getElementById('edit-speaker-photo-preview'),
         statusEl: document.getElementById('edit-speaker-photo-status'),
-        stripEl: document.getElementById('edit-speaker-photo-strip')
+        stripEl: document.getElementById('edit-speaker-photo-strip'),
+        uploadBtn: document.getElementById('btn-edit-upload-speaker-photo'),
+        uploadInput: document.getElementById('edit-speaker-photo-file'),
+        googleBtn: document.getElementById('btn-edit-google-speaker-search')
     });
 
     const btnSyncPhotos = document.getElementById('btn-sync-speaker-photos');

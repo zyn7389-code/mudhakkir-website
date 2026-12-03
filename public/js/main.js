@@ -78,8 +78,6 @@ function createItemCard(item) {
     const dateStr = formatArabicDate(item.uploadDate);
     const description = item.description || 'تفريغ مدقق ومراجع كلمةً كلمةً على الأصل ومعد للمطالعة والتحميل.';
     
-    const coverUrl = resolveItemCover(item);
-    const pdfCoverFallback = resolvePdfCoverFallback(item);
     const rawSpeakerImg = item.speakerPhoto || item.speakerImage;
     const speakerImgUrl = rawSpeakerImg ? resolveSpeakerPhotoUrl(rawSpeakerImg) : null;
     const speakerAvatarHtml = speakerImgUrl
@@ -97,13 +95,7 @@ function createItemCard(item) {
     const isSaved = isItemSaved(item.id);
 
     card.innerHTML = `
-        <div class="item-card-cover-wrap">
-            <a href="item.html?id=${item.id}" style="display: block; width: 100%; height: 100%;">
-                <img src="${coverUrl}" alt="${escapeHtml(item.title)}" class="item-card-cover" loading="lazy" referrerpolicy="no-referrer" onerror="handleCoverImgError(this, '${escapeHtml(pdfCoverFallback)}')">
-            </a>
-            <span class="item-card-cover-status">✓ ${escapeHtml(status)}</span>
-            <span class="item-card-cover-badge">📁 ${escapeHtml(category)}</span>
-        </div>
+        ${renderItemCardCoverHtml(item, category, status)}
         <div class="item-card-top">
             <div class="item-meta-row">
                 <a href="speaker.html?name=${encodeURIComponent(speakerName)}" class="item-speaker">

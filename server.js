@@ -647,10 +647,13 @@ async function syncFilesJsonToGitHub({ owner, repo, token, branch, content, mess
 // ──────────────────────────────────────────────
 const fileFilter = (req, file, cb) => {
   const ext = path.extname(file.originalname).toLowerCase();
-  if (ext === '.html' || ext === '.htm' || ext === '.pdf') {
+  const isImageField = file.fieldname === 'speakerPhotoFile';
+  if (isImageField && ['.jpg', '.jpeg', '.png', '.webp', '.gif'].includes(ext)) {
+    cb(null, true);
+  } else if (ext === '.html' || ext === '.htm' || ext === '.pdf') {
     cb(null, true);
   } else {
-    cb(new Error('نوع الملف غير مدعوم. يُسمح فقط بملفات HTML و PDF'), false);
+    cb(new Error('نوع الملف غير مدعوم. يُسمح بملفات HTML و PDF والصور'), false);
   }
 };
 
@@ -687,6 +690,7 @@ const uploadMiddleware = (req, res, next) => {
     { name: 'htmlFile', maxCount: 1 },
     { name: 'pdfFile', maxCount: 1 },
     { name: 'file', maxCount: 1 },
+    { name: 'speakerPhotoFile', maxCount: 1 },
   ]);
   return runMulter(req, res, (err) => {
     if (err) {
@@ -1134,11 +1138,56 @@ async function findSpeakerPhoto({ name, bio, files }) {
     }
   }
 
-  // 2. ويكيبيديا العربية والإنجليزية
+  // 2. DuckDuckGo Image Search (جلب vqd token ثم استعلام i.js)
+  try {
+    const ddgQuery = `الشيخ ${cleanedName}${bioKeywords ? ' ' + bioKeywords : ''}`;
+    const ddgHeaders = {
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+      'Accept-Language': 'ar,en;q=0.9',
+    };
+    const initRes = await fetchWithTimeout(
+      `https://duckduckgo.com/?q=${encodeURIComponent(ddgQuery)}&iax=images&ia=images`,
+      { headers: ddgHeaders }
+    );
+    if (initRes.ok) {
+      const initHtml = await initRes.text();
+      const vqdMatch = initHtml.match(/vqd=["']?([0-9-]+)["']?/i) || initHtml.match(/vqd=([0-9-]+)/i);
+      if (vqdMatch && vqdMatch[1]) {
+        const imgApiUrl = `https://duckduckgo.com/i.js?l=wt-wt&o=json&q=${encodeURIComponent(ddgQuery)}&vqd=${encodeURIComponent(vqdMatch[1])}&f=,,,,,&p=1`;
+        const ddgRes = await fetchWithTimeout(imgApiUrl, {
+          headers: { ...ddgHeaders, Referer: 'https://duckduckgo.com/', Accept: 'application/json' },
+        });
+        if (ddgRes.ok) {
+          const ddgData = await ddgRes.json().catch(() => null);
+          const results = (ddgData && ddgData.results) || [];
+          results.slice(0, 6).forEach((r) => {
+            if (r && r.image) addCandidate(r.image, 'DuckDuckGo');
+          });
+        }
+      }
+    }
+  } catch {}
+
+  // 3. Openverse API
+  try {
+    const ovRes = await fetchWithTimeout(
+      `https://api.openverse.org/v1/images/?q=${encodeURIComponent(cleanedName)}&page_size=6`,
+      { headers }
+    );
+    if (ovRes.ok) {
+      const ovData = await ovRes.json().catch(() => null);
+      const ovResults = (ovData && ovData.results) || [];
+      ovResults.forEach((r) => {
+        if (r && r.url) addCandidate(r.url, 'Openverse');
+      });
+    }
+  } catch {}
+
+  // 4. ويكيبيديا العربية والإنجليزية
   await collectWikipediaImages('ar', 'ويكيبيديا العربية');
   await collectWikipediaImages('en', 'ويكيبيديا الإنجليزية');
 
-  // 3. Wikimedia Commons
+  // 5. Wikimedia Commons
   try {
     const commonsUrl = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(cleanedName)}&gsrlimit=6&prop=imageinfo&iiprop=url|mime&iiurlwidth=500&format=json&origin=*`;
     const res = await fetchWithTimeout(commonsUrl, { headers });
@@ -1152,44 +1201,6 @@ async function findSpeakerPhoto({ name, bio, files }) {
             addCandidate(info.thumburl || info.url, 'Wikimedia Commons');
           }
         });
-      }
-    }
-  } catch {}
-
-  // 4. البحث العام على الويب (Bing Images)
-  try {
-    const webQuery = `${cleanedName}${bioKeywords ? ' ' + bioKeywords : ''}`;
-    const bingUrl = `https://www.bing.com/images/search?q=${encodeURIComponent(webQuery)}&form=HDRSC2&first=1`;
-    const bingRes = await fetchWithTimeout(bingUrl, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-        'Accept-Language': 'ar,en;q=0.9',
-      },
-    });
-    if (bingRes.ok) {
-      const html = await bingRes.text();
-      const matches = [...html.matchAll(/murl(?:&quot;|"):\s*(?:&quot;|")(https?:\/\/[^"&]+)(?:&quot;|")/g)];
-      for (const m of matches.slice(0, 8)) {
-        if (m[1]) addCandidate(m[1], 'بحث الويب');
-      }
-    }
-  } catch {}
-
-  // 5. مصغّرات يوتيوب باسم المتحدث + النبذة
-  try {
-    const ytQuery = `${cleanedName}${bioKeywords ? ' ' + bioKeywords : ''}`;
-    const ytUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(ytQuery)}`;
-    const ytRes = await fetchWithTimeout(ytUrl, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
-        'Accept-Language': 'ar,en;q=0.9',
-      },
-    });
-    if (ytRes.ok) {
-      const ytHtml = await ytRes.text();
-      const avatarMatches = [...ytHtml.matchAll(/https:\/\/yt3\.ggpht\.com\/[a-zA-Z0-9_-]+(?:=s\d+[^"\\]*)?/g)];
-      for (const m of avatarMatches.slice(0, 4)) {
-        if (m[0]) addCandidate(m[0], 'YouTube');
       }
     }
   } catch {}
@@ -1737,6 +1748,37 @@ async function processUploadedFile(f, titleLabel, ghCreds) {
   return { isPdf: ext === '.pdf', value: f.filename };
 }
 
+/** رفع صورة متحدث مباشرة إلى public/images/speakers/ (على GitHub في Vercel أو محلياً) */
+async function processUploadedSpeakerPhoto(f, speakerName, ghCreds) {
+  const ext = path.extname(f.originalname || '.jpg').toLowerCase() || '.jpg';
+  const uniqueName = `${uuidv4()}${ext}`;
+  const publicPath = `/images/speakers/${uniqueName}`;
+  if (f.buffer) {
+    if (!ghCreds.token || !ghCreds.owner || !ghCreds.repo) {
+      throw new Error('رفع صورة المتحدث على Vercel يتطلب ضبط متغيرات GitHub (GITHUB_TOKEN, GITHUB_OWNER, GITHUB_REPO)');
+    }
+    const upRes = await uploadFileToGitHub({
+      ...ghCreds,
+      repoPath: `public/images/speakers/${uniqueName}`,
+      base64Content: f.buffer.toString('base64'),
+      message: `رفع صورة متحدث: ${speakerName || uniqueName}`,
+    });
+    if (!upRes.success) {
+      throw new Error(upRes.error || 'فشل رفع صورة المتحدث إلى GitHub');
+    }
+    return publicPath;
+  }
+
+  const speakersImgDir = path.join(PUBLIC_DIR, 'images', 'speakers');
+  if (!fs.existsSync(speakersImgDir)) {
+    fs.mkdirSync(speakersImgDir, { recursive: true });
+  }
+  const destPath = path.join(speakersImgDir, uniqueName);
+  fs.copyFileSync(f.path, destPath);
+  try { fs.unlinkSync(f.path); } catch {}
+  return publicPath;
+}
+
 /**
  * POST /api/upload
  * إضافة وتوثيق مادة علمية جديدة (رابط جوجل درايف أو رفع ملف محلي) مع مزامنة GitHub
@@ -1769,7 +1811,7 @@ app.post('/api/upload', requireAdmin, uploadMiddleware, async (req, res) => {
     let finalHtmlUrl = (htmlUrl || '').trim();
     let finalPdfUrl = (pdfUrl || '').trim();
     const finalCoverImage = (coverImage || coverUrl || '').trim();
-    const finalSpeakerImage = (speakerImage || speakerImageUrl || '').trim();
+    let finalSpeakerImage = (speakerImage || speakerImageUrl || '').trim();
     const finalSpeakerBio = (speakerBio || '').trim();
 
     const ghCreds = extractGitHubCreds(req);
@@ -1788,6 +1830,9 @@ app.post('/api/upload', requireAdmin, uploadMiddleware, async (req, res) => {
         const uploaded = await processUploadedFile(req.files.file[0], title.trim(), ghCreds);
         if (uploaded.isPdf) finalPdfUrl = uploaded.value;
         else finalHtmlUrl = uploaded.value;
+      }
+      if (req.files.speakerPhotoFile && req.files.speakerPhotoFile[0]) {
+        finalSpeakerImage = await processUploadedSpeakerPhoto(req.files.speakerPhotoFile[0], speaker, ghCreds);
       }
     }
 
@@ -1918,7 +1963,7 @@ app.put('/api/files/:id', requireAdmin, uploadMiddleware, async (req, res) => {
       current.speakerBio = speakerBio.trim();
     }
 
-    // استبدال ملف HTML التفاعلي إذا رُفع ملف جديد في نافذة التعديل (مع الحفاظ على id وعدّاد القراءات)
+    // استبدال ملف HTML التفاعلي أو صورة المتحدث إذا رُفع ملف جديد في نافذة التعديل (مع الحفاظ على id وعدّاد القراءات)
     if (req.files) {
       const newHtml = (req.files.htmlFile && req.files.htmlFile[0]) || (req.files.file && req.files.file[0]);
       if (newHtml) {
@@ -1926,6 +1971,11 @@ app.put('/api/files/:id', requireAdmin, uploadMiddleware, async (req, res) => {
         current.htmlUrl = uploaded.value;
         current.htmlFile = uploaded.value;
         current.filename = uploaded.value || current.filename;
+      }
+      if (req.files.speakerPhotoFile && req.files.speakerPhotoFile[0]) {
+        const uploadedSpeakerPath = await processUploadedSpeakerPhoto(req.files.speakerPhotoFile[0], current.speaker, ghCreds);
+        current.speakerImage = uploadedSpeakerPath;
+        current.speakerPhoto = uploadedSpeakerPath;
       }
     }
 

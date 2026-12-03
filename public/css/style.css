@@ -1941,11 +1941,10 @@ img {
     position: relative;
     width: calc(100% + 48px);
     margin: -24px -24px 16px -24px;
-    aspect-ratio: 6 / 5;
-    height: auto;
+    height: 215px;
     overflow: hidden;
     border-radius: var(--radius) var(--radius) 0 0;
-    background: linear-gradient(135deg, #32071d 0%, #4A0E2E 50%, #1f0512 100%);
+    background: #faf6ee;
     border-bottom: 2px solid var(--gold);
 }
 
@@ -1956,6 +1955,76 @@ img {
     object-position: top center;
     display: block;
     transition: transform 0.4s ease;
+}
+
+/* الغلاف التفاعلي الموحّد للبطاقات (مطابق لترويسة ملفات مُذكِر التفاعلية) */
+.mudhakkir-card-header-cover {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 28px 18px 14px;
+    background: linear-gradient(180deg, #fdfbf7 0%, #f5efe2 100%);
+    position: relative;
+    box-sizing: border-box;
+    color: #2c101d;
+}
+
+.mudhakkir-card-header-cover::after {
+    content: "";
+    position: absolute;
+    inset: 8px;
+    border: 1px solid rgba(74, 14, 46, 0.16);
+    border-radius: 8px;
+    pointer-events: none;
+}
+
+.mchc-logo {
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    object-fit: cover;
+    border: 2px solid var(--gold);
+    box-shadow: 0 2px 8px rgba(74, 14, 46, 0.22);
+    margin-bottom: 8px;
+    flex-shrink: 0;
+}
+
+.mchc-title {
+    font-size: 1rem;
+    font-weight: 800;
+    color: #4A0E2E;
+    line-height: 1.35;
+    margin: 0 0 6px;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    max-width: 94%;
+}
+
+.mchc-speaker {
+    font-size: 0.84rem;
+    font-weight: 700;
+    color: #6b2446;
+    margin: 0 0 4px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 90%;
+}
+
+.mchc-transcriber {
+    font-size: 0.75rem;
+    color: #5c4b52;
+    margin: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 90%;
 }
 
 .item-card:hover .item-card-cover {

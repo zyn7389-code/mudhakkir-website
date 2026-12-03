@@ -278,10 +278,13 @@
                         </div>
                         <div class="form-group">
                             <label for="file-speaker-image">رابط صورة المقدِّم (Google Drive أو رابط مباشر)</label>
-                            <div style="display: flex; gap: 8px; align-items: center;">
+                            <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
                                 <img id="speaker-photo-preview" src="assets/default-speaker.svg" alt="معاينة صورة المقدّم" referrerpolicy="no-referrer" class="hidden" style="width: 38px; height: 38px; border-radius: 50%; object-fit: cover; border: 1.5px solid var(--gold); flex-shrink: 0;">
-                                <input type="url" id="file-speaker-image" class="form-input" placeholder="https://drive.google.com/file/d/... أو رابط صورة المقدّم" style="flex: 1;">
+                                <input type="url" id="file-speaker-image" class="form-input" placeholder="https://drive.google.com/file/d/... أو رابط صورة المقدّم" style="flex: 1; min-width: 180px;">
                                 <button type="button" id="btn-fetch-speaker-photo" class="btn btn-outline btn-sm" title="جلب صورة المقدّم أو الانتقال لصورة أخرى" style="white-space: nowrap;">🔍 جلب الصورة / صورة أخرى</button>
+                                <input type="file" id="file-speaker-photo-upload" accept="image/*" class="hidden">
+                                <button type="button" id="btn-upload-speaker-photo" class="btn btn-outline btn-sm" title="رفع صورة المتحدث من جهازك إلى المستودع" style="white-space: nowrap;">📤 رفع صورة من الجهاز</button>
+                                <button type="button" id="btn-google-speaker-search" class="btn btn-outline btn-sm" title="فتح بحث صور جوجل باسم المتحدث" style="white-space: nowrap;">🌐 بحث في صور جوجل</button>
                             </div>
                             <div id="speaker-photo-status" class="hidden" style="font-size: 0.78rem; color: var(--gold); margin-top: 5px;"></div>
                             <div id="speaker-photo-strip" class="hidden" style="display: flex; gap: 6px; overflow-x: auto; padding: 6px 2px; margin-top: 4px;"></div>
@@ -429,10 +432,13 @@
                     </div>
                     <div class="form-group">
                         <label>رابط صورة المقدّم (Google Drive أو مباشر)</label>
-                        <div style="display: flex; gap: 8px; align-items: center;">
+                        <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
                             <img id="edit-speaker-photo-preview" src="assets/default-speaker.svg" alt="معاينة صورة المقدّم" referrerpolicy="no-referrer" class="hidden" style="width: 36px; height: 36px; border-radius: 50%; object-fit: cover; border: 1.5px solid var(--gold); flex-shrink: 0;">
-                            <input type="url" id="edit-speaker-image-url" class="form-input" placeholder="https://drive.google.com/file/d/... أو رابط صورة المقدّم" style="flex: 1;">
+                            <input type="url" id="edit-speaker-image-url" class="form-input" placeholder="https://drive.google.com/file/d/... أو رابط صورة المقدّم" style="flex: 1; min-width: 180px;">
                             <button type="button" id="btn-edit-fetch-speaker-photo" class="btn btn-outline btn-sm" title="جلب صورة المقدّم أو الانتقال لصورة أخرى" style="white-space: nowrap;">🔍 جلب الصورة / صورة أخرى</button>
+                            <input type="file" id="edit-speaker-photo-file" accept="image/*" class="hidden">
+                            <button type="button" id="btn-edit-upload-speaker-photo" class="btn btn-outline btn-sm" title="رفع صورة المتحدث من جهازك إلى المستودع" style="white-space: nowrap;">📤 رفع صورة من الجهاز</button>
+                            <button type="button" id="btn-edit-google-speaker-search" class="btn btn-outline btn-sm" title="فتح بحث صور جوجل باسم المتحدث" style="white-space: nowrap;">🌐 بحث في صور جوجل</button>
                         </div>
                         <div id="edit-speaker-photo-status" class="hidden" style="font-size: 0.78rem; color: var(--gold); margin-top: 5px;"></div>
                         <div id="edit-speaker-photo-strip" class="hidden" style="display: flex; gap: 6px; overflow-x: auto; padding: 6px 2px; margin-top: 4px;"></div>
