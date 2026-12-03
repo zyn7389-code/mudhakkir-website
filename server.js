@@ -647,7 +647,7 @@ async function syncFilesJsonToGitHub({ owner, repo, token, branch, content, mess
 // ──────────────────────────────────────────────
 const fileFilter = (req, file, cb) => {
   const ext = path.extname(file.originalname).toLowerCase();
-  const isImageField = file.fieldname === 'speakerPhotoFile';
+  const isImageField = file.fieldname === 'speakerPhotoFile' || file.fieldname === 'coverFile';
   if (isImageField && ['.jpg', '.jpeg', '.png', '.webp', '.gif'].includes(ext)) {
     cb(null, true);
   } else if (ext === '.html' || ext === '.htm' || ext === '.pdf') {
@@ -691,6 +691,7 @@ const uploadMiddleware = (req, res, next) => {
     { name: 'pdfFile', maxCount: 1 },
     { name: 'file', maxCount: 1 },
     { name: 'speakerPhotoFile', maxCount: 1 },
+    { name: 'coverFile', maxCount: 1 },
   ]);
   return runMulter(req, res, (err) => {
     if (err) {
@@ -1368,19 +1369,38 @@ app.get('/api/proxy-pdf/:id', async (req, res) => {
       return res.status(404).json({ error: 'لا يوجد ملف PDF لهذه المادة' });
     }
 
+    res.setHeader('Access-Control-Allow-Origin', '*');
     let targetUrl = rawPdf.trim();
     const driveMatch = targetUrl.match(/(?:file\/d\/|uc\?[^\s]*id=|open\?id=|document\/d\/|[?&]id=)([a-zA-Z0-9_-]+)/);
     if (driveMatch && driveMatch[1]) {
       targetUrl = `https://drive.google.com/uc?export=download&id=${driveMatch[1]}`;
     } else if (!/^https?:\/\//i.test(targetUrl)) {
-      const safePath = targetUrl.startsWith('/') ? targetUrl.slice(1) : `uploads/${path.basename(targetUrl)}`;
-      const localPath = path.join(__dirname, safePath.startsWith('pdfs/') ? path.join('public', safePath) : safePath);
-      if (fs.existsSync(localPath)) {
-        res.setHeader('Content-Type', 'application/pdf');
-        res.setHeader('Content-Disposition', 'inline');
-        return res.sendFile(localPath);
+      const cleanRel = targetUrl.replace(/^\/+/, '').replace(/^public\//i, '');
+      const baseName = path.basename(cleanRel);
+      const candidates = [
+        path.join(__dirname, 'public', cleanRel),
+        path.join(__dirname, 'public', 'pdfs', baseName),
+        path.join(__dirname, cleanRel),
+        path.join(__dirname, 'uploads', baseName),
+      ];
+
+      for (const localPath of candidates) {
+        if (fs.existsSync(localPath) && fs.statSync(localPath).isFile()) {
+          res.setHeader('Content-Type', 'application/pdf');
+          res.setHeader('Content-Disposition', 'inline');
+          res.setHeader('Access-Control-Allow-Origin', '*');
+          return res.sendFile(localPath);
+        }
       }
-      return res.status(404).json({ error: 'الملف غير موجود' });
+
+      // على Vercel قد تكون الملفات الثابتة في public/pdfs/ متاحة عبر CDN الدومين نفسه
+      if (req.headers.host) {
+        const proto = req.headers['x-forwarded-proto'] || req.protocol || 'https';
+        const webPath = cleanRel.startsWith('pdfs/') ? cleanRel : `pdfs/${baseName}`;
+        targetUrl = `${proto}://${req.headers.host}/${webPath}`;
+      } else {
+        return res.status(404).json({ error: 'الملف غير موجود' });
+      }
     }
 
     const response = await fetch(targetUrl, {
@@ -1393,6 +1413,7 @@ app.get('/api/proxy-pdf/:id', async (req, res) => {
     const buf = Buffer.from(await response.arrayBuffer());
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', 'inline');
+    res.setHeader('Access-Control-Allow-Origin', '*');
     res.send(buf);
   } catch (err) {
     console.error('PDF proxy error:', err);
@@ -1748,32 +1769,32 @@ async function processUploadedFile(f, titleLabel, ghCreds) {
   return { isPdf: ext === '.pdf', value: f.filename };
 }
 
-/** رفع صورة متحدث مباشرة إلى public/images/speakers/ (على GitHub في Vercel أو محلياً) */
-async function processUploadedSpeakerPhoto(f, speakerName, ghCreds) {
+/** رفع صورة عامة (غلاف مادة أو صورة متحدث) إلى public/images/<subdir>/ */
+async function processUploadedPublicImage(f, subdir, label, ghCreds) {
   const ext = path.extname(f.originalname || '.jpg').toLowerCase() || '.jpg';
   const uniqueName = `${uuidv4()}${ext}`;
-  const publicPath = `/images/speakers/${uniqueName}`;
+  const publicPath = `/images/${subdir}/${uniqueName}`;
   if (f.buffer) {
     if (!ghCreds.token || !ghCreds.owner || !ghCreds.repo) {
-      throw new Error('رفع صورة المتحدث على Vercel يتطلب ضبط متغيرات GitHub (GITHUB_TOKEN, GITHUB_OWNER, GITHUB_REPO)');
+      throw new Error('رفع الصور على Vercel يتطلب ضبط متغيرات GitHub (GITHUB_TOKEN, GITHUB_OWNER, GITHUB_REPO)');
     }
     const upRes = await uploadFileToGitHub({
       ...ghCreds,
-      repoPath: `public/images/speakers/${uniqueName}`,
+      repoPath: `public/images/${subdir}/${uniqueName}`,
       base64Content: f.buffer.toString('base64'),
-      message: `رفع صورة متحدث: ${speakerName || uniqueName}`,
+      message: `رفع صورة (${subdir}): ${label || uniqueName}`,
     });
     if (!upRes.success) {
-      throw new Error(upRes.error || 'فشل رفع صورة المتحدث إلى GitHub');
+      throw new Error(upRes.error || 'فشل رفع الصورة إلى GitHub');
     }
     return publicPath;
   }
 
-  const speakersImgDir = path.join(PUBLIC_DIR, 'images', 'speakers');
-  if (!fs.existsSync(speakersImgDir)) {
-    fs.mkdirSync(speakersImgDir, { recursive: true });
+  const targetDir = path.join(PUBLIC_DIR, 'images', subdir);
+  if (!fs.existsSync(targetDir)) {
+    fs.mkdirSync(targetDir, { recursive: true });
   }
-  const destPath = path.join(speakersImgDir, uniqueName);
+  const destPath = path.join(targetDir, uniqueName);
   fs.copyFileSync(f.path, destPath);
   try { fs.unlinkSync(f.path); } catch {}
   return publicPath;
@@ -1810,7 +1831,7 @@ app.post('/api/upload', requireAdmin, uploadMiddleware, async (req, res) => {
 
     let finalHtmlUrl = (htmlUrl || '').trim();
     let finalPdfUrl = (pdfUrl || '').trim();
-    const finalCoverImage = (coverImage || coverUrl || '').trim();
+    let finalCoverImage = (coverImage || coverUrl || '').trim();
     let finalSpeakerImage = (speakerImage || speakerImageUrl || '').trim();
     const finalSpeakerBio = (speakerBio || '').trim();
 
@@ -1832,7 +1853,10 @@ app.post('/api/upload', requireAdmin, uploadMiddleware, async (req, res) => {
         else finalHtmlUrl = uploaded.value;
       }
       if (req.files.speakerPhotoFile && req.files.speakerPhotoFile[0]) {
-        finalSpeakerImage = await processUploadedSpeakerPhoto(req.files.speakerPhotoFile[0], speaker, ghCreds);
+        finalSpeakerImage = await processUploadedPublicImage(req.files.speakerPhotoFile[0], 'speakers', speaker, ghCreds);
+      }
+      if (req.files.coverFile && req.files.coverFile[0]) {
+        finalCoverImage = await processUploadedPublicImage(req.files.coverFile[0], 'covers', title.trim(), ghCreds);
       }
     }
 
@@ -1973,9 +1997,14 @@ app.put('/api/files/:id', requireAdmin, uploadMiddleware, async (req, res) => {
         current.filename = uploaded.value || current.filename;
       }
       if (req.files.speakerPhotoFile && req.files.speakerPhotoFile[0]) {
-        const uploadedSpeakerPath = await processUploadedSpeakerPhoto(req.files.speakerPhotoFile[0], current.speaker, ghCreds);
+        const uploadedSpeakerPath = await processUploadedPublicImage(req.files.speakerPhotoFile[0], 'speakers', current.speaker, ghCreds);
         current.speakerImage = uploadedSpeakerPath;
         current.speakerPhoto = uploadedSpeakerPath;
+      }
+      if (req.files.coverFile && req.files.coverFile[0]) {
+        const uploadedCoverPath = await processUploadedPublicImage(req.files.coverFile[0], 'covers', current.title || req.params.id, ghCreds);
+        current.coverImage = uploadedCoverPath;
+        if (current.coverUrl !== undefined) current.coverUrl = uploadedCoverPath;
       }
     }
 

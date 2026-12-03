@@ -26,6 +26,7 @@
     <link rel="apple-touch-icon" href="assets/logo.jpg">
     <link rel="manifest" href="/manifest.json">
     <script src="https://accounts.google.com/gsi/client" async defer></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" defer></script>
     <script>
       window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };
     </script>
@@ -79,7 +80,10 @@
             <div class="item-detail-card" id="item-container">
                 <div class="item-detail-layout">
                     <div class="item-cover-aside" id="item-cover-wrap">
-                        <img id="item-cover-img" src="assets/default-cover.svg" alt="غلاف المادة">
+                        <div class="item-cover-skeleton hidden" id="item-cover-skeleton"></div>
+                        <canvas id="item-cover-canvas" class="hidden" aria-label="غلاف الصفحة الأولى من ملف PDF"></canvas>
+                        <img id="item-cover-img" alt="غلاف المادة" class="hidden">
+                        <div id="item-cover-fallback" class="hidden" style="width: 100%; height: 100%;"></div>
                     </div>
                     <div class="item-detail-header" style="flex: 1;">
                         <div class="item-meta-top">

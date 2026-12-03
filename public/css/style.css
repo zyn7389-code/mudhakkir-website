@@ -2089,20 +2089,38 @@ img {
 }
 
 .item-cover-aside {
+    position: relative;
+    width: 100%;
+    max-width: 260px;
+    margin: 0 auto;
     border-radius: var(--radius);
     overflow: hidden;
-    box-shadow: 0 6px 24px rgba(0,0,0,0.4);
-    border: 2px solid var(--border);
-    background: #2b0c1b;
-    aspect-ratio: 3 / 4;
+    box-shadow: 0 8px 26px rgba(0, 0, 0, 0.35);
+    border: 1.5px solid rgba(247, 186, 7, 0.4);
+    background: #ffffff;
+    aspect-ratio: 210 / 297;
 }
 
-.item-cover-aside img {
+.item-cover-aside img,
+.item-cover-aside canvas {
     width: 100%;
     height: 100%;
-    object-fit: cover;
-    object-position: top center;
+    object-fit: contain;
     display: block;
+}
+
+.item-cover-skeleton {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, #f3ede2 25%, #faf6ee 50%, #f3ede2 75%);
+    background-size: 200% 100%;
+    animation: itemCoverShimmer 1.3s infinite linear;
+    z-index: 2;
+}
+
+@keyframes itemCoverShimmer {
+    0% { background-position: 200% 0; }
+    100% { background-position: -200% 0; }
 }
 
 .item-speaker-row {
