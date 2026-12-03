@@ -174,12 +174,12 @@ function renderItemCardCoverHtml(item, category, status) {
     const statusLabel = escapeHtml(status || (item && item.reviewStatus) || 'مراجَع');
     const itemId = encodeURIComponent((item && item.id) || '');
 
-    const customCover = (item && item.coverImage && typeof item.coverImage === 'string' && item.coverImage.trim())
-        ? item.coverImage.trim()
-        : ((item && item.coverUrl && typeof item.coverUrl === 'string' && item.coverUrl.trim()) ? item.coverUrl.trim() : '');
+    const resolvedCover = resolveItemCover(item);
+    const hasCoverImage = Boolean(resolvedCover && resolvedCover !== 'assets/default-cover.svg');
+    const pdfFallback = resolvePdfCoverFallback(item);
 
     const interactiveHeaderHtml = `
-        <div class="mudhakkir-card-header-cover"${customCover ? ' style="display:none;"' : ''}>
+        <div class="mudhakkir-card-header-cover"${hasCoverImage ? ' style="display:none;"' : ''}>
             <img src="assets/logo.jpg" alt="شعار مذكر" class="mchc-logo" loading="lazy">
             <div class="mchc-title">${title}</div>
             <div class="mchc-speaker">🎙️ ${speaker}</div>
@@ -187,14 +187,14 @@ function renderItemCardCoverHtml(item, category, status) {
         </div>
     `;
 
-    const customImgHtml = customCover
-        ? `<img src="${escapeHtml(resolveImageUrl(customCover, 'cover'))}" alt="${title}" class="item-card-cover" loading="lazy" referrerpolicy="no-referrer" onerror="handleCoverImgError(this, '')">`
+    const coverImgHtml = hasCoverImage
+        ? `<img src="${escapeHtml(resolvedCover)}" alt="${title}" class="item-card-cover" loading="lazy" referrerpolicy="no-referrer" onerror="handleCoverImgError(this, '${escapeHtml(pdfFallback)}')">`
         : '';
 
     return `
         <div class="item-card-cover-wrap">
             <a href="item.html?id=${itemId}" style="display: block; width: 100%; height: 100%; text-decoration: none;">
-                ${customImgHtml}
+                ${coverImgHtml}
                 ${interactiveHeaderHtml}
             </a>
             <span class="item-card-cover-status">✓ ${statusLabel}</span>
