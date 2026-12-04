@@ -91,7 +91,16 @@ function createItemCard(item) {
     const hasPdf = rawPdf || (isHtmlPdf ? rawHtml : null);
 
     const openHtmlTarget = hasHtml ? sanitizeUrl(getMaterialFileUrl(hasHtml, 'html', true), `item.html?id=${encodeURIComponent(item.id)}`) : `item.html?id=${encodeURIComponent(item.id)}`;
-    const openPdfTarget = hasPdf ? `pdf-reader.html?id=${item.id}` : null;
+    let openPdfTarget = null;
+    if (hasPdf) {
+        const trimmedPdf = String(hasPdf).trim();
+        const proxyPdfUrl = `/api/proxy-pdf/${encodeURIComponent(item.id)}`;
+        openPdfTarget = (trimmedPdf.startsWith('/pdfs/') || trimmedPdf.startsWith('/library-pdfs/'))
+            ? sanitizeUrl(trimmedPdf, proxyPdfUrl)
+            : (trimmedPdf.startsWith(window.location.origin + '/pdfs/') || trimmedPdf.startsWith(window.location.origin + '/library-pdfs/'))
+                ? sanitizeUrl(trimmedPdf.slice(window.location.origin.length), proxyPdfUrl)
+                : proxyPdfUrl;
+    }
     const isSaved = isItemSaved(item.id);
 
     card.innerHTML = `
@@ -155,7 +164,10 @@ function createItemCard(item) {
     }
     const pdfLink = card.querySelector('.btn-item-pdf');
     if (pdfLink) {
-        pdfLink.addEventListener('click', (e) => e.stopPropagation());
+        pdfLink.addEventListener('click', (e) => {
+            e.stopPropagation();
+            recordReadHistory(item.id, item.title);
+        });
     }
     const favBtn = card.querySelector('.btn-fav-toggle');
     if (favBtn) {

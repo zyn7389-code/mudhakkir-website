@@ -189,7 +189,13 @@ function renderItem(item) {
         recordReadHistory(item.id, item.title);
     } else if (hasPdf) {
         interactiveBtn.style.display = 'none';
-        const pdfReaderPageUrl = `pdf-reader.html?id=${encodeURIComponent(item.id)}`;
+        const trimmedPdf = String(hasPdf).trim();
+        const proxyPdfUrl = `/api/proxy-pdf/${encodeURIComponent(item.id)}`;
+        const directPdfUrl = (trimmedPdf.startsWith('/pdfs/') || trimmedPdf.startsWith('/library-pdfs/'))
+            ? sanitizeUrl(trimmedPdf, proxyPdfUrl)
+            : (trimmedPdf.startsWith(window.location.origin + '/pdfs/') || trimmedPdf.startsWith(window.location.origin + '/library-pdfs/'))
+                ? sanitizeUrl(trimmedPdf.slice(window.location.origin.length), proxyPdfUrl)
+                : proxyPdfUrl;
         const safePdfSrc = sanitizeUrl(buildPdfPreviewUrl(hasPdf), '');
         if (safePdfSrc) {
             readerIframe.src = safePdfSrc;
@@ -198,9 +204,10 @@ function renderItem(item) {
         } else {
             readerSection.style.display = 'none';
         }
-        fullscreenBtn.href = pdfReaderPageUrl;
+        fullscreenBtn.href = directPdfUrl;
         fullscreenBtn.removeAttribute('target');
         fullscreenBtn.removeAttribute('rel');
+        fullscreenBtn.onclick = () => recordReadHistory(item.id, item.title);
         recordReadHistory(item.id, item.title);
     } else {
         interactiveBtn.style.display = 'none';
@@ -208,15 +215,22 @@ function renderItem(item) {
     }
 
     if (hasPdf && sanitizeUrl(pdfDownloadUrl, '')) {
-        const pdfReaderPageUrl = `pdf-reader.html?id=${encodeURIComponent(item.id)}`;
+        const trimmedPdf = String(hasPdf).trim();
+        const proxyPdfUrl = `/api/proxy-pdf/${encodeURIComponent(item.id)}`;
+        const directPdfUrl = (trimmedPdf.startsWith('/pdfs/') || trimmedPdf.startsWith('/library-pdfs/'))
+            ? sanitizeUrl(trimmedPdf, proxyPdfUrl)
+            : (trimmedPdf.startsWith(window.location.origin + '/pdfs/') || trimmedPdf.startsWith(window.location.origin + '/library-pdfs/'))
+                ? sanitizeUrl(trimmedPdf.slice(window.location.origin.length), proxyPdfUrl)
+                : proxyPdfUrl;
         pdfBtn.href = sanitizeUrl(pdfDownloadUrl, '#');
         pdfBtn.setAttribute('download', '');
         pdfBtn.removeAttribute('target');
         pdfBtn.style.display = 'inline-flex';
         if (openPdfWindowBtn) {
-            openPdfWindowBtn.href = pdfReaderPageUrl;
+            openPdfWindowBtn.href = directPdfUrl;
             openPdfWindowBtn.removeAttribute('target');
             openPdfWindowBtn.removeAttribute('rel');
+            openPdfWindowBtn.onclick = () => recordReadHistory(item.id, item.title);
             openPdfWindowBtn.style.display = 'inline-flex';
         }
     } else {
@@ -1161,7 +1175,16 @@ function createRelatedItemCard(item) {
     const hasPdf = rawPdf || (isHtmlPdf ? rawHtml : null);
 
     const openHtmlTarget = hasHtml ? sanitizeUrl(getMaterialFileUrl(hasHtml, 'html', true), `item.html?id=${encodeURIComponent(item.id)}`) : `item.html?id=${encodeURIComponent(item.id)}`;
-    const openPdfTarget = hasPdf ? `pdf-reader.html?id=${encodeURIComponent(item.id)}` : null;
+    let openPdfTarget = null;
+    if (hasPdf) {
+        const trimmedPdf = String(hasPdf).trim();
+        const proxyPdfUrl = `/api/proxy-pdf/${encodeURIComponent(item.id)}`;
+        openPdfTarget = (trimmedPdf.startsWith('/pdfs/') || trimmedPdf.startsWith('/library-pdfs/'))
+            ? sanitizeUrl(trimmedPdf, proxyPdfUrl)
+            : (trimmedPdf.startsWith(window.location.origin + '/pdfs/') || trimmedPdf.startsWith(window.location.origin + '/library-pdfs/'))
+                ? sanitizeUrl(trimmedPdf.slice(window.location.origin.length), proxyPdfUrl)
+                : proxyPdfUrl;
+    }
     const isSaved = isItemSaved(item.id);
     const safeTitleAttr = escapeHtml(item.title || '').replace(/'/g, '&#39;');
     const safeIdAttr = escapeHtml(String(item.id || '')).replace(/'/g, '&#39;');
@@ -1197,7 +1220,7 @@ function createRelatedItemCard(item) {
                 </a>
             `}
             ${hasPdf ? `
-                <a href="${openPdfTarget}" class="btn-item btn-item-pdf" onclick="event.stopPropagation();">
+                <a href="${escapeHtml(openPdfTarget)}" class="btn-item btn-item-pdf" onclick="event.stopPropagation(); recordReadHistory('${safeIdAttr}', '${safeTitleAttr}')">
                     📕 PDF
                 </a>
             ` : ''}
