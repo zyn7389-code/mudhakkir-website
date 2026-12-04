@@ -143,7 +143,7 @@ function createLibraryCard(item) {
     const hasHtml = isHtmlPdf ? null : rawHtml;
     const hasPdf = rawPdf || (isHtmlPdf ? rawHtml : null);
 
-    const openHtmlTarget = hasHtml ? `reader.html?id=${item.id}` : `item.html?id=${item.id}`;
+    const openHtmlTarget = hasHtml ? sanitizeUrl(getMaterialFileUrl(hasHtml, 'html', true), `item.html?id=${encodeURIComponent(item.id)}`) : `item.html?id=${encodeURIComponent(item.id)}`;
     const openPdfTarget = hasPdf ? `pdf-reader.html?id=${item.id}` : null;
     const isSaved = isItemSaved(item.id);
 

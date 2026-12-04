@@ -171,12 +171,14 @@ function renderItem(item) {
             isPdfOrGitHubReleaseUrl(htmlViewUrl) ? buildPdfPreviewUrl(htmlViewUrl) : htmlViewUrl,
             ''
         );
-        const readerPageUrl = `reader.html?id=${encodeURIComponent(item.id)}`;
-        interactiveBtn.href = readerPageUrl;
+        const directHtmlUrl = safeInteractiveIframeSrc || sanitizeUrl(htmlViewUrl, `item.html?id=${encodeURIComponent(item.id)}`);
+        interactiveBtn.href = directHtmlUrl;
         interactiveBtn.removeAttribute('target');
+        interactiveBtn.onclick = () => recordReadHistory(item.id, item.title);
         interactiveBtn.style.display = 'inline-flex';
-        fullscreenBtn.href = readerPageUrl;
+        fullscreenBtn.href = directHtmlUrl;
         fullscreenBtn.removeAttribute('target');
+        fullscreenBtn.onclick = () => recordReadHistory(item.id, item.title);
         if (safeInteractiveIframeSrc) {
             readerIframe.src = safeInteractiveIframeSrc;
             if (readerTitle) readerTitle.textContent = 'معاينة المطالعة التفاعلية داخل الموقع';
@@ -1158,7 +1160,7 @@ function createRelatedItemCard(item) {
     const hasHtml = isHtmlPdf ? null : rawHtml;
     const hasPdf = rawPdf || (isHtmlPdf ? rawHtml : null);
 
-    const openHtmlTarget = hasHtml ? `reader.html?id=${encodeURIComponent(item.id)}` : `item.html?id=${encodeURIComponent(item.id)}`;
+    const openHtmlTarget = hasHtml ? sanitizeUrl(getMaterialFileUrl(hasHtml, 'html', true), `item.html?id=${encodeURIComponent(item.id)}`) : `item.html?id=${encodeURIComponent(item.id)}`;
     const openPdfTarget = hasPdf ? `pdf-reader.html?id=${encodeURIComponent(item.id)}` : null;
     const isSaved = isItemSaved(item.id);
     const safeTitleAttr = escapeHtml(item.title || '').replace(/'/g, '&#39;');
