@@ -97,6 +97,7 @@ function isRestrictedCorsRoute(req) {
     p === '/api/admin' ||
     p === '/api/verify-admin' ||
     p === '/api/admin-config' ||
+    p === '/api/auth/session' ||
     p.startsWith('/api/github-') ||
     p === '/api/stats/admin' ||
     p === '/api/stats/reset' ||
@@ -722,13 +723,13 @@ function verifyAdminToken(token) {
   }
 }
 
-/** إنشاء توكن جلسة موقّع للمستخدم الموثّق عبر Google (صالح 24 ساعة) */
+/** إنشاء توكن جلسة موقّع للمستخدم الموثّق عبر Google (صالح 30 يوماً) */
 function createUserToken(email) {
   const payload = Buffer.from(JSON.stringify({
     role: 'user',
     email: String(email || '').toLowerCase().trim(),
     isGoogle: true,
-    exp: Date.now() + 24 * 60 * 60 * 1000
+    exp: Date.now() + 30 * 24 * 60 * 60 * 1000
   })).toString('base64url');
   const sig = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
   return `${payload}.${sig}`;
@@ -2322,6 +2323,31 @@ app.post('/api/auth/google', checkAuthRateLimit, (req, res) => {
     });
   }).on('error', () => {
     res.status(502).json({ error: 'تعذر الاتصال بخدمة التحقق من Google' });
+  });
+});
+
+/** GET /api/auth/session — التحقق من جلسة المستخدم واستعادة توكن المدير عند المطابقة */
+app.get('/api/auth/session', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const userToken = String(req.headers['x-user-token'] || '').trim();
+  const verifiedUser = verifyUserToken(userToken);
+  const cfg = readAdminConfig();
+  const adminEmail = getEffectiveAdminEmail(cfg);
+  const cleanEmail = verifiedUser ? String(verifiedUser.email || '').toLowerCase().trim() : '';
+  const isAdmin = Boolean(verifiedUser && verifiedUser.isGoogle === true && adminEmail && cleanEmail === adminEmail);
+
+  if (isAdmin) {
+    return res.json({
+      valid: true,
+      isAdmin: true,
+      adminToken: createAdminToken()
+    });
+  }
+
+  return res.json({
+    valid: Boolean(verifiedUser),
+    isAdmin: false,
+    adminToken: null
   });
 });
 

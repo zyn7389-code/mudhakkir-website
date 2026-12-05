@@ -345,6 +345,7 @@ function completeGoogleLogin(userData) {
         picture: isSafeAvatarUrl(userData.picture) ? userData.picture.trim() : '/assets/logo.jpg',
         isGoogle: true,
         verified: true,
+        userToken: userData.userToken || null,
         loginDate: new Date().toISOString()
     };
 
@@ -411,6 +412,7 @@ async function handleGoogleAuth() {
                     if (verifyRes.ok && verifyData.user && verifyData.user.verified) {
                         completeGoogleLogin({
                             ...verifyData.user,
+                            userToken: verifyData.userToken || null,
                             adminToken: verifyData.adminToken || null
                         });
                     } else {
@@ -451,6 +453,23 @@ function initAuthUI() {
     }
 
     updateUserUI();
+
+    const savedUser = getLoggedInUser();
+    if (savedUser && savedUser.userToken && !sessionStorage.getItem(ADMIN_TOKEN_KEY)) {
+        fetch('/api/auth/session', {
+            method: 'GET',
+            headers: { 'x-user-token': savedUser.userToken },
+            cache: 'no-store'
+        })
+            .then((res) => (res.ok ? res.json() : null))
+            .then((data) => {
+                if (data && data.isAdmin && data.adminToken) {
+                    sessionStorage.setItem(ADMIN_TOKEN_KEY, data.adminToken);
+                    updateUserUI();
+                }
+            })
+            .catch(() => {});
+    }
 
     if (btnGoogleLogin) {
         btnGoogleLogin.addEventListener('click', handleGoogleAuth);
