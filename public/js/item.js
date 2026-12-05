@@ -18,6 +18,127 @@ document.addEventListener('DOMContentLoaded', async () => {
     await loadItemDetails(itemId);
 });
 
+function parseYoutubeUrl(rawUrl) {
+    if (!rawUrl || typeof rawUrl !== 'string') return null;
+    const trimmed = rawUrl.trim();
+    if (!trimmed) return null;
+    let parsed;
+    try {
+        parsed = new URL(trimmed);
+    } catch {
+        return null;
+    }
+    if (parsed.protocol !== 'https:') return null;
+    const host = parsed.hostname.toLowerCase();
+    if (!['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be', 'www.youtu.be'].includes(host)) {
+        return null;
+    }
+
+    const VIDEO_ID_RE = /^[a-zA-Z0-9_-]{11}$/;
+    const PLAYLIST_ID_RE = /^[a-zA-Z0-9_-]{10,64}$/;
+
+    let videoId = null;
+    let playlistId = null;
+
+    const rawList = parsed.searchParams.get('list');
+    if (rawList && PLAYLIST_ID_RE.test(rawList)) {
+        playlistId = rawList;
+    }
+
+    if (host === 'youtu.be' || host === 'www.youtu.be') {
+        const seg = parsed.pathname.split('/').filter(Boolean)[0] || '';
+        if (VIDEO_ID_RE.test(seg)) videoId = seg;
+    } else {
+        const vParam = parsed.searchParams.get('v');
+        if (vParam && VIDEO_ID_RE.test(vParam)) {
+            videoId = vParam;
+        } else {
+            const pathParts = parsed.pathname.split('/').filter(Boolean);
+            if (pathParts.length >= 2 && (pathParts[0] === 'shorts' || pathParts[0] === 'live')) {
+                if (VIDEO_ID_RE.test(pathParts[1])) {
+                    videoId = pathParts[1];
+                }
+            }
+        }
+    }
+
+    if (!videoId && !playlistId) return null;
+    return { videoId, playlistId };
+}
+
+function renderYoutubeFacade(youtubeUrl, title) {
+    const box = document.getElementById('yt-lecture-box');
+    if (!box) return;
+    box.replaceChildren();
+
+    const parsed = parseYoutubeUrl(youtubeUrl);
+    if (!parsed) {
+        box.style.display = 'none';
+        return;
+    }
+
+    const { videoId, playlistId } = parsed;
+    const isSeries = Boolean(playlistId);
+    const badgeText = isSeries ? 'مشاهدة السلسلة' : 'مشاهدة المحاضرة';
+    const embedUrl = videoId
+        ? `https://www.youtube-nocookie.com/embed/${videoId}?autoplay=1&rel=0${playlistId ? `&list=${playlistId}` : ''}`
+        : `https://www.youtube-nocookie.com/embed/videoseries?list=${playlistId}&autoplay=1&rel=0`;
+
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = 'yt-facade-card';
+    card.setAttribute('aria-label', `${badgeText}: ${title || 'محاضرة مرئية'}`);
+
+    if (videoId) {
+        const thumb = document.createElement('img');
+        thumb.className = 'yt-facade-thumb';
+        thumb.src = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+        thumb.alt = title ? `غلاف فيديو: ${title}` : 'غلاف فيديو يوتيوب';
+        thumb.loading = 'lazy';
+        thumb.referrerPolicy = 'no-referrer';
+        card.appendChild(thumb);
+    } else {
+        const bg = document.createElement('div');
+        bg.className = 'yt-facade-playlist-bg';
+        card.appendChild(bg);
+    }
+
+    const overlay = document.createElement('div');
+    overlay.className = 'yt-facade-overlay';
+
+    const badge = document.createElement('span');
+    badge.className = 'yt-facade-badge';
+    badge.textContent = badgeText;
+
+    const playBtn = document.createElement('span');
+    playBtn.className = 'yt-facade-play-btn';
+    playBtn.setAttribute('aria-hidden', 'true');
+    playBtn.textContent = '▶';
+
+    overlay.appendChild(badge);
+    overlay.appendChild(playBtn);
+    card.appendChild(overlay);
+
+    card.addEventListener('click', () => {
+        const iframeWrap = document.createElement('div');
+        iframeWrap.className = 'yt-iframe-wrap';
+
+        const iframe = document.createElement('iframe');
+        iframe.className = 'yt-iframe';
+        iframe.src = embedUrl;
+        iframe.title = title || badgeText;
+        iframe.allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture';
+        iframe.allowFullscreen = true;
+        iframe.referrerPolicy = 'strict-origin-when-cross-origin';
+
+        iframeWrap.appendChild(iframe);
+        box.replaceChildren(iframeWrap);
+    }, { once: true });
+
+    box.appendChild(card);
+    box.style.display = 'block';
+}
+
 async function loadItemDetails(id) {
     try {
         const res = await fetch(`/api/files/${id}`);
@@ -50,6 +171,7 @@ function renderItem(item) {
 
     // غلاف المادة بنسبة A4 موحّدة (رسم الصفحة الأولى من PDF عبر PDF.js أو الغلاف المخصص أو التصميم التفاعلي الموحّد)
     renderItemDetailCover(item);
+    renderYoutubeFacade(item.youtubeUrl, item.title);
 
     const speakerLink = document.getElementById('item-speaker-link');
     const speakerNameEl = document.getElementById('item-speaker-name');

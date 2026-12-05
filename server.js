@@ -2416,6 +2416,25 @@ async function processUploadedPublicImage(f, subdir, label, ghCreds) {
   return publicPath;
 }
 
+function validateYoutubeUrl(rawUrl) {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) return { valid: true, value: '' };
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') {
+      return { valid: false, error: 'رابط يوتيوب يجب أن يبدأ بـ https://' };
+    }
+    const host = parsed.hostname.toLowerCase();
+    const allowedHosts = new Set(['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be', 'www.youtu.be']);
+    if (!allowedHosts.has(host)) {
+      return { valid: false, error: 'يُسمح فقط بروابط يوتيوب الرسمية (youtube.com أو youtu.be)' };
+    }
+    return { valid: true, value: trimmed };
+  } catch {
+    return { valid: false, error: 'صيغة رابط يوتيوب غير صحيحة' };
+  }
+}
+
 /**
  * POST /api/upload
  * إضافة وتوثيق مادة علمية جديدة (رابط جوجل درايف أو رفع ملف محلي) مع مزامنة GitHub
@@ -2429,6 +2448,7 @@ app.post('/api/upload', requireAdmin, uploadMiddleware, async (req, res) => {
       type = 'محاضرة',
       reviewStatus = 'مراجَع',
       originalSourceUrl,
+      youtubeUrl,
       description,
       featured,
       episodes,
@@ -2443,6 +2463,11 @@ app.post('/api/upload', requireAdmin, uploadMiddleware, async (req, res) => {
 
     if (!title || !title.trim()) {
       return res.status(400).json({ error: 'عنوان المادة مطلوب' });
+    }
+
+    const ytCheck = validateYoutubeUrl(youtubeUrl);
+    if (!ytCheck.valid) {
+      return res.status(400).json({ error: ytCheck.error });
     }
 
     let finalHtmlUrl = (htmlUrl || '').trim();
@@ -2491,6 +2516,7 @@ app.post('/api/upload', requireAdmin, uploadMiddleware, async (req, res) => {
       type: type.trim(),
       description: (description || '').trim(),
       originalSourceUrl: (originalSourceUrl || '').trim(),
+      youtubeUrl: ytCheck.value,
       reviewStatus: reviewStatus.trim(),
       featured: featured === 'true' || featured === true,
       htmlFile: finalHtmlUrl,
@@ -2552,6 +2578,7 @@ app.put('/api/files/:id', requireAdmin, uploadMiddleware, async (req, res) => {
       type,
       description,
       originalSourceUrl,
+      youtubeUrl,
       reviewStatus,
       featured,
       pdfUrl,
@@ -2579,6 +2606,13 @@ app.put('/api/files/:id', requireAdmin, uploadMiddleware, async (req, res) => {
     if (type !== undefined) current.type = type.trim();
     if (description !== undefined) current.description = description.trim();
     if (originalSourceUrl !== undefined) current.originalSourceUrl = originalSourceUrl.trim();
+    if (youtubeUrl !== undefined) {
+      const ytCheck = validateYoutubeUrl(youtubeUrl);
+      if (!ytCheck.valid) {
+        return res.status(400).json({ error: ytCheck.error });
+      }
+      current.youtubeUrl = ytCheck.value;
+    }
     if (reviewStatus !== undefined) current.reviewStatus = reviewStatus.trim();
     if (featured !== undefined) current.featured = featured === true || featured === 'true';
     if (pdfUrl !== undefined && (pdfUrl.trim() || !req.files)) {

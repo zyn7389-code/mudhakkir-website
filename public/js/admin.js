@@ -61,6 +61,7 @@ const editCategory = document.getElementById('edit-category');
 const editType = document.getElementById('edit-type');
 const editStatus = document.getElementById('edit-status');
 const editSource = document.getElementById('edit-source');
+const editYoutubeUrl = document.getElementById('edit-youtube-url');
 const editDesc = document.getElementById('edit-desc');
 const editPdfUrl = document.getElementById('edit-pdf-url');
 const editHtmlUrl = document.getElementById('edit-html-url');
@@ -709,6 +710,8 @@ uploadForm.addEventListener('submit', async (e) => {
     const type = document.getElementById('file-type').value;
     const reviewStatus = document.getElementById('file-status').value;
     const source = document.getElementById('file-source').value.trim();
+    const youtubeUrlEl = document.getElementById('file-youtube-url');
+    const youtubeUrl = youtubeUrlEl ? youtubeUrlEl.value.trim() : '';
     const desc = document.getElementById('file-desc').value.trim();
 
     const pdfDriveUrl = document.getElementById('pdf-drive-url').value.trim();
@@ -750,6 +753,7 @@ uploadForm.addEventListener('submit', async (e) => {
             formData.append('type', type);
             formData.append('reviewStatus', reviewStatus);
             formData.append('originalSourceUrl', source);
+            formData.append('youtubeUrl', youtubeUrl);
             formData.append('description', desc);
             formData.append('pdfUrl', pdfDriveUrl);
             formData.append('htmlUrl', htmlDriveUrl);
@@ -792,6 +796,7 @@ uploadForm.addEventListener('submit', async (e) => {
                     type,
                     reviewStatus,
                     originalSourceUrl: source,
+                    youtubeUrl: youtubeUrl,
                     description: desc,
                     pdfUrl: pdfDriveUrl,
                     htmlUrl: htmlDriveUrl,
@@ -863,6 +868,7 @@ function setupEditModal() {
                 type: editType.value,
                 reviewStatus: editStatus.value,
                 originalSourceUrl: editSource.value.trim(),
+                youtubeUrl: editYoutubeUrl ? editYoutubeUrl.value.trim() : '',
                 description: editDesc.value.trim(),
                 pdfUrl: editPdfUrl ? editPdfUrl.value.trim() : '',
                 htmlUrl: editHtmlUrl ? editHtmlUrl.value.trim() : '',
@@ -927,6 +933,7 @@ window.openEditModal = function(id) {
     editType.value = item.type || 'محاضرة';
     editStatus.value = item.reviewStatus || 'مراجَع';
     editSource.value = item.originalSourceUrl || '';
+    if (editYoutubeUrl) editYoutubeUrl.value = item.youtubeUrl || '';
     editDesc.value = item.description || '';
     if (editPdfUrl) editPdfUrl.value = item.pdfUrl || item.pdfFile || '';
     if (editHtmlUrl) editHtmlUrl.value = item.htmlUrl || item.htmlFile || '';
