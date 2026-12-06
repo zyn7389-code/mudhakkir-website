@@ -58,6 +58,7 @@
                 </div>
                 <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
                     <a href="#updates-management-section" class="btn btn-outline">📢 المستجدات والاستفتاءات</a>
+                    <a href="#promo-designer-section" class="btn btn-outline">🎨 مصمّم المنشورات</a>
                     <button type="button" class="btn btn-primary" id="btn-admin-backup" title="تصدير نسخة احتياطية كاملة للمكتبة والإعدادات والإحصائيات">💾 تصدير نسخة احتياطية</button>
                     <button class="btn btn-outline" id="logout-btn">تسجيل الخروج</button>
                 </div>
@@ -466,6 +467,92 @@
                     <div id="admin-posts-list" class="updates-admin-list"></div>
                 </div>
             </div>
+
+            <!-- قسم مصمّم منشورات المحاضرات والسلاسل (فيسبوك وإنستغرام) -->
+            <div class="upload-card promo-designer-card" id="promo-designer-section" style="margin-top: 28px; border: 1.5px solid var(--gold);">
+                <div class="promo-designer-header">
+                    <div>
+                        <h3 class="card-title" style="margin: 0; color: var(--gold);">🎨 مصمّم منشورات المحاضرات والسلاسل (فيسبوك وإنستغرام)</h3>
+                        <p class="promo-designer-subtitle">
+                            صمّم بطاقات دعوية جاهزة للنشر بمقاس 1080×1350 (4:5) بهوية مُذَكِّر، مع جلب غلاف يوتيوب بنسبة 16:9 كاملة دون قصّ.
+                        </p>
+                    </div>
+                </div>
+
+                <div class="promo-designer-layout">
+                    <div class="promo-designer-controls">
+                        <div class="form-grid-2">
+                            <div class="form-group">
+                                <label for="promo-template">القالب *</label>
+                                <select id="promo-template" class="form-input">
+                                    <option value="lecture">🎙️ محاضرة مفرّغة</option>
+                                    <option value="series">📚 سلسلة مفرّغة</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label for="promo-library-select">استيراد سريع من المكتبة (اختياري)</label>
+                                <select id="promo-library-select" class="form-input">
+                                    <option value="">— اختياري: تعبئة تلقائية من مكتبة الموقع —</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="promo-yt-url">رابط يوتيوب (محاضرة أو قائمة تشغيل)</label>
+                            <input type="text" id="promo-yt-url" class="form-input" placeholder="https://www.youtube.com/watch?v=... أو playlist?list=...">
+                            <div id="promo-yt-status" class="promo-designer-status hidden"></div>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="promo-custom-img">أو رفع صورة مخصصة من الجهاز (اختياري)</label>
+                            <input type="file" id="promo-custom-img" class="form-input" accept="image/png,image/jpeg,image/webp">
+                        </div>
+
+                        <div class="form-grid-2">
+                            <div class="form-group">
+                                <label for="promo-title">العنوان الرئيسي *</label>
+                                <input type="text" id="promo-title" class="form-input" maxlength="160" placeholder="مثال: شرح كتاب التوحيد">
+                            </div>
+                            <div class="form-group">
+                                <label for="promo-speaker">اسم المحاضِر / المصدر</label>
+                                <input type="text" id="promo-speaker" class="form-input" maxlength="100" placeholder="مثال: الشيخ د. ...">
+                            </div>
+                        </div>
+
+                        <div class="form-grid-2">
+                            <div class="form-group hidden" id="promo-count-group">
+                                <label for="promo-count">عدد المحاضرات / الأجزاء</label>
+                                <input type="text" id="promo-count" class="form-input" maxlength="40" placeholder="مثال: 8 محاضرات">
+                            </div>
+                            <div class="form-group">
+                                <label for="promo-badge">نص الشارة العلوية</label>
+                                <input type="text" id="promo-badge" class="form-input" maxlength="60" value="تفريغ محاضرة كاملة">
+                            </div>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="promo-cta">شريط الدعوة للعمل (CTA)</label>
+                            <input type="text" id="promo-cta" class="form-input" maxlength="120" value="للقراءة والتحميل مجانًا عبر موقع مُذكِر — الرابط في المنشور">
+                        </div>
+
+                        <div class="form-group">
+                            <label for="promo-footer">نص التذييل</label>
+                            <input type="text" id="promo-footer" class="form-input" maxlength="100" value="مُذكِر | منارٌ للعلم وتيسيرٌ لمصادره">
+                        </div>
+
+                        <div class="promo-designer-actions">
+                            <button type="button" class="btn btn-primary btn-block" id="btn-promo-download">⬇️ تحميل الصورة (PNG 1080×1350)</button>
+                        </div>
+                    </div>
+
+                    <div class="promo-designer-preview-pane">
+                        <div class="promo-designer-preview-label">معاينة حيّة فورية (4:5)</div>
+                        <div class="promo-designer-canvas-wrap">
+                            <canvas id="promo-preview-canvas" width="1080" height="1350"></canvas>
+                        </div>
+                    </div>
+                </div>
+            </div>
         </div>
     </section>
 
@@ -583,6 +670,7 @@
     <div class="toast-container" id="toast-container"></div>
 
     <script src="js/common.js"></script>
+    <script src="js/promo-card-designer.js"></script>
     <script src="js/admin.js"></script>
 </body>
 </html>

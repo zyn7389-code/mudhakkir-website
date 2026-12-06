@@ -4649,8 +4649,42 @@ app.get('/api/admin/youtube-thumb', requireAdmin, async (req, res) => {
       if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) {
         return res.status(400).json({ error: 'معرّف فيديو يوتيوب غير صالح' });
       }
+      const maxresUrl = `https://i.ytimg.com/vi/${videoId}/maxresdefault.jpg`;
+      const hqUrl = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+      const oembedUrl = `https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${videoId}`)}&format=json`;
+
+      const checkMaxres = async () => {
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), 3500);
+        try {
+          const r = await fetch(maxresUrl, { method: 'HEAD', signal: ctrl.signal });
+          clearTimeout(t);
+          return r.ok ? maxresUrl : hqUrl;
+        } catch {
+          clearTimeout(t);
+          return hqUrl;
+        }
+      };
+
+      const fetchTitleSafe = async () => {
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), 4000);
+        try {
+          const r = await fetch(oembedUrl, { signal: ctrl.signal, headers: { Accept: 'application/json' } });
+          clearTimeout(t);
+          if (!r.ok) return '';
+          const d = await r.json();
+          return (d && typeof d.title === 'string') ? d.title.trim() : '';
+        } catch {
+          clearTimeout(t);
+          return '';
+        }
+      };
+
+      const [thumbnailUrl, title] = await Promise.all([checkMaxres(), fetchTitleSafe()]);
       return res.json({
-        thumbnailUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+        thumbnailUrl,
+        title,
         source: 'youtube-video'
       });
     }
@@ -4659,7 +4693,7 @@ app.get('/api/admin/youtube-thumb', requireAdmin, async (req, res) => {
     if ((parsed.pathname === '/playlist' || listId) && /^[A-Za-z0-9_-]{10,100}$/.test(listId)) {
       const oembedUrl = `https://www.youtube.com/oembed?url=${encodeURIComponent(parsed.toString())}&format=json`;
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 5000);
+      const timer = setTimeout(() => controller.abort(), 4000);
       try {
         const oembedRes = await fetch(oembedUrl, {
           signal: controller.signal,
@@ -4676,13 +4710,13 @@ app.get('/api/admin/youtube-thumb', requireAdmin, async (req, res) => {
         }
         return res.json({
           thumbnailUrl: thumbCheck.value,
-          title: typeof oembedData.title === 'string' ? oembedData.title : '',
+          title: typeof oembedData.title === 'string' ? oembedData.title.trim() : '',
           source: 'youtube-oembed'
         });
       } catch (fetchErr) {
         clearTimeout(timer);
         const msg = fetchErr && fetchErr.name === 'AbortError'
-          ? 'انتهت مهلة الاتصال بيوتيوب (٥ ثوانٍ)'
+          ? 'انتهت مهلة الاتصال بيوتيوب (٤ ثوانٍ)'
           : 'تعذر الاتصال بخدمة يوتيوب حالياً';
         return res.status(502).json({ error: msg });
       }
@@ -4692,6 +4726,63 @@ app.get('/api/admin/youtube-thumb', requireAdmin, async (req, res) => {
   } catch (err) {
     console.error('GET /api/admin/youtube-thumb error:', err);
     res.status(500).json({ error: 'حدث خطأ أثناء معالجة رابط يوتيوب' });
+  }
+});
+
+/** GET /api/admin/proxy-yt-thumb - بروكسي صورة يوتيوب المصغّرة للمدير لتجنب قيود CORS على Canvas */
+app.get('/api/admin/proxy-yt-thumb', requireAdmin, async (req, res) => {
+  try {
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+    if (!rawUrl || rawUrl.length > 500) {
+      return res.status(400).json({ error: 'رابط الصورة غير صالح' });
+    }
+
+    let parsed;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      return res.status(400).json({ error: 'صيغة رابط الصورة غير صالحة' });
+    }
+
+    if (parsed.protocol !== 'https:') {
+      return res.status(400).json({ error: 'يُسمح بروابط https فقط' });
+    }
+
+    const allowedImgHosts = new Set(['i.ytimg.com', 'img.youtube.com', 'i9.ytimg.com']);
+    if (!allowedImgHosts.has(parsed.hostname.toLowerCase())) {
+      return res.status(400).json({ error: 'يُسمح بنطاقات صور يوتيوب الرسمية فقط' });
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const imgRes = await fetch(parsed.toString(), { signal: controller.signal });
+      clearTimeout(timer);
+      if (!imgRes.ok) {
+        return res.status(404).json({ error: 'تعذر جلب صورة يوتيوب' });
+      }
+      const contentType = (imgRes.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+      if (!contentType.startsWith('image/')) {
+        return res.status(400).json({ error: 'الاستجابة ليست صورة صالحة' });
+      }
+      const arrayBuf = await imgRes.arrayBuffer();
+      const buf = Buffer.from(arrayBuf);
+      if (!buf.length) {
+        return res.status(404).json({ error: 'الصورة فارغة' });
+      }
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Cache-Control', 'private, max-age=3600');
+      return res.send(buf);
+    } catch (fetchErr) {
+      clearTimeout(timer);
+      const msg = fetchErr && fetchErr.name === 'AbortError'
+        ? 'انتهت مهلة جلب الصورة'
+        : 'تعذر الاتصال بخادم صور يوتيوب';
+      return res.status(502).json({ error: msg });
+    }
+  } catch (err) {
+    console.error('GET /api/admin/proxy-yt-thumb error:', err);
+    res.status(500).json({ error: 'حدث خطأ أثناء جلب الصورة' });
   }
 });
 

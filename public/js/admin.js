@@ -548,6 +548,14 @@ async function loadAdminData() {
 
         // تحميل قائمة المستجدات والاستفتاءات
         await loadAdminPosts();
+
+        // تهيئة مصمّم منشورات المحاضرات والسلاسل
+        if (typeof window.initPromoCardDesigner === 'function') {
+            window.initPromoCardDesigner({
+                files,
+                getAuthHeaders: getAdminAuthHeaders
+            });
+        }
     } catch (e) {
         console.error('Error loading admin data:', e);
         showToast('فشل في تحميل بيانات المواد', 'error');
