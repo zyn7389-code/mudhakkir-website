@@ -306,6 +306,7 @@ window.toggleEpisodes = function(seriesId) {
 
 // === بطاقة المستجدات والاستفتاء في الصفحة الرئيسية ===
 const HOME_POLL_VOTES_KEY = 'mudhakkir_poll_votes';
+const HOME_POST_LIKES_KEY = 'mudhakkir_post_likes';
 let homeFeaturedPostData = null;
 
 function getHomeSavedPollVotes() {
@@ -326,6 +327,39 @@ function saveHomePollVoteChoice(postId, optionId) {
     } catch {
         // تجاهل أخطاء التخزين المحلي
     }
+}
+
+function getHomeSavedPostLikes() {
+    try {
+        const raw = localStorage.getItem(HOME_POST_LIKES_KEY);
+        const parsed = raw ? JSON.parse(raw) : {};
+        return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+    } catch {
+        return {};
+    }
+}
+
+function setHomeSavedPostLike(postId, liked) {
+    try {
+        const likes = getHomeSavedPostLikes();
+        if (liked) {
+            likes[postId] = true;
+        } else {
+            delete likes[postId];
+        }
+        localStorage.setItem(HOME_POST_LIKES_KEY, JSON.stringify(likes));
+    } catch {
+        // تجاهل أخطاء التخزين المحلي
+    }
+}
+
+function isSafeHomePostImageUrl(url) {
+    if (!url || typeof url !== 'string') return false;
+    const trimmed = url.trim();
+    if (/^data:image\/(jpeg|webp);base64,[A-Za-z0-9+/]+=*$/i.test(trimmed) && trimmed.length <= 180 * 1024) {
+        return true;
+    }
+    return isSafeUrl(trimmed, false);
 }
 
 async function fetchHomeFeaturedPost() {
@@ -363,7 +397,7 @@ function renderHomeFeaturedPost() {
     const pinBadge = post.pinned ? `<span class="post-badge post-badge-pinned">📌 مثبّت</span>` : '';
 
     let mediaHtml = '';
-    if ((post.type === 'teaser' || post.type === 'working') && post.imageUrl && isSafeUrl(post.imageUrl, false)) {
+    if ((post.type === 'teaser' || post.type === 'working') && post.imageUrl && isSafeHomePostImageUrl(post.imageUrl)) {
         mediaHtml = `
             <div class="post-card-media">
                 <img src="${escapeHtml(post.imageUrl)}" alt="${escapeHtml(post.title)}" loading="lazy" referrerpolicy="no-referrer">
@@ -439,8 +473,12 @@ function renderHomeFeaturedPost() {
         }
     }
 
+    const savedLikes = getHomeSavedPostLikes();
+    const isLiked = Boolean(savedLikes[post.id]);
+    const likesCount = Math.max(0, Number(post.likes) || 0);
+
     container.innerHTML = `
-        <article class="post-card post-card-featured${post.pinned ? ' post-card-pinned' : ''}">
+        <article id="post-${escapeHtml(post.id)}" class="post-card post-card-featured${post.pinned ? ' post-card-pinned' : ''}">
             <div class="post-card-top">
                 <div class="post-card-badges">
                     <span class="post-badge ${meta.cls}">${meta.label}</span>
@@ -453,11 +491,104 @@ function renderHomeFeaturedPost() {
             ${mediaHtml}
             ${progressHtml}
             ${pollHtml}
+            <div class="post-actions-bar">
+                <button type="button" class="post-like-btn${isLiked ? ' is-liked' : ''}" data-post-id="${escapeHtml(post.id)}" aria-pressed="${isLiked ? 'true' : 'false'}" title="إعجاب">
+                    <span class="post-like-icon">${isLiked ? '❤️' : '🤍'}</span>
+                    <span class="post-like-count">${toArabicNumerals(likesCount)}</span>
+                </button>
+                <button type="button" class="post-share-btn" data-post-id="${escapeHtml(post.id)}" data-post-title="${escapeHtml(post.title)}" title="مشاركة رابط المنشور">
+                    <span>🔗</span>
+                    <span>مشاركة</span>
+                </button>
+            </div>
             <div class="post-card-actions">
                 <a href="updates.html" class="btn btn-outline btn-sm">عرض جميع المستجدات ←</a>
             </div>
         </article>
     `;
+
+    const likeBtn = container.querySelector('.post-like-btn[data-post-id]');
+    if (likeBtn) {
+        likeBtn.addEventListener('click', async () => {
+            const postId = likeBtn.dataset.postId;
+            if (!postId || likeBtn.disabled) return;
+            const wasLiked = likeBtn.classList.contains('is-liked');
+            const prevCount = Math.max(0, Number(homeFeaturedPostData.likes) || 0);
+            const nextLiked = !wasLiked;
+            const optimisticCount = nextLiked ? prevCount + 1 : Math.max(0, prevCount - 1);
+
+            likeBtn.disabled = true;
+            setHomeSavedPostLike(postId, nextLiked);
+            likeBtn.classList.toggle('is-liked', nextLiked);
+            likeBtn.setAttribute('aria-pressed', nextLiked ? 'true' : 'false');
+            const iconEl = likeBtn.querySelector('.post-like-icon');
+            const countEl = likeBtn.querySelector('.post-like-count');
+            if (iconEl) iconEl.textContent = nextLiked ? '❤️' : '🤍';
+            if (countEl) countEl.textContent = toArabicNumerals(optimisticCount);
+
+            try {
+                const res = await fetch(`/api/posts/${encodeURIComponent(postId)}/like`, { method: 'POST' });
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.error || 'تعذر تسجيل الإعجاب');
+
+                const serverLiked = Boolean(data.liked);
+                const serverCount = Math.max(0, Number(data.likes) || 0);
+                setHomeSavedPostLike(postId, serverLiked);
+                homeFeaturedPostData.likes = serverCount;
+                likeBtn.classList.toggle('is-liked', serverLiked);
+                likeBtn.setAttribute('aria-pressed', serverLiked ? 'true' : 'false');
+                if (iconEl) iconEl.textContent = serverLiked ? '❤️' : '🤍';
+                if (countEl) countEl.textContent = toArabicNumerals(serverCount);
+            } catch (err) {
+                setHomeSavedPostLike(postId, wasLiked);
+                likeBtn.classList.toggle('is-liked', wasLiked);
+                likeBtn.setAttribute('aria-pressed', wasLiked ? 'true' : 'false');
+                if (iconEl) iconEl.textContent = wasLiked ? '❤️' : '🤍';
+                if (countEl) countEl.textContent = toArabicNumerals(prevCount);
+                showToast(err.message || 'تعذر تسجيل الإعجاب', 'error');
+            } finally {
+                likeBtn.disabled = false;
+            }
+        });
+    }
+
+    const shareBtn = container.querySelector('.post-share-btn[data-post-id]');
+    if (shareBtn) {
+        shareBtn.addEventListener('click', async () => {
+            const postId = shareBtn.dataset.postId;
+            const postTitle = shareBtn.dataset.postTitle || 'مستجد في مُذَكِّر';
+            if (!postId) return;
+            const shareUrl = `${window.location.origin}/updates.html#post-${encodeURIComponent(postId)}`;
+
+            if (typeof navigator.share === 'function') {
+                try {
+                    await navigator.share({ title: postTitle, url: shareUrl });
+                    return;
+                } catch (err) {
+                    if (err && err.name === 'AbortError') return;
+                }
+            }
+
+            try {
+                if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                    await navigator.clipboard.writeText(shareUrl);
+                } else {
+                    const ta = document.createElement('textarea');
+                    ta.value = shareUrl;
+                    ta.setAttribute('readonly', '');
+                    ta.style.position = 'fixed';
+                    ta.style.opacity = '0';
+                    document.body.appendChild(ta);
+                    ta.select();
+                    document.execCommand('copy');
+                    document.body.removeChild(ta);
+                }
+                showToast('تم نسخ رابط المنشور', 'success');
+            } catch {
+                showToast('تعذر نسخ رابط المنشور', 'error');
+            }
+        });
+    }
 
     container.querySelectorAll('.poll-option-btn[data-post-id][data-option-id]').forEach(btn => {
         btn.addEventListener('click', async () => {

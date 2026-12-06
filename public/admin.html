@@ -423,8 +423,17 @@
                             <input type="number" id="post-progress" class="form-input" min="0" max="100" step="1" placeholder="مثال: 65">
                         </div>
                         <div class="form-group" id="post-image-group">
-                            <label for="post-image-url">رابط صورة اختياري (https:// أو مسار محلي /assets/...)</label>
-                            <input type="text" id="post-image-url" class="form-input" maxlength="500" placeholder="https://example.com/image.jpg">
+                            <label for="post-image-url">غلاف / صورة المنشور (رابط صورة، رابط يوتيوب، أو استخراج من PDF)</label>
+                            <div class="admin-cover-input-row">
+                                <input type="text" id="post-image-url" class="form-input" maxlength="200000" placeholder="https://... أو رابط يوتيوب (فيديو/قائمة تشغيل)">
+                                <label for="post-pdf-cover-input" class="btn btn-outline btn-sm admin-pdf-cover-btn" id="btn-pick-post-pdf">📄 اختيار ملف PDF لاستخراج الغلاف</label>
+                                <input type="file" id="post-pdf-cover-input" accept="application/pdf" class="hidden">
+                            </div>
+                            <div id="post-cover-status" class="admin-cover-status hidden"></div>
+                            <div id="post-cover-preview-wrap" class="admin-cover-preview hidden">
+                                <img id="post-cover-preview-img" src="" alt="معاينة غلاف المنشور">
+                                <button type="button" class="btn btn-outline btn-sm admin-cover-remove-btn" id="btn-remove-post-cover">🗑️ إزالة الصورة</button>
+                            </div>
                         </div>
                     </div>
 

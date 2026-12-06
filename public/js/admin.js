@@ -1436,6 +1436,7 @@ function setupPostsManager() {
 
     postTypeSelect.addEventListener('change', syncFormFieldsByType);
     syncFormFieldsByType();
+    setupPostCoverTools();
 
     if (btnAddOption) {
         btnAddOption.addEventListener('click', () => {
@@ -1617,6 +1618,10 @@ function resetPostForm() {
         postTypeSelect.value = 'working';
         postTypeSelect.dispatchEvent(new Event('change'));
     }
+    const pdfCoverInput = document.getElementById('post-pdf-cover-input');
+    if (pdfCoverInput) pdfCoverInput.value = '';
+    updatePostCoverPreview('');
+    setPostCoverStatus('');
     renderPollOptionInputs(['', '']);
 }
 
@@ -1641,6 +1646,8 @@ function fillPostFormForEdit(post) {
     if (bodyEl) bodyEl.value = post.body || '';
     if (progressEl) progressEl.value = (post.progress !== null && post.progress !== undefined) ? post.progress : '';
     if (imageEl) imageEl.value = post.imageUrl || '';
+    updatePostCoverPreview(post.imageUrl || '');
+    setPostCoverStatus('');
     if (pinnedEl) pinnedEl.checked = Boolean(post.pinned);
     if (closedEl) closedEl.checked = Boolean(post.pollClosed);
     if (post.type === 'poll') {
@@ -1739,4 +1746,198 @@ function renderAdminPosts(posts) {
             </div>
         `;
     }).join('');
+}
+
+function isYouTubeCoverUrl(raw) {
+    if (!raw || typeof raw !== 'string') return false;
+    try {
+        const u = new URL(raw.trim());
+        if (u.protocol !== 'https:') return false;
+        const h = u.hostname.toLowerCase();
+        return h === 'youtube.com' || h === 'www.youtube.com' || h === 'm.youtube.com' || h === 'music.youtube.com' || h === 'youtu.be' || h === 'www.youtu.be';
+    } catch {
+        return false;
+    }
+}
+
+function isSafePostCoverPreviewUrl(raw) {
+    if (!raw || typeof raw !== 'string') return false;
+    const t = raw.trim();
+    if (!t) return false;
+    if (/^data:image\/(jpeg|webp);base64,[A-Za-z0-9+/]+=*$/i.test(t) && t.length <= 180 * 1024) {
+        return true;
+    }
+    return isSafeUrl(t, false);
+}
+
+function setPostCoverStatus(msg, isError = false) {
+    const statusEl = document.getElementById('post-cover-status');
+    if (!statusEl) return;
+    if (!msg) {
+        statusEl.textContent = '';
+        statusEl.classList.add('hidden');
+        statusEl.style.color = '';
+        return;
+    }
+    statusEl.textContent = msg;
+    statusEl.style.color = isError ? '#ff8585' : 'var(--gold)';
+    statusEl.classList.remove('hidden');
+}
+
+function updatePostCoverPreview(url) {
+    const wrap = document.getElementById('post-cover-preview-wrap');
+    const img = document.getElementById('post-cover-preview-img');
+    if (!wrap || !img) return;
+    if (isSafePostCoverPreviewUrl(url)) {
+        img.src = url.trim();
+        wrap.classList.remove('hidden');
+    } else {
+        img.removeAttribute('src');
+        wrap.classList.add('hidden');
+    }
+}
+
+async function extractPostPdfCoverDataUrl(pdfFile) {
+    let waited = 0;
+    while (!window.pdfjsLib && waited < 4000) {
+        await new Promise(r => setTimeout(r, 100));
+        waited += 100;
+    }
+    if (!window.pdfjsLib) {
+        throw new Error('مكتبة PDF.js غير جاهزة بعد، أعد المحاولة بعد لحظة');
+    }
+    window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+    const buf = await pdfFile.arrayBuffer();
+    const pdfDoc = await window.pdfjsLib.getDocument({
+        data: buf,
+        cMapUrl: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/cmaps/',
+        cMapPacked: true,
+        standardFontDataUrl: 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/standard_fonts/'
+    }).promise;
+
+    const page = await pdfDoc.getPage(1);
+    const baseVp = page.getViewport({ scale: 1 });
+    const scale = baseVp.width > 560 ? (560 / baseVp.width) : 1;
+    const viewport = page.getViewport({ scale });
+
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(viewport.width);
+    canvas.height = Math.round(viewport.height);
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    await page.render({ canvasContext: ctx, viewport }).promise;
+
+    const maxBytes = 140 * 1024;
+    const qualities = [0.82, 0.7, 0.56, 0.42];
+    let bestDataUrl = '';
+
+    for (const q of qualities) {
+        const webpUrl = canvas.toDataURL('image/webp', q);
+        if (webpUrl.startsWith('data:image/webp;base64,') && webpUrl.length <= maxBytes) {
+            bestDataUrl = webpUrl;
+            break;
+        }
+    }
+    if (!bestDataUrl) {
+        for (const q of qualities) {
+            const jpgUrl = canvas.toDataURL('image/jpeg', q);
+            if (jpgUrl.startsWith('data:image/jpeg;base64,') && jpgUrl.length <= maxBytes) {
+                bestDataUrl = jpgUrl;
+                break;
+            }
+        }
+    }
+    if (!bestDataUrl) {
+        throw new Error('حجم صورة الغلاف المستخرجة يتجاوز الحد المسموح (140KB)');
+    }
+    return bestDataUrl;
+}
+
+function setupPostCoverTools() {
+    const imageUrlInput = document.getElementById('post-image-url');
+    const pdfCoverInput = document.getElementById('post-pdf-cover-input');
+    const removeCoverBtn = document.getElementById('btn-remove-post-cover');
+    if (!imageUrlInput) return;
+
+    let ytDebounceTimer = null;
+    let lastFetchedYtUrl = '';
+
+    const handleImageInputUpdate = async () => {
+        const val = imageUrlInput.value.trim();
+        if (!val) {
+            lastFetchedYtUrl = '';
+            setPostCoverStatus('');
+            updatePostCoverPreview('');
+            return;
+        }
+
+        if (isYouTubeCoverUrl(val)) {
+            if (val === lastFetchedYtUrl) return;
+            lastFetchedYtUrl = val;
+            setPostCoverStatus('⏳ جاري جلب صورة غلاف يوتيوب...');
+            try {
+                const res = await fetch(`/api/admin/youtube-thumb?url=${encodeURIComponent(val)}`, {
+                    headers: { ...getAdminAuthHeaders() }
+                });
+                const data = await res.json();
+                if (!res.ok || !data.thumbnailUrl) {
+                    throw new Error(data.error || 'تعذر جلب غلاف يوتيوب');
+                }
+                imageUrlInput.value = data.thumbnailUrl;
+                updatePostCoverPreview(data.thumbnailUrl);
+                setPostCoverStatus('✅ تم جلب صورة غلاف يوتيوب تلقائياً');
+            } catch (err) {
+                setPostCoverStatus(err.message || 'تعذر جلب غلاف يوتيوب', true);
+                updatePostCoverPreview('');
+            }
+            return;
+        }
+
+        setPostCoverStatus('');
+        updatePostCoverPreview(val);
+    };
+
+    imageUrlInput.addEventListener('input', () => {
+        clearTimeout(ytDebounceTimer);
+        ytDebounceTimer = setTimeout(handleImageInputUpdate, 350);
+    });
+    imageUrlInput.addEventListener('paste', () => {
+        clearTimeout(ytDebounceTimer);
+        setTimeout(handleImageInputUpdate, 30);
+    });
+    imageUrlInput.addEventListener('change', () => {
+        clearTimeout(ytDebounceTimer);
+        handleImageInputUpdate();
+    });
+
+    if (pdfCoverInput) {
+        pdfCoverInput.addEventListener('change', async () => {
+            const pdfFile = pdfCoverInput.files && pdfCoverInput.files[0];
+            if (!pdfFile) return;
+            setPostCoverStatus('⏳ جاري استخراج الغلاف من الصفحة الأولى...');
+            try {
+                const dataUrl = await extractPostPdfCoverDataUrl(pdfFile);
+                imageUrlInput.value = dataUrl;
+                updatePostCoverPreview(dataUrl);
+                const kb = Math.round(dataUrl.length / 1024);
+                setPostCoverStatus(`✅ تم استخراج الغلاف محلياً (${toArabicNumerals(kb)} كيلوبايت)`);
+            } catch (err) {
+                setPostCoverStatus(err.message || 'تعذر استخراج غلاف PDF', true);
+            } finally {
+                pdfCoverInput.value = '';
+            }
+        });
+    }
+
+    if (removeCoverBtn) {
+        removeCoverBtn.addEventListener('click', () => {
+            lastFetchedYtUrl = '';
+            imageUrlInput.value = '';
+            if (pdfCoverInput) pdfCoverInput.value = '';
+            updatePostCoverPreview('');
+            setPostCoverStatus('');
+        });
+    }
 }

@@ -147,6 +147,65 @@ function isAllowedCorsOrigin(origin, req) {
   }
 }
 
+/** قراءة بصمات المعجبين من Upstash Redis (مع نسخة احتياطية في الذاكرة) */
+async function readPostLikesDataAsync() {
+  if (!hasRedisConfig()) {
+    return (memoryPostLikes && typeof memoryPostLikes === 'object') ? memoryPostLikes : {};
+  }
+  try {
+    const res = await fetch(REDIS_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${REDIS_REST_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(['GET', POST_LIKES_REDIS_KEY])
+    });
+    if (!res.ok) {
+      throw new Error(`Redis GET post_likes failed: ${res.status}`);
+    }
+    const payload = await res.json();
+    if (!payload || payload.result === null || payload.result === undefined) {
+      return (memoryPostLikes && typeof memoryPostLikes === 'object') ? memoryPostLikes : {};
+    }
+    const parsed = typeof payload.result === 'string' ? JSON.parse(payload.result) : payload.result;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      memoryPostLikes = parsed;
+      return parsed;
+    }
+    return {};
+  } catch (err) {
+    console.error('Redis read post_likes error:', err.message);
+    return (memoryPostLikes && typeof memoryPostLikes === 'object') ? memoryPostLikes : {};
+  }
+}
+
+/** حفظ بصمات المعجبين في Upstash Redis (مع نسخة احتياطية في الذاكرة) */
+async function writePostLikesDataAsync(likesData) {
+  const safeLikes = (likesData && typeof likesData === 'object' && !Array.isArray(likesData)) ? likesData : {};
+  memoryPostLikes = safeLikes;
+  if (!hasRedisConfig()) {
+    return true;
+  }
+  try {
+    const res = await fetch(REDIS_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${REDIS_REST_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(['SET', POST_LIKES_REDIS_KEY, JSON.stringify(safeLikes)])
+    });
+    if (!res.ok) {
+      throw new Error(`Redis SET post_likes failed: ${res.status}`);
+    }
+    return true;
+  } catch (err) {
+    console.error('Redis write post_likes error:', err.message);
+    return false;
+  }
+}
+
 app.use((req, res, next) => {
   if (isRestrictedCorsRoute(req)) {
     res.header('Vary', 'Origin');
@@ -408,6 +467,65 @@ function writeFilesData(data) {
   }
 }
 
+/** قراءة بصمات المعجبين من Upstash Redis (مع نسخة احتياطية في الذاكرة) */
+async function readPostLikesDataAsync() {
+  if (!hasRedisConfig()) {
+    return (memoryPostLikes && typeof memoryPostLikes === 'object') ? memoryPostLikes : {};
+  }
+  try {
+    const res = await fetch(REDIS_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${REDIS_REST_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(['GET', POST_LIKES_REDIS_KEY])
+    });
+    if (!res.ok) {
+      throw new Error(`Redis GET post_likes failed: ${res.status}`);
+    }
+    const payload = await res.json();
+    if (!payload || payload.result === null || payload.result === undefined) {
+      return (memoryPostLikes && typeof memoryPostLikes === 'object') ? memoryPostLikes : {};
+    }
+    const parsed = typeof payload.result === 'string' ? JSON.parse(payload.result) : payload.result;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      memoryPostLikes = parsed;
+      return parsed;
+    }
+    return {};
+  } catch (err) {
+    console.error('Redis read post_likes error:', err.message);
+    return (memoryPostLikes && typeof memoryPostLikes === 'object') ? memoryPostLikes : {};
+  }
+}
+
+/** حفظ بصمات المعجبين في Upstash Redis (مع نسخة احتياطية في الذاكرة) */
+async function writePostLikesDataAsync(likesData) {
+  const safeLikes = (likesData && typeof likesData === 'object' && !Array.isArray(likesData)) ? likesData : {};
+  memoryPostLikes = safeLikes;
+  if (!hasRedisConfig()) {
+    return true;
+  }
+  try {
+    const res = await fetch(REDIS_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${REDIS_REST_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(['SET', POST_LIKES_REDIS_KEY, JSON.stringify(safeLikes)])
+    });
+    if (!res.ok) {
+      throw new Error(`Redis SET post_likes failed: ${res.status}`);
+    }
+    return true;
+  } catch (err) {
+    console.error('Redis write post_likes error:', err.message);
+    return false;
+  }
+}
+
 /** جلب جميع المواد */
 function getAllMaterials() {
   return readFilesData();
@@ -427,8 +545,10 @@ const COMMENTS_REDIS_KEY = 'mudhakkir:comments';
 const TMP_COMMENTS_FILE = '/tmp/mudhakkir_comments.json';
 const POSTS_REDIS_KEY = 'mudhakkir:posts';
 const POST_VOTES_REDIS_KEY = 'mudhakkir:post_votes';
+const POST_LIKES_REDIS_KEY = 'mudhakkir:post_likes';
 let memoryPosts = [];
 let memoryPostVotes = {};
+let memoryPostLikes = {};
 
 function hasRedisConfig() {
   return Boolean(REDIS_REST_URL && REDIS_REST_TOKEN);
@@ -469,6 +589,65 @@ function writeStatsData(stats) {
     return true;
   } catch (err) {
     console.warn('Local stats write error:', err.message);
+    return false;
+  }
+}
+
+/** قراءة بصمات المعجبين من Upstash Redis (مع نسخة احتياطية في الذاكرة) */
+async function readPostLikesDataAsync() {
+  if (!hasRedisConfig()) {
+    return (memoryPostLikes && typeof memoryPostLikes === 'object') ? memoryPostLikes : {};
+  }
+  try {
+    const res = await fetch(REDIS_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${REDIS_REST_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(['GET', POST_LIKES_REDIS_KEY])
+    });
+    if (!res.ok) {
+      throw new Error(`Redis GET post_likes failed: ${res.status}`);
+    }
+    const payload = await res.json();
+    if (!payload || payload.result === null || payload.result === undefined) {
+      return (memoryPostLikes && typeof memoryPostLikes === 'object') ? memoryPostLikes : {};
+    }
+    const parsed = typeof payload.result === 'string' ? JSON.parse(payload.result) : payload.result;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      memoryPostLikes = parsed;
+      return parsed;
+    }
+    return {};
+  } catch (err) {
+    console.error('Redis read post_likes error:', err.message);
+    return (memoryPostLikes && typeof memoryPostLikes === 'object') ? memoryPostLikes : {};
+  }
+}
+
+/** حفظ بصمات المعجبين في Upstash Redis (مع نسخة احتياطية في الذاكرة) */
+async function writePostLikesDataAsync(likesData) {
+  const safeLikes = (likesData && typeof likesData === 'object' && !Array.isArray(likesData)) ? likesData : {};
+  memoryPostLikes = safeLikes;
+  if (!hasRedisConfig()) {
+    return true;
+  }
+  try {
+    const res = await fetch(REDIS_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${REDIS_REST_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(['SET', POST_LIKES_REDIS_KEY, JSON.stringify(safeLikes)])
+    });
+    if (!res.ok) {
+      throw new Error(`Redis SET post_likes failed: ${res.status}`);
+    }
+    return true;
+  } catch (err) {
+    console.error('Redis write post_likes error:', err.message);
     return false;
   }
 }
@@ -558,6 +737,65 @@ function writeCommentsData(data) {
     return true;
   } catch (err) {
     console.warn('Comments write error:', err.message);
+    return false;
+  }
+}
+
+/** قراءة بصمات المعجبين من Upstash Redis (مع نسخة احتياطية في الذاكرة) */
+async function readPostLikesDataAsync() {
+  if (!hasRedisConfig()) {
+    return (memoryPostLikes && typeof memoryPostLikes === 'object') ? memoryPostLikes : {};
+  }
+  try {
+    const res = await fetch(REDIS_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${REDIS_REST_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(['GET', POST_LIKES_REDIS_KEY])
+    });
+    if (!res.ok) {
+      throw new Error(`Redis GET post_likes failed: ${res.status}`);
+    }
+    const payload = await res.json();
+    if (!payload || payload.result === null || payload.result === undefined) {
+      return (memoryPostLikes && typeof memoryPostLikes === 'object') ? memoryPostLikes : {};
+    }
+    const parsed = typeof payload.result === 'string' ? JSON.parse(payload.result) : payload.result;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      memoryPostLikes = parsed;
+      return parsed;
+    }
+    return {};
+  } catch (err) {
+    console.error('Redis read post_likes error:', err.message);
+    return (memoryPostLikes && typeof memoryPostLikes === 'object') ? memoryPostLikes : {};
+  }
+}
+
+/** حفظ بصمات المعجبين في Upstash Redis (مع نسخة احتياطية في الذاكرة) */
+async function writePostLikesDataAsync(likesData) {
+  const safeLikes = (likesData && typeof likesData === 'object' && !Array.isArray(likesData)) ? likesData : {};
+  memoryPostLikes = safeLikes;
+  if (!hasRedisConfig()) {
+    return true;
+  }
+  try {
+    const res = await fetch(REDIS_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${REDIS_REST_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(['SET', POST_LIKES_REDIS_KEY, JSON.stringify(safeLikes)])
+    });
+    if (!res.ok) {
+      throw new Error(`Redis SET post_likes failed: ${res.status}`);
+    }
+    return true;
+  } catch (err) {
+    console.error('Redis write post_likes error:', err.message);
     return false;
   }
 }
@@ -678,6 +916,65 @@ async function writePostsDataAsync(posts) {
   }
 }
 
+/** قراءة بصمات المعجبين من Upstash Redis (مع نسخة احتياطية في الذاكرة) */
+async function readPostLikesDataAsync() {
+  if (!hasRedisConfig()) {
+    return (memoryPostLikes && typeof memoryPostLikes === 'object') ? memoryPostLikes : {};
+  }
+  try {
+    const res = await fetch(REDIS_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${REDIS_REST_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(['GET', POST_LIKES_REDIS_KEY])
+    });
+    if (!res.ok) {
+      throw new Error(`Redis GET post_likes failed: ${res.status}`);
+    }
+    const payload = await res.json();
+    if (!payload || payload.result === null || payload.result === undefined) {
+      return (memoryPostLikes && typeof memoryPostLikes === 'object') ? memoryPostLikes : {};
+    }
+    const parsed = typeof payload.result === 'string' ? JSON.parse(payload.result) : payload.result;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      memoryPostLikes = parsed;
+      return parsed;
+    }
+    return {};
+  } catch (err) {
+    console.error('Redis read post_likes error:', err.message);
+    return (memoryPostLikes && typeof memoryPostLikes === 'object') ? memoryPostLikes : {};
+  }
+}
+
+/** حفظ بصمات المعجبين في Upstash Redis (مع نسخة احتياطية في الذاكرة) */
+async function writePostLikesDataAsync(likesData) {
+  const safeLikes = (likesData && typeof likesData === 'object' && !Array.isArray(likesData)) ? likesData : {};
+  memoryPostLikes = safeLikes;
+  if (!hasRedisConfig()) {
+    return true;
+  }
+  try {
+    const res = await fetch(REDIS_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${REDIS_REST_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(['SET', POST_LIKES_REDIS_KEY, JSON.stringify(safeLikes)])
+    });
+    if (!res.ok) {
+      throw new Error(`Redis SET post_likes failed: ${res.status}`);
+    }
+    return true;
+  } catch (err) {
+    console.error('Redis write post_likes error:', err.message);
+    return false;
+  }
+}
+
 /** قراءة بصمات المصوّتين من Upstash Redis (مع نسخة احتياطية في الذاكرة) */
 async function readPostVotesDataAsync() {
   if (!hasRedisConfig()) {
@@ -737,6 +1034,65 @@ async function writePostVotesDataAsync(votesData) {
   }
 }
 
+/** قراءة بصمات المعجبين من Upstash Redis (مع نسخة احتياطية في الذاكرة) */
+async function readPostLikesDataAsync() {
+  if (!hasRedisConfig()) {
+    return (memoryPostLikes && typeof memoryPostLikes === 'object') ? memoryPostLikes : {};
+  }
+  try {
+    const res = await fetch(REDIS_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${REDIS_REST_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(['GET', POST_LIKES_REDIS_KEY])
+    });
+    if (!res.ok) {
+      throw new Error(`Redis GET post_likes failed: ${res.status}`);
+    }
+    const payload = await res.json();
+    if (!payload || payload.result === null || payload.result === undefined) {
+      return (memoryPostLikes && typeof memoryPostLikes === 'object') ? memoryPostLikes : {};
+    }
+    const parsed = typeof payload.result === 'string' ? JSON.parse(payload.result) : payload.result;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      memoryPostLikes = parsed;
+      return parsed;
+    }
+    return {};
+  } catch (err) {
+    console.error('Redis read post_likes error:', err.message);
+    return (memoryPostLikes && typeof memoryPostLikes === 'object') ? memoryPostLikes : {};
+  }
+}
+
+/** حفظ بصمات المعجبين في Upstash Redis (مع نسخة احتياطية في الذاكرة) */
+async function writePostLikesDataAsync(likesData) {
+  const safeLikes = (likesData && typeof likesData === 'object' && !Array.isArray(likesData)) ? likesData : {};
+  memoryPostLikes = safeLikes;
+  if (!hasRedisConfig()) {
+    return true;
+  }
+  try {
+    const res = await fetch(REDIS_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${REDIS_REST_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(['SET', POST_LIKES_REDIS_KEY, JSON.stringify(safeLikes)])
+    });
+    if (!res.ok) {
+      throw new Error(`Redis SET post_likes failed: ${res.status}`);
+    }
+    return true;
+  } catch (err) {
+    console.error('Redis write post_likes error:', err.message);
+    return false;
+  }
+}
+
 /** قراءة إعدادات المدير وبيانات الدخول التلقائي */
 function readAdminConfig() {
   try {
@@ -757,6 +1113,65 @@ function writeAdminConfig(cfg) {
     return true;
   } catch (err) {
     console.error('Error writing admin config:', err);
+    return false;
+  }
+}
+
+/** قراءة بصمات المعجبين من Upstash Redis (مع نسخة احتياطية في الذاكرة) */
+async function readPostLikesDataAsync() {
+  if (!hasRedisConfig()) {
+    return (memoryPostLikes && typeof memoryPostLikes === 'object') ? memoryPostLikes : {};
+  }
+  try {
+    const res = await fetch(REDIS_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${REDIS_REST_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(['GET', POST_LIKES_REDIS_KEY])
+    });
+    if (!res.ok) {
+      throw new Error(`Redis GET post_likes failed: ${res.status}`);
+    }
+    const payload = await res.json();
+    if (!payload || payload.result === null || payload.result === undefined) {
+      return (memoryPostLikes && typeof memoryPostLikes === 'object') ? memoryPostLikes : {};
+    }
+    const parsed = typeof payload.result === 'string' ? JSON.parse(payload.result) : payload.result;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      memoryPostLikes = parsed;
+      return parsed;
+    }
+    return {};
+  } catch (err) {
+    console.error('Redis read post_likes error:', err.message);
+    return (memoryPostLikes && typeof memoryPostLikes === 'object') ? memoryPostLikes : {};
+  }
+}
+
+/** حفظ بصمات المعجبين في Upstash Redis (مع نسخة احتياطية في الذاكرة) */
+async function writePostLikesDataAsync(likesData) {
+  const safeLikes = (likesData && typeof likesData === 'object' && !Array.isArray(likesData)) ? likesData : {};
+  memoryPostLikes = safeLikes;
+  if (!hasRedisConfig()) {
+    return true;
+  }
+  try {
+    const res = await fetch(REDIS_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${REDIS_REST_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(['SET', POST_LIKES_REDIS_KEY, JSON.stringify(safeLikes)])
+    });
+    if (!res.ok) {
+      throw new Error(`Redis SET post_likes failed: ${res.status}`);
+    }
+    return true;
+  } catch (err) {
+    console.error('Redis write post_likes error:', err.message);
     return false;
   }
 }
@@ -813,6 +1228,65 @@ function writeGitHubConfig(cfg) {
   }
 }
 
+/** قراءة بصمات المعجبين من Upstash Redis (مع نسخة احتياطية في الذاكرة) */
+async function readPostLikesDataAsync() {
+  if (!hasRedisConfig()) {
+    return (memoryPostLikes && typeof memoryPostLikes === 'object') ? memoryPostLikes : {};
+  }
+  try {
+    const res = await fetch(REDIS_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${REDIS_REST_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(['GET', POST_LIKES_REDIS_KEY])
+    });
+    if (!res.ok) {
+      throw new Error(`Redis GET post_likes failed: ${res.status}`);
+    }
+    const payload = await res.json();
+    if (!payload || payload.result === null || payload.result === undefined) {
+      return (memoryPostLikes && typeof memoryPostLikes === 'object') ? memoryPostLikes : {};
+    }
+    const parsed = typeof payload.result === 'string' ? JSON.parse(payload.result) : payload.result;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      memoryPostLikes = parsed;
+      return parsed;
+    }
+    return {};
+  } catch (err) {
+    console.error('Redis read post_likes error:', err.message);
+    return (memoryPostLikes && typeof memoryPostLikes === 'object') ? memoryPostLikes : {};
+  }
+}
+
+/** حفظ بصمات المعجبين في Upstash Redis (مع نسخة احتياطية في الذاكرة) */
+async function writePostLikesDataAsync(likesData) {
+  const safeLikes = (likesData && typeof likesData === 'object' && !Array.isArray(likesData)) ? likesData : {};
+  memoryPostLikes = safeLikes;
+  if (!hasRedisConfig()) {
+    return true;
+  }
+  try {
+    const res = await fetch(REDIS_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${REDIS_REST_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(['SET', POST_LIKES_REDIS_KEY, JSON.stringify(safeLikes)])
+    });
+    if (!res.ok) {
+      throw new Error(`Redis SET post_likes failed: ${res.status}`);
+    }
+    return true;
+  } catch (err) {
+    console.error('Redis write post_likes error:', err.message);
+    return false;
+  }
+}
+
 /** مقارنة نصين بأسلوب آمن ضد هجمات التوقيت */
 function safeEqual(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string') return false;
@@ -842,6 +1316,65 @@ function verifyAdminToken(token) {
     const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
     return data && data.role === 'admin' && typeof data.exp === 'number' && data.exp > Date.now();
   } catch {
+    return false;
+  }
+}
+
+/** قراءة بصمات المعجبين من Upstash Redis (مع نسخة احتياطية في الذاكرة) */
+async function readPostLikesDataAsync() {
+  if (!hasRedisConfig()) {
+    return (memoryPostLikes && typeof memoryPostLikes === 'object') ? memoryPostLikes : {};
+  }
+  try {
+    const res = await fetch(REDIS_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${REDIS_REST_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(['GET', POST_LIKES_REDIS_KEY])
+    });
+    if (!res.ok) {
+      throw new Error(`Redis GET post_likes failed: ${res.status}`);
+    }
+    const payload = await res.json();
+    if (!payload || payload.result === null || payload.result === undefined) {
+      return (memoryPostLikes && typeof memoryPostLikes === 'object') ? memoryPostLikes : {};
+    }
+    const parsed = typeof payload.result === 'string' ? JSON.parse(payload.result) : payload.result;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      memoryPostLikes = parsed;
+      return parsed;
+    }
+    return {};
+  } catch (err) {
+    console.error('Redis read post_likes error:', err.message);
+    return (memoryPostLikes && typeof memoryPostLikes === 'object') ? memoryPostLikes : {};
+  }
+}
+
+/** حفظ بصمات المعجبين في Upstash Redis (مع نسخة احتياطية في الذاكرة) */
+async function writePostLikesDataAsync(likesData) {
+  const safeLikes = (likesData && typeof likesData === 'object' && !Array.isArray(likesData)) ? likesData : {};
+  memoryPostLikes = safeLikes;
+  if (!hasRedisConfig()) {
+    return true;
+  }
+  try {
+    const res = await fetch(REDIS_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${REDIS_REST_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(['SET', POST_LIKES_REDIS_KEY, JSON.stringify(safeLikes)])
+    });
+    if (!res.ok) {
+      throw new Error(`Redis SET post_likes failed: ${res.status}`);
+    }
+    return true;
+  } catch (err) {
+    console.error('Redis write post_likes error:', err.message);
     return false;
   }
 }
@@ -2936,12 +3469,29 @@ function checkVoteRateLimit(req, res, next) {
   next();
 }
 
+const MAX_POST_DATA_IMAGE_BYTES = 180 * 1024; // 180KB حد أقصى صارم لصور base64 المضغوطة
+
 function isSafePostImageUrl(rawUrl) {
   if (rawUrl === undefined || rawUrl === null || rawUrl === '') return { valid: true, value: '' };
   if (typeof rawUrl !== 'string') return { valid: false, value: '' };
   const trimmed = rawUrl.trim();
   if (!trimmed) return { valid: true, value: '' };
-  if (trimmed.length > 500 || /[\s<>"'`]/.test(trimmed)) {
+  if (/[\s<>"'`]/.test(trimmed)) {
+    return { valid: false, value: '' };
+  }
+  if (/^data:image\/(jpeg|webp);base64,/i.test(trimmed)) {
+    if (trimmed.length > MAX_POST_DATA_IMAGE_BYTES) {
+      return { valid: false, value: '' };
+    }
+    const commaIdx = trimmed.indexOf(',');
+    const mimePrefix = trimmed.slice(0, commaIdx + 1).toLowerCase();
+    const b64Part = trimmed.slice(commaIdx + 1);
+    if (!b64Part || !/^[A-Za-z0-9+/]+=*$/.test(b64Part)) {
+      return { valid: false, value: '' };
+    }
+    return { valid: true, value: mimePrefix + b64Part };
+  }
+  if (trimmed.length > 500) {
     return { valid: false, value: '' };
   }
   if (trimmed.startsWith('/')) {
@@ -2979,6 +3529,7 @@ function sanitizePublicPost(post) {
       : [],
     pollClosed: Boolean(post.pollClosed),
     pinned: Boolean(post.pinned),
+    likes: Math.max(0, Number(post.likes) || 0),
     createdAt: String(post.createdAt || new Date().toISOString())
   };
 }
@@ -3068,6 +3619,7 @@ function validateAndBuildPost(rawBody, existingPost = null) {
       options,
       pollClosed,
       pinned,
+      likes: existingPost ? Math.max(0, Number(existingPost.likes) || 0) : 0,
       createdAt: existingPost ? existingPost.createdAt : new Date().toISOString()
     }
   };
@@ -3151,6 +3703,11 @@ app.delete('/api/admin/posts/:id', requireAdmin, async (req, res) => {
       delete votesData[id];
       await writePostVotesDataAsync(votesData);
     }
+    const likesData = await readPostLikesDataAsync();
+    if (likesData[id]) {
+      delete likesData[id];
+      await writePostLikesDataAsync(likesData);
+    }
     res.json({ success: true, message: 'تم حذف المنشور بنجاح' });
   } catch (err) {
     console.error('DELETE /api/admin/posts/:id error:', err);
@@ -3219,6 +3776,146 @@ app.post('/api/posts/:id/vote', checkVoteRateLimit, async (req, res) => {
   } catch (err) {
     console.error('POST /api/posts/:id/vote error:', err);
     res.status(500).json({ error: 'حدث خطأ أثناء تسجيل التصويت' });
+  }
+});
+
+/** GET /api/admin/youtube-thumb - جلب صورة غلاف فيديو أو قائمة تشغيل يوتيوب للمدير */
+app.get('/api/admin/youtube-thumb', requireAdmin, async (req, res) => {
+  try {
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+    if (!rawUrl || rawUrl.length > 500) {
+      return res.status(400).json({ error: 'يرجى إدخال رابط يوتيوب صالح' });
+    }
+
+    let parsed;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      return res.status(400).json({ error: 'صيغة الرابط غير صالحة' });
+    }
+
+    if (parsed.protocol !== 'https:') {
+      return res.status(400).json({ error: 'يُسمح بروابط https فقط' });
+    }
+
+    const host = parsed.hostname.toLowerCase();
+    const allowedHosts = new Set([
+      'youtube.com',
+      'www.youtube.com',
+      'm.youtube.com',
+      'music.youtube.com',
+      'youtu.be',
+      'www.youtu.be'
+    ]);
+    if (!allowedHosts.has(host)) {
+      return res.status(400).json({ error: 'يُسمح بنطاقات يوتيوب الرسمية فقط' });
+    }
+
+    let videoId = '';
+    const pathParts = parsed.pathname.split('/').filter(Boolean);
+    if (host === 'youtu.be' || host === 'www.youtu.be') {
+      videoId = pathParts[0] || '';
+    } else if (parsed.pathname === '/watch') {
+      videoId = (parsed.searchParams.get('v') || '').trim();
+    } else if (pathParts[0] === 'shorts' || pathParts[0] === 'live') {
+      videoId = pathParts[1] || '';
+    }
+
+    if (videoId) {
+      if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) {
+        return res.status(400).json({ error: 'معرّف فيديو يوتيوب غير صالح' });
+      }
+      return res.json({
+        thumbnailUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+        source: 'youtube-video'
+      });
+    }
+
+    const listId = (parsed.searchParams.get('list') || '').trim();
+    if ((parsed.pathname === '/playlist' || listId) && /^[A-Za-z0-9_-]{10,100}$/.test(listId)) {
+      const oembedUrl = `https://www.youtube.com/oembed?url=${encodeURIComponent(parsed.toString())}&format=json`;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      try {
+        const oembedRes = await fetch(oembedUrl, {
+          signal: controller.signal,
+          headers: { Accept: 'application/json' }
+        });
+        clearTimeout(timer);
+        if (!oembedRes.ok) {
+          return res.status(404).json({ error: 'تعذر جلب غلاف قائمة التشغيل من يوتيوب' });
+        }
+        const oembedData = await oembedRes.json();
+        const thumbCheck = isSafePostImageUrl(oembedData && oembedData.thumbnail_url);
+        if (!thumbCheck.valid || !thumbCheck.value) {
+          return res.status(404).json({ error: 'لم يتم العثور على صورة غلاف صالحة للقائمة' });
+        }
+        return res.json({
+          thumbnailUrl: thumbCheck.value,
+          title: typeof oembedData.title === 'string' ? oembedData.title : '',
+          source: 'youtube-oembed'
+        });
+      } catch (fetchErr) {
+        clearTimeout(timer);
+        const msg = fetchErr && fetchErr.name === 'AbortError'
+          ? 'انتهت مهلة الاتصال بيوتيوب (٥ ثوانٍ)'
+          : 'تعذر الاتصال بخدمة يوتيوب حالياً';
+        return res.status(502).json({ error: msg });
+      }
+    }
+
+    return res.status(400).json({ error: 'الرابط لا يشير إلى فيديو أو قائمة تشغيل يوتيوب صالحة' });
+  } catch (err) {
+    console.error('GET /api/admin/youtube-thumb error:', err);
+    res.status(500).json({ error: 'حدث خطأ أثناء معالجة رابط يوتيوب' });
+  }
+});
+
+/** POST /api/posts/:id/like - تبديل الإعجاب (❤️) على منشور */
+app.post('/api/posts/:id/like', checkVoteRateLimit, async (req, res) => {
+  try {
+    const id = String(req.params.id || '').trim();
+    const posts = await readPostsDataAsync();
+    const idx = posts.findIndex(p => p.id === id);
+    if (idx === -1) {
+      return res.status(404).json({ error: 'المنشور غير موجود' });
+    }
+
+    const post = posts[idx];
+    const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown').split(',')[0].trim();
+    const likerFingerprint = crypto.createHmac('sha256', SESSION_SECRET).update(`${ip}:${id}:like`).digest('hex');
+
+    const likesData = await readPostLikesDataAsync();
+    const likersList = Array.isArray(likesData[id]) ? likesData[id] : [];
+    const existingIdx = likersList.indexOf(likerFingerprint);
+
+    let liked = false;
+    let currentLikes = Math.max(0, Number(post.likes) || 0);
+    if (existingIdx !== -1) {
+      likersList.splice(existingIdx, 1);
+      currentLikes = Math.max(0, currentLikes - 1);
+      liked = false;
+    } else {
+      likersList.push(likerFingerprint);
+      currentLikes = currentLikes + 1;
+      liked = true;
+    }
+
+    post.likes = currentLikes;
+    likesData[id] = likersList;
+
+    const [postsSaved, likesSaved] = await Promise.all([
+      writePostsDataAsync(posts),
+      writePostLikesDataAsync(likesData)
+    ]);
+    if ((!postsSaved || !likesSaved) && hasRedisConfig()) {
+      return res.status(500).json({ error: 'تعذر حفظ التفاعل، يرجى المحاولة مجدداً' });
+    }
+
+    res.json({ liked, likes: currentLikes });
+  } catch (err) {
+    console.error('POST /api/posts/:id/like error:', err);
+    res.status(500).json({ error: 'حدث خطأ أثناء تسجيل الإعجاب' });
   }
 });
 

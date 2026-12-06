@@ -3,12 +3,14 @@
  */
 
 const POLL_VOTES_STORAGE_KEY = 'mudhakkir_poll_votes';
+const POST_LIKES_STORAGE_KEY = 'mudhakkir_post_likes';
 let allUpdatesPosts = [];
 let currentUpdatesFilter = 'all';
 
 document.addEventListener('DOMContentLoaded', () => {
     setupUpdatesFilters();
     setupPollVoteDelegation();
+    setupPostActionsDelegation();
     fetchUpdatesPosts();
 });
 
@@ -30,6 +32,39 @@ function savePollVoteChoice(postId, optionId) {
     } catch {
         // تجاهل أخطاء التخزين المحلي
     }
+}
+
+function getSavedPostLikes() {
+    try {
+        const raw = localStorage.getItem(POST_LIKES_STORAGE_KEY);
+        const parsed = raw ? JSON.parse(raw) : {};
+        return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+    } catch {
+        return {};
+    }
+}
+
+function setSavedPostLike(postId, liked) {
+    try {
+        const likes = getSavedPostLikes();
+        if (liked) {
+            likes[postId] = true;
+        } else {
+            delete likes[postId];
+        }
+        localStorage.setItem(POST_LIKES_STORAGE_KEY, JSON.stringify(likes));
+    } catch {
+        // تجاهل أخطاء التخزين المحلي
+    }
+}
+
+function isSafePostImageDisplayUrl(url) {
+    if (!url || typeof url !== 'string') return false;
+    const trimmed = url.trim();
+    if (/^data:image\/(jpeg|webp);base64,[A-Za-z0-9+/]+=*$/i.test(trimmed) && trimmed.length <= 180 * 1024) {
+        return true;
+    }
+    return isSafeUrl(trimmed, false);
 }
 
 function setupUpdatesFilters() {
@@ -88,6 +123,21 @@ function renderUpdatesList() {
     filtered.forEach(post => {
         grid.insertAdjacentHTML('beforeend', buildUpdateCardHtml(post));
     });
+
+    highlightHashPostIfNeeded();
+}
+
+function highlightHashPostIfNeeded() {
+    const hash = window.location.hash || '';
+    if (!hash.startsWith('#post-')) return;
+    const targetId = hash.slice(1);
+    const el = document.getElementById(targetId);
+    if (!el) return;
+    el.classList.add('post-card-highlighted');
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setTimeout(() => {
+        el.classList.remove('post-card-highlighted');
+    }, 2800);
 }
 
 function buildUpdateCardHtml(post) {
@@ -101,7 +151,7 @@ function buildUpdateCardHtml(post) {
     const dateText = formatArabicDate(post.createdAt);
 
     let mediaHtml = '';
-    if ((post.type === 'teaser' || post.type === 'working') && post.imageUrl && isSafeUrl(post.imageUrl, false)) {
+    if ((post.type === 'teaser' || post.type === 'working') && post.imageUrl && isSafePostImageDisplayUrl(post.imageUrl)) {
         mediaHtml = `
             <div class="post-card-media">
                 <img src="${escapeHtml(post.imageUrl)}" alt="${escapeHtml(post.title)}" loading="lazy" referrerpolicy="no-referrer">
@@ -130,8 +180,12 @@ function buildUpdateCardHtml(post) {
         pollHtml = buildPollSectionHtml(post);
     }
 
+    const savedLikes = getSavedPostLikes();
+    const isLiked = Boolean(savedLikes[post.id]);
+    const likesCount = Math.max(0, Number(post.likes) || 0);
+
     return `
-        <article class="post-card${post.pinned ? ' post-card-pinned' : ''}" data-post-id="${escapeHtml(post.id)}">
+        <article id="post-${escapeHtml(post.id)}" class="post-card${post.pinned ? ' post-card-pinned' : ''}" data-post-id="${escapeHtml(post.id)}">
             <div class="post-card-top">
                 <div class="post-card-badges">
                     <span class="post-badge ${meta.cls}">${meta.label}</span>
@@ -144,6 +198,16 @@ function buildUpdateCardHtml(post) {
             ${mediaHtml}
             ${progressHtml}
             ${pollHtml}
+            <div class="post-actions-bar">
+                <button type="button" class="post-like-btn${isLiked ? ' is-liked' : ''}" data-post-id="${escapeHtml(post.id)}" aria-pressed="${isLiked ? 'true' : 'false'}" title="إعجاب">
+                    <span class="post-like-icon">${isLiked ? '❤️' : '🤍'}</span>
+                    <span class="post-like-count">${toArabicNumerals(likesCount)}</span>
+                </button>
+                <button type="button" class="post-share-btn" data-post-id="${escapeHtml(post.id)}" data-post-title="${escapeHtml(post.title)}" title="مشاركة رابط المنشور">
+                    <span>🔗</span>
+                    <span>مشاركة</span>
+                </button>
+            </div>
         </article>
     `;
 }
@@ -249,4 +313,96 @@ function updatePostInMemory(updatedPost) {
         allUpdatesPosts[idx] = updatedPost;
     }
     renderUpdatesList();
+}
+
+async function copyPostShareLink(url) {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(url);
+        return;
+    }
+    const ta = document.createElement('textarea');
+    ta.value = url;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    document.body.removeChild(ta);
+}
+
+function setupPostActionsDelegation() {
+    const grid = document.getElementById('updates-grid');
+    if (!grid) return;
+
+    grid.addEventListener('click', async (e) => {
+        const likeBtn = e.target.closest('.post-like-btn[data-post-id]');
+        if (likeBtn) {
+            const postId = likeBtn.dataset.postId;
+            if (!postId || likeBtn.disabled) return;
+            const post = allUpdatesPosts.find(p => p.id === postId);
+            const wasLiked = likeBtn.classList.contains('is-liked');
+            const prevCount = post ? Math.max(0, Number(post.likes) || 0) : 0;
+            const nextLiked = !wasLiked;
+            const optimisticCount = nextLiked ? prevCount + 1 : Math.max(0, prevCount - 1);
+
+            likeBtn.disabled = true;
+            setSavedPostLike(postId, nextLiked);
+            likeBtn.classList.toggle('is-liked', nextLiked);
+            likeBtn.setAttribute('aria-pressed', nextLiked ? 'true' : 'false');
+            const iconEl = likeBtn.querySelector('.post-like-icon');
+            const countEl = likeBtn.querySelector('.post-like-count');
+            if (iconEl) iconEl.textContent = nextLiked ? '❤️' : '🤍';
+            if (countEl) countEl.textContent = toArabicNumerals(optimisticCount);
+
+            try {
+                const res = await fetch(`/api/posts/${encodeURIComponent(postId)}/like`, { method: 'POST' });
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.error || 'تعذر تسجيل الإعجاب');
+
+                const serverLiked = Boolean(data.liked);
+                const serverCount = Math.max(0, Number(data.likes) || 0);
+                setSavedPostLike(postId, serverLiked);
+                if (post) post.likes = serverCount;
+                likeBtn.classList.toggle('is-liked', serverLiked);
+                likeBtn.setAttribute('aria-pressed', serverLiked ? 'true' : 'false');
+                if (iconEl) iconEl.textContent = serverLiked ? '❤️' : '🤍';
+                if (countEl) countEl.textContent = toArabicNumerals(serverCount);
+            } catch (err) {
+                setSavedPostLike(postId, wasLiked);
+                likeBtn.classList.toggle('is-liked', wasLiked);
+                likeBtn.setAttribute('aria-pressed', wasLiked ? 'true' : 'false');
+                if (iconEl) iconEl.textContent = wasLiked ? '❤️' : '🤍';
+                if (countEl) countEl.textContent = toArabicNumerals(prevCount);
+                showToast(err.message || 'تعذر تسجيل الإعجاب', 'error');
+            } finally {
+                likeBtn.disabled = false;
+            }
+            return;
+        }
+
+        const shareBtn = e.target.closest('.post-share-btn[data-post-id]');
+        if (shareBtn) {
+            const postId = shareBtn.dataset.postId;
+            const postTitle = shareBtn.dataset.postTitle || 'مستجد في مُذَكِّر';
+            if (!postId) return;
+            const shareUrl = `${window.location.origin}/updates.html#post-${encodeURIComponent(postId)}`;
+
+            if (typeof navigator.share === 'function') {
+                try {
+                    await navigator.share({ title: postTitle, url: shareUrl });
+                    return;
+                } catch (err) {
+                    if (err && err.name === 'AbortError') return;
+                }
+            }
+
+            try {
+                await copyPostShareLink(shareUrl);
+                showToast('تم نسخ رابط المنشور', 'success');
+            } catch {
+                showToast('تعذر نسخ رابط المنشور', 'error');
+            }
+        }
+    });
 }

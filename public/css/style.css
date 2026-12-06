@@ -3996,3 +3996,100 @@ mark.mudhakkir-highlight {
     justify-content: flex-end;
     padding-top: 4px;
 }
+
+/* شريط التفاعل والمشاركة في بطاقات المستجدات */
+.post-actions-bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding-top: 10px;
+    margin-top: 4px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.post-like-btn,
+.post-share-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--text);
+    font-family: inherit;
+    font-size: 0.85rem;
+    cursor: pointer;
+    transition: background-color 0.2s ease, border-color 0.2s ease, transform 0.15s ease;
+}
+
+.post-like-btn:hover,
+.post-share-btn:hover {
+    background: rgba(247, 186, 7, 0.12);
+    border-color: rgba(247, 186, 7, 0.45);
+}
+
+.post-like-btn:active,
+.post-share-btn:active {
+    transform: scale(0.96);
+}
+
+.post-like-btn.is-liked {
+    background: rgba(231, 76, 60, 0.16);
+    border-color: rgba(231, 76, 60, 0.55);
+    color: #ffb3b3;
+}
+
+.post-card-highlighted {
+    border-color: var(--gold);
+    box-shadow: 0 0 0 2px rgba(247, 186, 7, 0.35), 0 10px 28px rgba(0, 0, 0, 0.35);
+    transition: box-shadow 0.3s ease, border-color 0.3s ease;
+}
+
+/* أدوات ومعاينة غلاف المنشور في لوحة التحكم */
+.admin-cover-input-row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+}
+
+.admin-cover-input-row .form-input {
+    flex: 1;
+    min-width: 220px;
+}
+
+.admin-pdf-cover-btn {
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.admin-cover-status {
+    margin-top: 6px;
+    font-size: 0.83rem;
+}
+
+.admin-cover-preview {
+    margin-top: 10px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 10px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: rgba(0, 0, 0, 0.22);
+}
+
+.admin-cover-preview img {
+    width: 110px;
+    height: 76px;
+    object-fit: cover;
+    border-radius: 6px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.admin-cover-remove-btn {
+    color: #ff8585;
+    border-color: rgba(231, 76, 60, 0.4);
+}
