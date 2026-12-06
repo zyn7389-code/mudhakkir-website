@@ -3682,3 +3682,317 @@ mark.mudhakkir-highlight {
     border: 0;
     display: block;
 }
+
+/* ==============================
+   المستجدات والاستفتاءات (معزولة تماماً)
+   ============================== */
+.updates-section {
+    padding: 36px 0 64px;
+}
+
+.updates-home-section {
+    padding-top: 28px;
+    padding-bottom: 12px;
+}
+
+.updates-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    justify-content: center;
+    margin-bottom: 28px;
+}
+
+.updates-filter-btn {
+    background: var(--bg-card);
+    color: var(--text);
+    border: 1px solid var(--border);
+    padding: 9px 20px;
+    border-radius: var(--radius-btn);
+    font-family: var(--font);
+    font-size: 0.94rem;
+    cursor: pointer;
+    transition: var(--transition);
+}
+
+.updates-filter-btn:hover {
+    border-color: var(--gold);
+    color: var(--gold);
+}
+
+.updates-filter-btn.active {
+    background: linear-gradient(135deg, var(--primary) 0%, #6d1644 100%);
+    border-color: var(--gold);
+    color: var(--gold);
+    font-weight: 700;
+    box-shadow: 0 4px 14px var(--gold-glow);
+}
+
+.updates-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+    gap: 22px;
+}
+
+.post-card {
+    background: linear-gradient(160deg, var(--bg-card) 0%, #1d0c13 100%);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 22px;
+    box-shadow: var(--shadow);
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    transition: var(--transition);
+}
+
+.post-card:hover {
+    border-color: rgba(247, 186, 7, 0.55);
+    box-shadow: var(--shadow-hover);
+    transform: translateY(-2px);
+}
+
+.post-card-pinned {
+    border-color: rgba(247, 186, 7, 0.65);
+    box-shadow: 0 6px 24px rgba(247, 186, 7, 0.12);
+}
+
+.post-card-featured {
+    max-width: 780px;
+    margin: 0 auto;
+}
+
+.post-card-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.post-card-badges {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+}
+
+.post-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 12px;
+    border-radius: var(--radius-btn);
+    font-size: 0.8rem;
+    font-weight: 700;
+    border: 1px solid var(--border);
+}
+
+.post-badge-working {
+    background: rgba(247, 186, 7, 0.14);
+    color: var(--gold);
+    border-color: rgba(247, 186, 7, 0.45);
+}
+
+.post-badge-teaser {
+    background: rgba(155, 89, 182, 0.18);
+    color: #e4b5ff;
+    border-color: rgba(155, 89, 182, 0.5);
+}
+
+.post-badge-poll {
+    background: rgba(74, 14, 46, 0.7);
+    color: #ffd970;
+    border-color: rgba(247, 186, 7, 0.45);
+}
+
+.post-badge-pinned {
+    background: rgba(247, 186, 7, 0.22);
+    color: var(--gold);
+    border-color: var(--gold);
+}
+
+.post-card-date {
+    font-size: 0.82rem;
+    color: var(--text-muted);
+}
+
+.post-card-title {
+    margin: 0;
+    font-family: var(--font-heading);
+    font-size: 1.25rem;
+    color: var(--heading);
+    line-height: 1.45;
+}
+
+.post-card-body {
+    margin: 0;
+    color: var(--text);
+    font-size: 0.96rem;
+    line-height: 1.75;
+    white-space: pre-line;
+}
+
+.post-card-media {
+    border-radius: var(--radius-sm);
+    overflow: hidden;
+    border: 1px solid var(--border);
+    background: #12060b;
+    max-height: 280px;
+}
+
+.post-card-media img {
+    width: 100%;
+    height: auto;
+    max-height: 280px;
+    object-fit: cover;
+    display: block;
+}
+
+.post-progress-wrap {
+    background: rgba(0, 0, 0, 0.24);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 12px 14px;
+}
+
+.post-progress-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 0.88rem;
+    color: var(--text-muted);
+    margin-bottom: 8px;
+}
+
+.post-progress-value {
+    color: var(--gold);
+    font-weight: 700;
+}
+
+.post-progress-track {
+    width: 100%;
+    height: 10px;
+    background: rgba(255, 255, 255, 0.08);
+    border-radius: 999px;
+    overflow: hidden;
+}
+
+.post-progress-fill {
+    height: 100%;
+    background: linear-gradient(90deg, #d89b00 0%, var(--gold) 100%);
+    border-radius: 999px;
+    transition: width 0.4s ease;
+    box-shadow: 0 0 10px var(--gold-glow);
+}
+
+.poll-box {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.poll-options {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+}
+
+.poll-option-btn {
+    width: 100%;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    padding: 11px 14px;
+    border-radius: var(--radius-sm);
+    background: rgba(74, 14, 46, 0.35);
+    border: 1px solid var(--border);
+    color: var(--text);
+    font-family: var(--font);
+    font-size: 0.94rem;
+    text-align: right;
+    cursor: pointer;
+    transition: var(--transition);
+}
+
+.poll-option-btn:hover:not(:disabled) {
+    border-color: var(--gold);
+    background: rgba(74, 14, 46, 0.72);
+    color: var(--gold);
+}
+
+.poll-option-btn:disabled {
+    opacity: 0.65;
+    cursor: wait;
+}
+
+.poll-option-arrow {
+    font-size: 0.82rem;
+    color: var(--gold);
+    flex-shrink: 0;
+}
+
+.poll-result-item {
+    position: relative;
+    overflow: hidden;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border);
+    background: rgba(0, 0, 0, 0.25);
+    padding: 10px 14px;
+}
+
+.poll-result-item.is-chosen {
+    border-color: var(--gold);
+}
+
+.poll-result-fill {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    background: linear-gradient(90deg, rgba(247, 186, 7, 0.16) 0%, rgba(247, 186, 7, 0.34) 100%);
+    transition: width 0.45s ease;
+    z-index: 0;
+}
+
+.poll-result-content {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    font-size: 0.92rem;
+}
+
+.poll-result-label {
+    color: var(--text);
+    font-weight: 700;
+}
+
+.poll-result-item.is-chosen .poll-result-label {
+    color: var(--gold);
+}
+
+.poll-result-stats {
+    color: var(--gold);
+    font-size: 0.86rem;
+    font-weight: 700;
+    flex-shrink: 0;
+}
+
+.poll-footer-meta {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 0.82rem;
+    color: var(--text-muted);
+    padding-top: 4px;
+}
+
+.post-card-actions {
+    display: flex;
+    justify-content: flex-end;
+    padding-top: 4px;
+}

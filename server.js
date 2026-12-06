@@ -111,7 +111,8 @@ function isRestrictedCorsRoute(req) {
     p === '/api/files' ||
     p.startsWith('/api/files/') ||
     p === '/api/comments' ||
-    p.startsWith('/api/comments/');
+    p.startsWith('/api/comments/') ||
+    p.startsWith('/api/posts/');
 
   if (isMutationPath) {
     const method = (req.method || '').toUpperCase();
@@ -424,6 +425,10 @@ const REDIS_REST_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_
 const STATS_REDIS_KEY = 'mudhakkir:analytics';
 const COMMENTS_REDIS_KEY = 'mudhakkir:comments';
 const TMP_COMMENTS_FILE = '/tmp/mudhakkir_comments.json';
+const POSTS_REDIS_KEY = 'mudhakkir:posts';
+const POST_VOTES_REDIS_KEY = 'mudhakkir:post_votes';
+let memoryPosts = [];
+let memoryPostVotes = {};
 
 function hasRedisConfig() {
   return Boolean(REDIS_REST_URL && REDIS_REST_TOKEN);
@@ -611,6 +616,124 @@ async function writeCommentsDataAsync(data) {
   } catch (err) {
     console.error('Redis write comments error:', err.message);
     return writeCommentsData(safeData);
+  }
+}
+
+/** قراءة المنشورات من Upstash Redis (مع نسخة احتياطية في الذاكرة) */
+async function readPostsDataAsync() {
+  if (!hasRedisConfig()) {
+    return Array.isArray(memoryPosts) ? memoryPosts : [];
+  }
+  try {
+    const res = await fetch(REDIS_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${REDIS_REST_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(['GET', POSTS_REDIS_KEY])
+    });
+    if (!res.ok) {
+      throw new Error(`Redis GET posts failed: ${res.status}`);
+    }
+    const payload = await res.json();
+    if (!payload || payload.result === null || payload.result === undefined) {
+      return Array.isArray(memoryPosts) ? memoryPosts : [];
+    }
+    const parsed = typeof payload.result === 'string' ? JSON.parse(payload.result) : payload.result;
+    if (Array.isArray(parsed)) {
+      memoryPosts = parsed;
+      return parsed;
+    }
+    return [];
+  } catch (err) {
+    console.error('Redis read posts error:', err.message);
+    return Array.isArray(memoryPosts) ? memoryPosts : [];
+  }
+}
+
+/** حفظ المنشورات في Upstash Redis (مع نسخة احتياطية في الذاكرة) */
+async function writePostsDataAsync(posts) {
+  const safePosts = Array.isArray(posts) ? posts : [];
+  memoryPosts = safePosts;
+  if (!hasRedisConfig()) {
+    return true;
+  }
+  try {
+    const res = await fetch(REDIS_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${REDIS_REST_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(['SET', POSTS_REDIS_KEY, JSON.stringify(safePosts)])
+    });
+    if (!res.ok) {
+      throw new Error(`Redis SET posts failed: ${res.status}`);
+    }
+    return true;
+  } catch (err) {
+    console.error('Redis write posts error:', err.message);
+    return false;
+  }
+}
+
+/** قراءة بصمات المصوّتين من Upstash Redis (مع نسخة احتياطية في الذاكرة) */
+async function readPostVotesDataAsync() {
+  if (!hasRedisConfig()) {
+    return (memoryPostVotes && typeof memoryPostVotes === 'object') ? memoryPostVotes : {};
+  }
+  try {
+    const res = await fetch(REDIS_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${REDIS_REST_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(['GET', POST_VOTES_REDIS_KEY])
+    });
+    if (!res.ok) {
+      throw new Error(`Redis GET post_votes failed: ${res.status}`);
+    }
+    const payload = await res.json();
+    if (!payload || payload.result === null || payload.result === undefined) {
+      return (memoryPostVotes && typeof memoryPostVotes === 'object') ? memoryPostVotes : {};
+    }
+    const parsed = typeof payload.result === 'string' ? JSON.parse(payload.result) : payload.result;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      memoryPostVotes = parsed;
+      return parsed;
+    }
+    return {};
+  } catch (err) {
+    console.error('Redis read post_votes error:', err.message);
+    return (memoryPostVotes && typeof memoryPostVotes === 'object') ? memoryPostVotes : {};
+  }
+}
+
+/** حفظ بصمات المصوّتين في Upstash Redis (مع نسخة احتياطية في الذاكرة) */
+async function writePostVotesDataAsync(votesData) {
+  const safeVotes = (votesData && typeof votesData === 'object' && !Array.isArray(votesData)) ? votesData : {};
+  memoryPostVotes = safeVotes;
+  if (!hasRedisConfig()) {
+    return true;
+  }
+  try {
+    const res = await fetch(REDIS_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${REDIS_REST_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(['SET', POST_VOTES_REDIS_KEY, JSON.stringify(safeVotes)])
+    });
+    if (!res.ok) {
+      throw new Error(`Redis SET post_votes failed: ${res.status}`);
+    }
+    return true;
+  } catch (err) {
+    console.error('Redis write post_votes error:', err.message);
+    return false;
   }
 }
 
@@ -2787,6 +2910,315 @@ app.delete('/api/files/:id', requireAdmin, async (req, res) => {
   } catch (err) {
     console.error('Delete error:', err);
     res.status(500).json({ error: err.message || 'حدث خطأ أثناء حذف المادة' });
+  }
+});
+
+// ──────────────────────────────────────────────
+// مسارات المستجدات والاستفتاءات (Posts & Polls)
+// ──────────────────────────────────────────────
+const ALLOWED_POST_TYPES = new Set(['working', 'teaser', 'poll']);
+const voteAttempts = new Map();
+
+function checkVoteRateLimit(req, res, next) {
+  const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown').split(',')[0].trim();
+  const now = Date.now();
+  const windowMs = 10 * 60 * 1000;
+  const entry = voteAttempts.get(ip) || { count: 0, resetAt: now + windowMs };
+  if (now > entry.resetAt) {
+    entry.count = 0;
+    entry.resetAt = now + windowMs;
+  }
+  if (entry.count >= 15) {
+    return res.status(429).json({ error: 'تم إرسال محاولات تصويت كثيرة، يرجى الانتظار قليلاً' });
+  }
+  entry.count += 1;
+  voteAttempts.set(ip, entry);
+  next();
+}
+
+function isSafePostImageUrl(rawUrl) {
+  if (rawUrl === undefined || rawUrl === null || rawUrl === '') return { valid: true, value: '' };
+  if (typeof rawUrl !== 'string') return { valid: false, value: '' };
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return { valid: true, value: '' };
+  if (trimmed.length > 500 || /[\s<>"'`]/.test(trimmed)) {
+    return { valid: false, value: '' };
+  }
+  if (trimmed.startsWith('/')) {
+    if (trimmed.startsWith('//') || trimmed.includes('..')) {
+      return { valid: false, value: '' };
+    }
+    return { valid: true, value: trimmed };
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') {
+      return { valid: false, value: '' };
+    }
+    return { valid: true, value: parsed.toString() };
+  } catch {
+    return { valid: false, value: '' };
+  }
+}
+
+function sanitizePublicPost(post) {
+  if (!post || typeof post !== 'object') return null;
+  return {
+    id: String(post.id || ''),
+    type: ALLOWED_POST_TYPES.has(post.type) ? post.type : 'working',
+    title: String(post.title || ''),
+    body: String(post.body || ''),
+    progress: (post.type === 'working' && typeof post.progress === 'number') ? post.progress : null,
+    imageUrl: (post.type === 'teaser' || post.type === 'working') ? String(post.imageUrl || '') : '',
+    options: post.type === 'poll' && Array.isArray(post.options)
+      ? post.options.map(opt => ({
+          id: String(opt.id || ''),
+          text: String(opt.text || ''),
+          votes: Math.max(0, Number(opt.votes) || 0)
+        }))
+      : [],
+    pollClosed: Boolean(post.pollClosed),
+    pinned: Boolean(post.pinned),
+    createdAt: String(post.createdAt || new Date().toISOString())
+  };
+}
+
+function sortPostsList(posts) {
+  return [...posts].sort((a, b) => {
+    const pinDiff = (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0);
+    if (pinDiff !== 0) return pinDiff;
+    return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+  });
+}
+
+function validateAndBuildPost(rawBody, existingPost = null) {
+  const input = rawBody && typeof rawBody === 'object' ? rawBody : {};
+  const type = typeof input.type === 'string' ? input.type.trim() : (existingPost ? existingPost.type : '');
+  if (!ALLOWED_POST_TYPES.has(type)) {
+    return { error: 'نوع المنشور غير صالح (يجب أن يكون working أو teaser أو poll)' };
+  }
+
+  const title = typeof input.title === 'string' ? input.title.trim() : (existingPost ? existingPost.title : '');
+  if (!title || title.length < 2 || title.length > 150) {
+    return { error: 'عنوان المنشور مطلوب (بين ٢ و١٥٠ حرفاً)' };
+  }
+
+  const rawText = input.body !== undefined ? input.body : (existingPost ? existingPost.body : '');
+  const body = typeof rawText === 'string' ? rawText.trim().slice(0, 2000) : '';
+
+  let progress = null;
+  if (type === 'working') {
+    const rawProgress = input.progress !== undefined ? input.progress : (existingPost ? existingPost.progress : null);
+    if (rawProgress !== null && rawProgress !== undefined && rawProgress !== '') {
+      const num = Number(rawProgress);
+      if (!Number.isFinite(num) || num < 0 || num > 100) {
+        return { error: 'نسبة الإنجاز يجب أن تكون رقماً بين 0 و 100' };
+      }
+      progress = Math.round(num);
+    }
+  }
+
+  let imageUrl = '';
+  if (type === 'teaser' || type === 'working') {
+    const rawImg = input.imageUrl !== undefined ? input.imageUrl : (existingPost ? existingPost.imageUrl : '');
+    const imgCheck = isSafePostImageUrl(rawImg);
+    if (!imgCheck.valid) {
+      return { error: 'رابط الصورة غير صالح (يُسمح فقط بروابط https:// أو المسارات المحلية الآمنة)' };
+    }
+    imageUrl = imgCheck.value;
+  }
+
+  let options = [];
+  if (type === 'poll') {
+    const rawOptions = input.options !== undefined ? input.options : (existingPost ? existingPost.options : []);
+    if (!Array.isArray(rawOptions) || rawOptions.length < 2 || rawOptions.length > 5) {
+      return { error: 'الاستفتاء يتطلب من خيارين إلى ٥ خيارات' };
+    }
+    const existingOptMap = new Map(
+      (existingPost && Array.isArray(existingPost.options) ? existingPost.options : [])
+        .map(o => [String(o.id), Math.max(0, Number(o.votes) || 0)])
+    );
+    const seenIds = new Set();
+    for (const opt of rawOptions) {
+      const text = typeof opt === 'string' ? opt.trim() : (opt && typeof opt.text === 'string' ? opt.text.trim() : '');
+      if (!text || text.length > 120) {
+        return { error: 'نص كل خيار في الاستفتاء يجب أن يكون بين ١ و١٢٠ حرفاً' };
+      }
+      let optId = (opt && typeof opt === 'object' && typeof opt.id === 'string' && opt.id.trim()) ? opt.id.trim() : uuidv4();
+      if (seenIds.has(optId)) optId = uuidv4();
+      seenIds.add(optId);
+      const preservedVotes = existingOptMap.has(optId) ? existingOptMap.get(optId) : 0;
+      options.push({ id: optId, text, votes: preservedVotes });
+    }
+  }
+
+  const pollClosed = type === 'poll'
+    ? Boolean(input.pollClosed !== undefined ? input.pollClosed : (existingPost ? existingPost.pollClosed : false))
+    : false;
+  const pinned = Boolean(input.pinned !== undefined ? input.pinned : (existingPost ? existingPost.pinned : false));
+
+  return {
+    post: {
+      id: existingPost ? existingPost.id : uuidv4(),
+      type,
+      title,
+      body,
+      progress,
+      imageUrl,
+      options,
+      pollClosed,
+      pinned,
+      createdAt: existingPost ? existingPost.createdAt : new Date().toISOString()
+    }
+  };
+}
+
+/** GET /api/posts - جلب المنشورات مرتّبة (المثبّت أولاً ثم الأحدث) */
+app.get('/api/posts', async (req, res) => {
+  try {
+    const posts = await readPostsDataAsync();
+    const sorted = sortPostsList(posts).map(sanitizePublicPost).filter(Boolean);
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    res.json(sorted);
+  } catch (err) {
+    console.error('GET /api/posts error:', err);
+    res.status(500).json({ error: 'تعذر جلب المستجدات' });
+  }
+});
+
+/** POST /api/admin/posts - إضافة منشور جديد (للمدير) */
+app.post('/api/admin/posts', requireAdmin, async (req, res) => {
+  try {
+    const result = validateAndBuildPost(req.body, null);
+    if (result.error) {
+      return res.status(400).json({ error: result.error });
+    }
+    const posts = await readPostsDataAsync();
+    posts.unshift(result.post);
+    const saved = await writePostsDataAsync(posts);
+    if (!saved && hasRedisConfig()) {
+      return res.status(500).json({ error: 'تعذر حفظ المنشور في قاعدة البيانات' });
+    }
+    res.status(201).json({ success: true, post: sanitizePublicPost(result.post) });
+  } catch (err) {
+    console.error('POST /api/admin/posts error:', err);
+    res.status(500).json({ error: 'حدث خطأ أثناء إنشاء المنشور' });
+  }
+});
+
+/** PUT /api/admin/posts/:id - تعديل منشور قائم (للمدير) */
+app.put('/api/admin/posts/:id', requireAdmin, async (req, res) => {
+  try {
+    const id = String(req.params.id || '').trim();
+    const posts = await readPostsDataAsync();
+    const idx = posts.findIndex(p => p.id === id);
+    if (idx === -1) {
+      return res.status(404).json({ error: 'المنشور غير موجود' });
+    }
+    const result = validateAndBuildPost(req.body, posts[idx]);
+    if (result.error) {
+      return res.status(400).json({ error: result.error });
+    }
+    posts[idx] = result.post;
+    const saved = await writePostsDataAsync(posts);
+    if (!saved && hasRedisConfig()) {
+      return res.status(500).json({ error: 'تعذر حفظ تعديل المنشور' });
+    }
+    res.json({ success: true, post: sanitizePublicPost(result.post) });
+  } catch (err) {
+    console.error('PUT /api/admin/posts/:id error:', err);
+    res.status(500).json({ error: 'حدث خطأ أثناء تعديل المنشور' });
+  }
+});
+
+/** DELETE /api/admin/posts/:id - حذف منشور (للمدير) */
+app.delete('/api/admin/posts/:id', requireAdmin, async (req, res) => {
+  try {
+    const id = String(req.params.id || '').trim();
+    const posts = await readPostsDataAsync();
+    const filtered = posts.filter(p => p.id !== id);
+    if (filtered.length === posts.length) {
+      return res.status(404).json({ error: 'المنشور غير موجود' });
+    }
+    const saved = await writePostsDataAsync(filtered);
+    if (!saved && hasRedisConfig()) {
+      return res.status(500).json({ error: 'تعذر حذف المنشور من قاعدة البيانات' });
+    }
+    const votesData = await readPostVotesDataAsync();
+    if (votesData[id]) {
+      delete votesData[id];
+      await writePostVotesDataAsync(votesData);
+    }
+    res.json({ success: true, message: 'تم حذف المنشور بنجاح' });
+  } catch (err) {
+    console.error('DELETE /api/admin/posts/:id error:', err);
+    res.status(500).json({ error: 'حدث خطأ أثناء حذف المنشور' });
+  }
+});
+
+/** POST /api/posts/:id/vote - التصويت في استفتاء مفتوح */
+app.post('/api/posts/:id/vote', checkVoteRateLimit, async (req, res) => {
+  try {
+    const id = String(req.params.id || '').trim();
+    const optionId = String((req.body && req.body.optionId) || '').trim();
+    if (!optionId) {
+      return res.status(400).json({ error: 'يرجى اختيار أحد خيارات الاستفتاء' });
+    }
+
+    const posts = await readPostsDataAsync();
+    const idx = posts.findIndex(p => p.id === id);
+    if (idx === -1) {
+      return res.status(404).json({ error: 'الاستفتاء غير موجود' });
+    }
+
+    const post = posts[idx];
+    if (post.type !== 'poll') {
+      return res.status(400).json({ error: 'هذا المنشور ليس استفتاءً' });
+    }
+    if (post.pollClosed) {
+      return res.status(403).json({ error: 'تم إغلاق التصويت في هذا الاستفتاء' });
+    }
+
+    const optIdx = Array.isArray(post.options) ? post.options.findIndex(o => o.id === optionId) : -1;
+    if (optIdx === -1) {
+      return res.status(400).json({ error: 'خيار التصويت غير صالح' });
+    }
+
+    const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown').split(',')[0].trim();
+    const voterFingerprint = crypto.createHmac('sha256', SESSION_SECRET).update(`${ip}:${id}`).digest('hex');
+
+    const votesData = await readPostVotesDataAsync();
+    const votersList = Array.isArray(votesData[id]) ? votesData[id] : [];
+    if (votersList.includes(voterFingerprint)) {
+      return res.status(409).json({
+        error: 'لقد قمت بالتصويت في هذا الاستفتاء مسبقاً',
+        alreadyVoted: true,
+        post: sanitizePublicPost(post)
+      });
+    }
+
+    post.options[optIdx].votes = (Number(post.options[optIdx].votes) || 0) + 1;
+    votersList.push(voterFingerprint);
+    votesData[id] = votersList;
+
+    const [postsSaved, votesSaved] = await Promise.all([
+      writePostsDataAsync(posts),
+      writePostVotesDataAsync(votesData)
+    ]);
+    if ((!postsSaved || !votesSaved) && hasRedisConfig()) {
+      return res.status(500).json({ error: 'تعذر تسجيل الصوت، يرجى المحاولة مجدداً' });
+    }
+
+    res.json({
+      success: true,
+      votedOptionId: optionId,
+      post: sanitizePublicPost(post)
+    });
+  } catch (err) {
+    console.error('POST /api/posts/:id/vote error:', err);
+    res.status(500).json({ error: 'حدث خطأ أثناء تسجيل التصويت' });
   }
 });
 

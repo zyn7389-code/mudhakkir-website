@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>مُذَكِّر | المستجدات والاستفتاءات</title>
+    <meta name="description" content="تابع أحدث المستجدات، والمواد قيد العمل والتفريغ، والتشويقات القادمة، وشارك في استفتاءات مكتبة مُذَكِّر.">
+    <meta name="robots" content="index, follow">
+    <link rel="canonical" href="https://mudhakkir-website-o58u.vercel.app/updates.html">
+    <meta property="og:locale" content="ar_AR">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="مُذَكِّر">
+    <meta property="og:title" content="مُذَكِّر | المستجدات والاستفتاءات">
+    <meta property="og:description" content="تابع أحدث المستجدات، والمواد قيد العمل، والتشويقات القادمة، وشارك في استفتاءات مكتبة مُذَكِّر.">
+    <meta property="og:url" content="https://mudhakkir-website-o58u.vercel.app/updates.html">
+    <meta property="og:image" content="https://mudhakkir-website-o58u.vercel.app/assets/logo.jpg">
+    <link rel="stylesheet" href="css/style.css">
+    <meta name="theme-color" content="#4A0E2E">
+    <link rel="icon" href="assets/logo.jpg" type="image/jpeg" sizes="32x32">
+    <link rel="shortcut icon" href="assets/logo.jpg" type="image/jpeg">
+    <link rel="apple-touch-icon" href="assets/logo.jpg">
+    <link rel="manifest" href="/manifest.json">
+    <script src="https://accounts.google.com/gsi/client" async defer></script>
+    <script>
+      window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };
+    </script>
+    <script defer src="/_vercel/insights/script.js"></script>
+</head>
+<body>
+    <!-- الرأس -->
+    <header class="header">
+        <div class="container header-inner">
+            <a href="/" class="logo-link" title="مُذَكِّر">
+                <img src="assets/logo.jpg" alt="شعار مذكر" class="logo-img" width="44" height="44">
+            </a>
+            <nav class="main-nav">
+                <a href="/" class="nav-link">الرئيسية</a>
+                <a href="library.html" class="nav-link">المكتبة</a>
+                <a href="updates.html" class="nav-link active">المستجدات</a>
+                <a href="about.html" class="nav-link">عن مُذَكِّر</a>
+                <a href="https://t.me/zain050" target="_blank" rel="noopener noreferrer" class="nav-link">قناة التليجرام</a>
+            </nav>
+            <div class="header-actions">
+                <button class="user-btn" id="user-menu-btn" title="حسابي">
+                    <span class="user-icon">👤</span>
+                    <span class="user-label" id="user-btn-label">دخول / حساب</span>
+                </button>
+                <button class="mobile-menu-btn" aria-label="القائمة">☰</button>
+            </div>
+        </div>
+    </header>
+
+    <!-- ترويسة الصفحة -->
+    <section class="page-hero">
+        <div class="container text-center">
+            <span class="section-badge">أخبار المشروع وتفاعلكم</span>
+            <h1 class="page-title">المستجدات والاستفتاءات</h1>
+            <p class="page-subtitle">تابع سير العمل في التفريغات القادمة، واطّلع على التشويقات، وشارك برأيك في الاستفتاءات</p>
+        </div>
+    </section>
+
+    <!-- محتوى المستجدات -->
+    <section class="updates-section">
+        <div class="container">
+            <div class="updates-filters" id="updates-filters" role="tablist" aria-label="تصفية المستجدات">
+                <button type="button" class="updates-filter-btn active" data-filter="all">الكل</button>
+                <button type="button" class="updates-filter-btn" data-filter="working">🛠️ قيد العمل</button>
+                <button type="button" class="updates-filter-btn" data-filter="teaser">✨ تشويق</button>
+                <button type="button" class="updates-filter-btn" data-filter="poll">📊 استفتاءات</button>
+            </div>
+
+            <div class="updates-grid" id="updates-grid">
+                <div class="loading-spinner" id="updates-spinner">
+                    <div class="spinner"></div>
+                    <p>جاري تحميل المستجدات...</p>
+                </div>
+            </div>
+
+            <div class="empty-state hidden" id="updates-empty-state">
+                <span class="empty-icon">📢</span>
+                <p class="empty-text">لا توجد مستجدات في هذا التصنيف حالياً</p>
+            </div>
+        </div>
+    </section>
+
+    <!-- التذييل -->
+    <footer class="footer">
+        <div class="container footer-inner">
+            <img src="assets/logo.jpg" alt="شعار مذكر" class="footer-logo-img" width="40" height="40" loading="lazy">
+            <p class="footer-tagline">مُذَكِّر | مشروع لنشر العلم وتيسير الوصول إلى مصادره.</p>
+            <p class="footer-desc">نعمل على تفريغ المواد العلمية ومراجعتها وتوثيقها، وتقديمها في صورة رقمية ميسّرة؛ لتكون أقرب إلى المهتمين وطلبة المعرفة.</p>
+            <p class="footer-rights">حقوق المحتوى العلمي محفوظة لأصحابه، ويُتاح نشر المواد وتحميلها ومشاركتها والاستفادة منها، مع حفظ نسبتها إلى أصحابها ومصدرها.</p>
+            <div class="footer-links">
+                <a href="https://t.me/zain050" target="_blank" rel="noopener noreferrer" class="footer-telegram-link">قناة التليجرام @zain050</a>
+                <a href="https://wa.me/967770213958?text=%D8%A7%D9%84%D8%B3%D9%84%D8%A7%D9%85%20%D8%B9%D9%84%D9%8A%D9%83%D9%85%D8%8C%20%D8%A3%D8%AA%D9%88%D8%A7%D8%B5%D9%84%20%D9%85%D8%B9%D9%83%D9%85%20%D8%A8%D8%AE%D8%B5%D9%88%D8%B5%20%D9%85%D9%88%D9%82%D8%B9%20%D9%85%D9%8F%D8%B0%D9%83%D9%90%D8%B1" target="_blank" rel="noopener noreferrer" class="footer-whatsapp-link">تواصل عبر واتساب</a>
+            </div>
+            <p class="footer-copy">© 2026 مشروع مُذَكِّر، صُنع بحبّ، خدمةً للعلم وأهله. ❤️</p>
+            <p class="footer-dua">«نسأل الله أن يجعل هذا العمل نافعًا ولوجهه الكريم خالصًا، وأن يكتب له القبول».</p>
+        </div>
+    </footer>
+
+    <!-- نافذة الحساب -->
+    <div class="modal-overlay hidden" id="auth-modal">
+        <div class="modal-box">
+            <button class="modal-close-btn" id="modal-close-btn">&times;</button>
+            <div id="auth-forms-container">
+                <div class="auth-form-wrap" id="login-form-wrap" style="text-align: center; padding: 8px 4px;">
+                    <img src="assets/logo.jpg" alt="شعار مذكر" style="width: 56px; height: 56px; border-radius: 50%; border: 2px solid var(--gold); margin: 0 auto 12px; display: block; object-fit: cover;">
+                    <h3 class="modal-title" style="margin-bottom: 8px;">حسابك في مُذَكِّر</h3>
+                    <p class="modal-desc" style="margin-bottom: 18px; line-height: 1.7; font-size: 0.9rem;">
+                        تصفّح المكتبة كاملةً متاح للجميع دون الحاجة إلى حساب.<br>
+                        الدخول بحساب Google اختياري لحفظ المفضلة وموضع قراءتك عبر أجهزتك.
+                    </p>
+                    <button type="button" class="btn btn-google-auth btn-block" id="btn-google-login" style="display: flex; align-items: center; justify-content: center; gap: 10px; background: #ffffff; color: #1f1f1f; font-weight: 700; border: none; padding: 12px 16px; border-radius: 8px; cursor: pointer; box-shadow: 0 2px 8px rgba(0,0,0,0.3); font-size: 0.95rem;">
+                        <svg width="18" height="18" viewBox="0 0 24 24"><path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.8-2.4 3.65v3h3.88c2.27-2.09 3.665-5.17 3.665-9.09z"/><path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.26v3.09C3.29 21.43 7.37 24 12 24z"/><path fill="#FBBC05" d="M5.28 14.32c-.25-.72-.38-1.49-.38-2.32s.13-1.6.38-2.32V6.59H1.26C.46 8.18 0 9.99 0 12s.46 3.82 1.26 5.41l4.02-3.09z"/><path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.37 0 3.29 2.57 1.26 6.59l4.02 3.09c.95-2.83 3.6-4.93 6.72-4.93z"/></svg>
+                        <span>المتابعة باستخدام حساب Google</span>
+                    </button>
+                    <p style="margin-top: 14px; font-size: 0.78rem; color: var(--text-muted);">
+                        🔒 مصادقة آمنة وموثقة مباشرة عبر حسابك في Google.
+                    </p>
+                </div>
+
+                <div class="auth-form-wrap hidden" id="profile-wrap">
+                    <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 14px;">
+                        <div id="profile-avatar-circle" style="width: 44px; height: 44px; border-radius: 50%; background: var(--maroon); border: 2px solid var(--gold); display: flex; align-items: center; justify-content: center; font-size: 1.3rem;">👤</div>
+                        <div>
+                            <h3 class="modal-title" id="profile-greeting" style="margin: 0; font-size: 1.15rem;">أهلاً بك</h3>
+                            <p class="modal-desc" id="profile-email" style="margin: 2px 0 0; font-size: 0.85rem; color: var(--text-muted);"></p>
+                            <span id="profile-verified-badge" class="badge-tag" style="background: rgba(39, 174, 96, 0.2); color: #2ecc71; border: 1px solid #27ae60; font-size: 0.72rem; margin-top: 4px; display: none;">✓ حساب موثق</span>
+                        </div>
+                    </div>
+                    <div class="profile-actions" style="display: flex; flex-direction: column; gap: 8px;">
+                        <a href="library.html?view=saved" class="btn btn-outline btn-block">📚 مكتبتي المحفوظة</a>
+                        <button class="btn btn-danger btn-block" id="user-logout-btn">تسجيل الخروج</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- إشعارات Toast -->
+    <div class="toast-container" id="toast-container"></div>
+
+    <script src="js/common.js"></script>
+    <script src="js/updates.js"></script>
+</body>
+</html>

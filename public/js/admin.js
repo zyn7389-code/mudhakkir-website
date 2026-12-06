@@ -87,6 +87,7 @@ document.addEventListener('DOMContentLoaded', () => {
     initGitHubSyncUI();
     setupSpeakerPhotoAutoFetch();
     setupPdfCoverExtraction();
+    setupPostsManager();
 
     const btnRefreshStats = document.getElementById('btn-refresh-stats');
     if (btnRefreshStats) {
@@ -544,6 +545,9 @@ async function loadAdminData() {
 
         // تحميل خانة إحصائية الزوار الخاصة بالمدير
         await loadVisitorAnalytics();
+
+        // تحميل قائمة المستجدات والاستفتاءات
+        await loadAdminPosts();
     } catch (e) {
         console.error('Error loading admin data:', e);
         showToast('فشل في تحميل بيانات المواد', 'error');
@@ -1395,4 +1399,344 @@ function setupPdfCoverExtraction() {
             }
         });
     }
+}
+
+// ==================================================
+// إدارة المستجدات والاستفتاءات (Posts & Polls)
+// ==================================================
+let cachedAdminPosts = [];
+
+function setupPostsManager() {
+    const postForm = document.getElementById('post-form');
+    const postTypeSelect = document.getElementById('post-type');
+    const btnAddOption = document.getElementById('btn-add-poll-option');
+    const btnCancelEdit = document.getElementById('btn-cancel-post-edit');
+    const btnRefreshPosts = document.getElementById('btn-refresh-posts');
+    const postsListEl = document.getElementById('admin-posts-list');
+
+    if (!postForm || !postTypeSelect) return;
+
+    const syncFormFieldsByType = () => {
+        const type = postTypeSelect.value;
+        const progressGroup = document.getElementById('post-progress-group');
+        const imageGroup = document.getElementById('post-image-group');
+        const pollGroup = document.getElementById('post-poll-group');
+
+        if (progressGroup) progressGroup.classList.toggle('hidden', type !== 'working');
+        if (imageGroup) imageGroup.classList.toggle('hidden', type === 'poll');
+        if (pollGroup) pollGroup.classList.toggle('hidden', type !== 'poll');
+
+        if (type === 'poll') {
+            const optionsList = document.getElementById('post-options-list');
+            if (optionsList && optionsList.children.length < 2) {
+                renderPollOptionInputs(['', '']);
+            }
+        }
+    };
+
+    postTypeSelect.addEventListener('change', syncFormFieldsByType);
+    syncFormFieldsByType();
+
+    if (btnAddOption) {
+        btnAddOption.addEventListener('click', () => {
+            const optionsList = document.getElementById('post-options-list');
+            if (!optionsList) return;
+            if (optionsList.children.length >= 5) {
+                showToast('الحد الأقصى هو ٥ خيارات للاستفتاء', 'error');
+                return;
+            }
+            appendPollOptionInput('', '');
+        });
+    }
+
+    if (btnCancelEdit) {
+        btnCancelEdit.addEventListener('click', resetPostForm);
+    }
+
+    if (btnRefreshPosts) {
+        btnRefreshPosts.addEventListener('click', loadAdminPosts);
+    }
+
+    postForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const editId = (document.getElementById('post-edit-id')?.value || '').trim();
+        const type = postTypeSelect.value;
+        const title = (document.getElementById('post-title')?.value || '').trim();
+        const body = (document.getElementById('post-body')?.value || '').trim();
+        const progressRaw = (document.getElementById('post-progress')?.value || '').trim();
+        const imageUrl = (document.getElementById('post-image-url')?.value || '').trim();
+        const pinned = Boolean(document.getElementById('post-pinned')?.checked);
+        const pollClosed = Boolean(document.getElementById('post-poll-closed')?.checked);
+
+        const payload = { type, title, body, pinned };
+        if (type === 'working') {
+            payload.progress = progressRaw === '' ? null : Number(progressRaw);
+            payload.imageUrl = imageUrl;
+        } else if (type === 'teaser') {
+            payload.imageUrl = imageUrl;
+        } else if (type === 'poll') {
+            const rows = document.querySelectorAll('#post-options-list .poll-option-row');
+            const options = [];
+            rows.forEach(row => {
+                const input = row.querySelector('input[type="text"]');
+                const optId = row.dataset.optionId || '';
+                const text = (input?.value || '').trim();
+                if (text) {
+                    options.push(optId ? { id: optId, text } : { text });
+                }
+            });
+            if (options.length < 2 || options.length > 5) {
+                showToast('يرجى إدخال من خيارين إلى ٥ خيارات للاستفتاء', 'error');
+                return;
+            }
+            payload.options = options;
+            payload.pollClosed = pollClosed;
+        }
+
+        const btnSave = document.getElementById('btn-save-post');
+        if (btnSave) btnSave.disabled = true;
+
+        try {
+            const url = editId ? `/api/admin/posts/${encodeURIComponent(editId)}` : '/api/admin/posts';
+            const method = editId ? 'PUT' : 'POST';
+            const res = await fetch(url, {
+                method,
+                headers: {
+                    'Content-Type': 'application/json',
+                    ...getAdminAuthHeaders()
+                },
+                body: JSON.stringify(payload)
+            });
+            const data = await res.json();
+            if (!res.ok) {
+                throw new Error(data.error || 'تعذر حفظ المنشور');
+            }
+            showToast(editId ? 'تم تحديث المنشور بنجاح' : 'تم نشر المنشور بنجاح', 'success');
+            resetPostForm();
+            await loadAdminPosts();
+        } catch (err) {
+            showToast(err.message || 'حدث خطأ أثناء الحفظ', 'error');
+        } finally {
+            if (btnSave) btnSave.disabled = false;
+        }
+    });
+
+    if (postsListEl) {
+        postsListEl.addEventListener('click', async (e) => {
+            const btn = e.target.closest('button[data-action][data-post-id]');
+            if (!btn) return;
+            const action = btn.dataset.action;
+            const postId = btn.dataset.postId;
+            const post = cachedAdminPosts.find(p => p.id === postId);
+            if (!post) return;
+
+            if (action === 'edit') {
+                fillPostFormForEdit(post);
+            } else if (action === 'toggle-pin') {
+                await quickUpdatePost(post, { ...post, pinned: !post.pinned }, post.pinned ? 'تم إلغاء التثبيت' : 'تم التثبيت في الأعلى');
+            } else if (action === 'toggle-poll') {
+                await quickUpdatePost(post, { ...post, pollClosed: !post.pollClosed }, post.pollClosed ? 'تم فتح التصويت' : 'تم إغلاق التصويت');
+            } else if (action === 'delete') {
+                if (!confirm(`هل أنت متأكد من حذف «${post.title}»؟`)) return;
+                try {
+                    const res = await fetch(`/api/admin/posts/${encodeURIComponent(postId)}`, {
+                        method: 'DELETE',
+                        headers: { ...getAdminAuthHeaders() }
+                    });
+                    const data = await res.json();
+                    if (!res.ok) throw new Error(data.error || 'تعذر حذف المنشور');
+                    showToast('تم حذف المنشور بنجاح', 'success');
+                    await loadAdminPosts();
+                } catch (err) {
+                    showToast(err.message || 'تعذر حذف المنشور', 'error');
+                }
+            }
+        });
+    }
+}
+
+function appendPollOptionInput(value = '', optionId = '') {
+    const optionsList = document.getElementById('post-options-list');
+    if (!optionsList || optionsList.children.length >= 5) return;
+
+    const row = document.createElement('div');
+    row.className = 'poll-option-row';
+    row.style.cssText = 'display: flex; gap: 8px; align-items: center;';
+    if (optionId) row.dataset.optionId = optionId;
+
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'form-input';
+    input.maxLength = 120;
+    input.placeholder = `الخيار ${toArabicNumerals(optionsList.children.length + 1)}`;
+    input.value = value;
+
+    const removeBtn = document.createElement('button');
+    removeBtn.type = 'button';
+    removeBtn.className = 'btn btn-outline btn-sm';
+    removeBtn.textContent = '✕';
+    removeBtn.title = 'حذف الخيار';
+    removeBtn.addEventListener('click', () => {
+        if (optionsList.children.length <= 2) {
+            showToast('يجب أن يحتوي الاستفتاء على خيارين على الأقل', 'error');
+            return;
+        }
+        row.remove();
+    });
+
+    row.appendChild(input);
+    row.appendChild(removeBtn);
+    optionsList.appendChild(row);
+}
+
+function renderPollOptionInputs(options = []) {
+    const optionsList = document.getElementById('post-options-list');
+    if (!optionsList) return;
+    optionsList.innerHTML = '';
+    const list = Array.isArray(options) && options.length >= 2 ? options.slice(0, 5) : ['', ''];
+    list.forEach(opt => {
+        if (typeof opt === 'string') {
+            appendPollOptionInput(opt, '');
+        } else {
+            appendPollOptionInput(opt.text || '', opt.id || '');
+        }
+    });
+}
+
+function resetPostForm() {
+    const form = document.getElementById('post-form');
+    if (form) form.reset();
+    const editIdEl = document.getElementById('post-edit-id');
+    if (editIdEl) editIdEl.value = '';
+    const btnCancel = document.getElementById('btn-cancel-post-edit');
+    if (btnCancel) btnCancel.classList.add('hidden');
+    const btnSave = document.getElementById('btn-save-post');
+    if (btnSave) btnSave.textContent = '🚀 نشر المنشور';
+    const postTypeSelect = document.getElementById('post-type');
+    if (postTypeSelect) {
+        postTypeSelect.value = 'working';
+        postTypeSelect.dispatchEvent(new Event('change'));
+    }
+    renderPollOptionInputs(['', '']);
+}
+
+function fillPostFormForEdit(post) {
+    const editIdEl = document.getElementById('post-edit-id');
+    const typeEl = document.getElementById('post-type');
+    const titleEl = document.getElementById('post-title');
+    const bodyEl = document.getElementById('post-body');
+    const progressEl = document.getElementById('post-progress');
+    const imageEl = document.getElementById('post-image-url');
+    const pinnedEl = document.getElementById('post-pinned');
+    const closedEl = document.getElementById('post-poll-closed');
+    const btnCancel = document.getElementById('btn-cancel-post-edit');
+    const btnSave = document.getElementById('btn-save-post');
+
+    if (editIdEl) editIdEl.value = post.id;
+    if (typeEl) {
+        typeEl.value = post.type || 'working';
+        typeEl.dispatchEvent(new Event('change'));
+    }
+    if (titleEl) titleEl.value = post.title || '';
+    if (bodyEl) bodyEl.value = post.body || '';
+    if (progressEl) progressEl.value = (post.progress !== null && post.progress !== undefined) ? post.progress : '';
+    if (imageEl) imageEl.value = post.imageUrl || '';
+    if (pinnedEl) pinnedEl.checked = Boolean(post.pinned);
+    if (closedEl) closedEl.checked = Boolean(post.pollClosed);
+    if (post.type === 'poll') {
+        renderPollOptionInputs(post.options || []);
+    }
+    if (btnCancel) btnCancel.classList.remove('hidden');
+    if (btnSave) btnSave.textContent = '💾 حفظ التعديلات';
+
+    document.getElementById('updates-management-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+async function quickUpdatePost(post, updatedPayload, successMsg) {
+    try {
+        const res = await fetch(`/api/admin/posts/${encodeURIComponent(post.id)}`, {
+            method: 'PUT',
+            headers: {
+                'Content-Type': 'application/json',
+                ...getAdminAuthHeaders()
+            },
+            body: JSON.stringify(updatedPayload)
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'تعذر تحديث المنشور');
+        showToast(successMsg, 'success');
+        await loadAdminPosts();
+    } catch (err) {
+        showToast(err.message || 'تعذر تحديث المنشور', 'error');
+    }
+}
+
+async function loadAdminPosts() {
+    const listEl = document.getElementById('admin-posts-list');
+    if (!listEl) return;
+    try {
+        const res = await fetch('/api/posts', { cache: 'no-store' });
+        if (!res.ok) throw new Error('تعذر جلب المستجدات');
+        const posts = await res.json();
+        cachedAdminPosts = Array.isArray(posts) ? posts : [];
+        renderAdminPosts(cachedAdminPosts);
+    } catch (err) {
+        listEl.innerHTML = `<p style="color: var(--text-muted);">تعذر تحميل المستجدات حالياً.</p>`;
+    }
+}
+
+function renderAdminPosts(posts) {
+    const listEl = document.getElementById('admin-posts-list');
+    if (!listEl) return;
+    if (!posts.length) {
+        listEl.innerHTML = `<p style="color: var(--text-muted); font-size: 0.92rem;">لا توجد منشورات مضافة بعد.</p>`;
+        return;
+    }
+
+    const typeLabels = {
+        working: '🛠️ قيد العمل',
+        teaser: '✨ تشويق وقريبًا',
+        poll: '📊 استفتاء'
+    };
+
+    listEl.innerHTML = posts.map(post => {
+        const badgeLabel = typeLabels[post.type] || '📢 مستجد';
+        const pinBadge = post.pinned ? `<span class="badge-tag" style="border-color: var(--gold); color: var(--gold);">📌 مثبّت</span>` : '';
+        const closedBadge = (post.type === 'poll' && post.pollClosed) ? `<span class="badge-tag" style="color: #ff8585; border-color: rgba(231, 76, 60, 0.4);">🔒 مغلق</span>` : '';
+        const progressHtml = (post.type === 'working' && typeof post.progress === 'number')
+            ? `<div style="margin-top: 6px; font-size: 0.85rem; color: var(--gold);">نسبة الإنجاز: ${toArabicNumerals(post.progress)}٪</div>`
+            : '';
+        const pollSummaryHtml = (post.type === 'poll' && Array.isArray(post.options))
+            ? `<div style="margin-top: 6px; font-size: 0.85rem; color: var(--text-muted);">
+                ${post.options.map(o => `${escapeHtml(o.text)} (${toArabicNumerals(o.votes || 0)})`).join(' • ')}
+               </div>`
+            : '';
+        const togglePollBtn = post.type === 'poll'
+            ? `<button type="button" class="btn btn-outline btn-sm" data-action="toggle-poll" data-post-id="${escapeHtml(post.id)}">${post.pollClosed ? '🔓 فتح التصويت' : '🔒 إغلاق التصويت'}</button>`
+            : '';
+
+        return `
+            <div class="updates-admin-item" style="background: rgba(0,0,0,0.22); border: 1px solid var(--border); border-radius: 10px; padding: 14px; margin-bottom: 10px;">
+                <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap;">
+                    <div style="flex: 1; min-width: 220px;">
+                        <div style="display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px;">
+                            <span class="badge-tag">${badgeLabel}</span>
+                            ${pinBadge}
+                            ${closedBadge}
+                        </div>
+                        <h5 style="margin: 0 0 4px; color: var(--text); font-size: 1rem;">${escapeHtml(post.title)}</h5>
+                        ${post.body ? `<p style="margin: 0; color: var(--text-muted); font-size: 0.88rem;">${escapeHtml(post.body)}</p>` : ''}
+                        ${progressHtml}
+                        ${pollSummaryHtml}
+                    </div>
+                    <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                        <button type="button" class="btn btn-outline btn-sm" data-action="edit" data-post-id="${escapeHtml(post.id)}">✏️ تعديل</button>
+                        <button type="button" class="btn btn-outline btn-sm" data-action="toggle-pin" data-post-id="${escapeHtml(post.id)}">${post.pinned ? 'إلغاء التثبيت' : '📌 تثبيت'}</button>
+                        ${togglePollBtn}
+                        <button type="button" class="btn btn-danger btn-sm" data-action="delete" data-post-id="${escapeHtml(post.id)}">🗑️ حذف</button>
+                    </div>
+                </div>
+            </div>
+        `;
+    }).join('');
 }

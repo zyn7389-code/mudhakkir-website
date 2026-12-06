@@ -57,6 +57,7 @@
                     <p style="color: var(--text-muted); font-size: 0.95rem;">إضافة وتعديل وحفظ ومراجعة التفريغات، والمقدّمين، والمجالات</p>
                 </div>
                 <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+                    <a href="#updates-management-section" class="btn btn-outline">📢 المستجدات والاستفتاءات</a>
                     <button type="button" class="btn btn-primary" id="btn-admin-backup" title="تصدير نسخة احتياطية كاملة للمكتبة والإعدادات والإحصائيات">💾 تصدير نسخة احتياطية</button>
                     <button class="btn btn-outline" id="logout-btn">تسجيل الخروج</button>
                 </div>
@@ -378,6 +379,82 @@
                 <div class="empty-state hidden" id="admin-empty-state">
                     <span class="empty-icon">📂</span>
                     <p class="empty-text">لا توجد مواد مضافة بعد</p>
+                </div>
+            </div>
+
+            <!-- قسم المستجدات والاستفتاءات -->
+            <div class="upload-card" id="updates-management-section" style="margin-top: 28px; border: 1.5px solid var(--gold);">
+                <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 16px;">
+                    <div>
+                        <h3 class="card-title" style="margin: 0; color: var(--gold);">📢 المستجدات والاستفتاءات</h3>
+                        <p style="color: var(--text-muted); font-size: 0.88rem; margin: 4px 0 0;">
+                            انشر أخبار العمل الجاري، والتشويقات، واستفتاءات الرأي (تحفظ مباشرة في Redis دون الحاجة لإعادة النشر).
+                        </p>
+                    </div>
+                    <button type="button" class="btn btn-outline btn-sm" id="btn-refresh-posts">🔄 تحديث القائمة</button>
+                </div>
+
+                <form id="post-form" class="upload-form" style="margin-bottom: 24px;">
+                    <input type="hidden" id="post-edit-id" value="">
+
+                    <div class="form-grid-2">
+                        <div class="form-group">
+                            <label for="post-type">نوع المنشور *</label>
+                            <select id="post-type" class="form-input" required>
+                                <option value="working">🛠️ قيد العمل</option>
+                                <option value="teaser">✨ تشويق وقريبًا</option>
+                                <option value="poll">📊 استفتاء</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label for="post-title">العنوان *</label>
+                            <input type="text" id="post-title" class="form-input" maxlength="150" placeholder="مثال: تفريغ سلسلة فقه القلوب" required>
+                        </div>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="post-body">النص / التفاصيل</label>
+                        <textarea id="post-body" class="form-input" rows="3" maxlength="2000" placeholder="اكتب تفاصيل المستجد أو سؤال الاستفتاء..."></textarea>
+                    </div>
+
+                    <div class="form-grid-2">
+                        <div class="form-group" id="post-progress-group">
+                            <label for="post-progress">نسبة الإنجاز (٠ - ١٠٠٪ اختياري)</label>
+                            <input type="number" id="post-progress" class="form-input" min="0" max="100" step="1" placeholder="مثال: 65">
+                        </div>
+                        <div class="form-group" id="post-image-group">
+                            <label for="post-image-url">رابط صورة اختياري (https:// أو مسار محلي /assets/...)</label>
+                            <input type="text" id="post-image-url" class="form-input" maxlength="500" placeholder="https://example.com/image.jpg">
+                        </div>
+                    </div>
+
+                    <div class="form-group hidden" id="post-poll-group">
+                        <label>خيارات الاستفتاء (من ٢ إلى ٥ خيارات) *</label>
+                        <div id="post-options-list" style="display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px;"></div>
+                        <div style="display: flex; gap: 12px; align-items: center; flex-wrap: wrap;">
+                            <button type="button" class="btn btn-outline btn-sm" id="btn-add-poll-option">➕ إضافة خيار</button>
+                            <label style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-size: 0.9rem;">
+                                <input type="checkbox" id="post-poll-closed">
+                                <span>🔒 إغلاق التصويت</span>
+                            </label>
+                        </div>
+                    </div>
+
+                    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 8px;">
+                        <label style="display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-size: 0.95rem;">
+                            <input type="checkbox" id="post-pinned">
+                            <span>📌 تثبيت في الأعلى</span>
+                        </label>
+                        <div style="display: flex; gap: 10px;">
+                            <button type="button" class="btn btn-outline hidden" id="btn-cancel-post-edit">إلغاء التعديل</button>
+                            <button type="submit" class="btn btn-primary" id="btn-save-post">🚀 نشر المنشور</button>
+                        </div>
+                    </div>
+                </form>
+
+                <div style="border-top: 1px solid var(--border); padding-top: 18px;">
+                    <h4 style="color: var(--gold); margin-bottom: 12px;">📋 المنشورات الحالية</h4>
+                    <div id="admin-posts-list" class="updates-admin-list"></div>
                 </div>
             </div>
         </div>
