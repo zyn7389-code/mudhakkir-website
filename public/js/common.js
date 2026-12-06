@@ -352,10 +352,12 @@ function completeGoogleLogin(userData) {
     localStorage.setItem(USER_INFO_KEY, JSON.stringify(user));
 
     // إشعارات الدخول (التحقق من صلاحية الإدارة يتم حصرياً عبر الخادم بتوكن موقّع)
-    if (userData.adminToken) {
+    if (userData.isAdmin === true && userData.adminToken) {
         sessionStorage.setItem(ADMIN_TOKEN_KEY, userData.adminToken);
         showToast(`مرحباً بك يا مدير الموقع! تم تفعيل صلاحيات الإدارة بأمان 👑`, 'success');
     } else {
+        sessionStorage.removeItem(ADMIN_TOKEN_KEY);
+        sessionStorage.removeItem(ADMIN_PASSWORD_KEY);
         showToast(`تم تسجيل الدخول بنجاح! أهلاً بك يا ${name}`, 'success');
     }
 
@@ -365,12 +367,8 @@ function completeGoogleLogin(userData) {
     if (authModal) authModal.classList.add('hidden');
 }
 
-/**
- * معالجة النقر على زر الدخول عبر Google (المصادقة الرسمية والتحقق عبر الخادم فقط)
- */
-async function handleGoogleAuth() {
+async function getConfiguredGoogleClientId() {
     let configuredClientId = (localStorage.getItem('mudhakkir_google_client_id') || '').trim();
-
     if (!configuredClientId) {
         try {
             const res = await fetch('/api/admin-config');
@@ -383,6 +381,82 @@ async function handleGoogleAuth() {
             }
         } catch {}
     }
+    return configuredClientId;
+}
+
+async function handleGoogleCredentialResponse(response) {
+    if (!response || !response.credential) {
+        showToast('لم تكتمل عملية التحقق من Google', 'error');
+        return;
+    }
+    try {
+        const verifyRes = await fetch('/api/auth/google', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ credential: response.credential })
+        });
+        const verifyData = await verifyRes.json().catch(() => ({}));
+        if (verifyRes.ok && verifyData.user && verifyData.user.verified) {
+            completeGoogleLogin({
+                ...verifyData.user,
+                isAdmin: Boolean(verifyData.isAdmin),
+                userToken: verifyData.userToken || null,
+                adminToken: verifyData.adminToken || null
+            });
+        } else {
+            showToast(verifyData.error || 'فشل التحقق من حساب Google على الخادم', 'error');
+        }
+    } catch {
+        showToast('تعذر الاتصال بالخادم للتحقق من حساب Google', 'error');
+    }
+}
+
+async function renderOfficialGoogleButton() {
+    const btnGoogleLogin = document.getElementById('btn-google-login');
+    const loginWrap = document.getElementById('login-form-wrap');
+    if (!btnGoogleLogin || !loginWrap) return;
+
+    const configuredClientId = await getConfiguredGoogleClientId();
+    if (!configuredClientId) return;
+    if (!window.google || !window.google.accounts || !window.google.accounts.id) return;
+
+    try {
+        google.accounts.id.initialize({
+            client_id: configuredClientId,
+            callback: handleGoogleCredentialResponse
+        });
+
+        let wrap = document.getElementById('google-rendered-btn-wrap');
+        if (!wrap) {
+            wrap = document.createElement('div');
+            wrap.id = 'google-rendered-btn-wrap';
+            wrap.style.cssText = 'display: flex; justify-content: center; margin: 4px 0 10px;';
+            btnGoogleLogin.insertAdjacentElement('beforebegin', wrap);
+        }
+
+        if (!wrap.dataset.rendered) {
+            wrap.innerHTML = '';
+            google.accounts.id.renderButton(wrap, {
+                theme: 'filled_black',
+                size: 'large',
+                text: 'continue_with',
+                shape: 'pill',
+                locale: 'ar',
+                width: 280
+            });
+            wrap.dataset.rendered = 'true';
+            btnGoogleLogin.style.display = 'none';
+        }
+    } catch (e) {
+        console.warn('Google renderButton error:', e);
+    }
+}
+
+/**
+ * معالجة النقر على زر الدخول عبر Google (المصادقة الرسمية والتحقق عبر الخادم فقط)
+ */
+async function handleGoogleAuth() {
+    const configuredClientId = await getConfiguredGoogleClientId();
 
     if (!configuredClientId) {
         showToast('تسجيل الدخول عبر Google غير مفعّل بعد من لوحة التحكم', 'error');
@@ -395,33 +469,10 @@ async function handleGoogleAuth() {
     }
 
     try {
+        await renderOfficialGoogleButton();
         google.accounts.id.initialize({
             client_id: configuredClientId,
-            callback: async (response) => {
-                if (!response || !response.credential) {
-                    showToast('لم تكتمل عملية التحقق من Google', 'error');
-                    return;
-                }
-                try {
-                    const verifyRes = await fetch('/api/auth/google', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ credential: response.credential })
-                    });
-                    const verifyData = await verifyRes.json().catch(() => ({}));
-                    if (verifyRes.ok && verifyData.user && verifyData.user.verified) {
-                        completeGoogleLogin({
-                            ...verifyData.user,
-                            userToken: verifyData.userToken || null,
-                            adminToken: verifyData.adminToken || null
-                        });
-                    } else {
-                        showToast(verifyData.error || 'فشل التحقق من حساب Google على الخادم', 'error');
-                    }
-                } catch {
-                    showToast('تعذر الاتصال بالخادم للتحقق من حساب Google', 'error');
-                }
-            }
+            callback: handleGoogleCredentialResponse
         });
         google.accounts.id.prompt();
     } catch (e) {
@@ -445,7 +496,10 @@ function initAuthUI() {
         loginFormWrap.classList.add('hidden');
         profileWrap.classList.add('hidden');
 
-        if (type === 'login') loginFormWrap.classList.remove('hidden');
+        if (type === 'login') {
+            loginFormWrap.classList.remove('hidden');
+            renderOfficialGoogleButton();
+        }
         if (type === 'profile') {
             updateUserUI();
             profileWrap.classList.remove('hidden');
@@ -453,9 +507,10 @@ function initAuthUI() {
     }
 
     updateUserUI();
+    renderOfficialGoogleButton();
 
     const savedUser = getLoggedInUser();
-    if (savedUser && savedUser.userToken && !sessionStorage.getItem(ADMIN_TOKEN_KEY)) {
+    if (savedUser && savedUser.userToken) {
         fetch('/api/auth/session', {
             method: 'GET',
             headers: { 'x-user-token': savedUser.userToken },
@@ -465,6 +520,10 @@ function initAuthUI() {
             .then((data) => {
                 if (data && data.isAdmin && data.adminToken) {
                     sessionStorage.setItem(ADMIN_TOKEN_KEY, data.adminToken);
+                    updateUserUI();
+                } else if (data && data.valid && !data.isAdmin) {
+                    sessionStorage.removeItem(ADMIN_TOKEN_KEY);
+                    sessionStorage.removeItem(ADMIN_PASSWORD_KEY);
                     updateUserUI();
                 }
             })

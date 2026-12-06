@@ -292,10 +292,11 @@ function setupPollVoteDelegation() {
         siblingButtons.forEach(b => { b.disabled = true; });
 
         try {
+            const visitorId = (typeof getMudhakkirVisitorMeta === 'function') ? getMudhakkirVisitorMeta().visitorId : '';
             const res = await fetch(`/api/posts/${encodeURIComponent(postId)}/vote`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ optionId })
+                body: JSON.stringify({ optionId, visitorId })
             });
             const data = await res.json();
 
@@ -389,7 +390,12 @@ function setupPostActionsDelegation() {
             if (countEl) countEl.textContent = toArabicNumerals(optimisticCount);
 
             try {
-                const res = await fetch(`/api/posts/${encodeURIComponent(postId)}/like`, { method: 'POST' });
+                const visitorId = (typeof getMudhakkirVisitorMeta === 'function') ? getMudhakkirVisitorMeta().visitorId : '';
+                const res = await fetch(`/api/posts/${encodeURIComponent(postId)}/like`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ visitorId })
+                });
                 const data = await res.json();
                 if (!res.ok) throw new Error(data.error || 'تعذر تسجيل الإعجاب');
 

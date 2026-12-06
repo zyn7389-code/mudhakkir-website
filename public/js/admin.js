@@ -122,6 +122,31 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 async function checkAuth() {
+    try {
+        const rawUser = localStorage.getItem('mudhakkir_user_info');
+        const savedUser = rawUser ? JSON.parse(rawUser) : null;
+        if (savedUser && savedUser.userToken) {
+            const sessionRes = await fetch('/api/auth/session', {
+                method: 'GET',
+                headers: { 'x-user-token': savedUser.userToken },
+                cache: 'no-store'
+            });
+            if (sessionRes.ok) {
+                const sessionData = await sessionRes.json().catch(() => ({}));
+                if (sessionData && sessionData.isAdmin && sessionData.adminToken) {
+                    sessionStorage.setItem(TOKEN_KEY, sessionData.adminToken);
+                    sessionStorage.removeItem(PASSWORD_KEY);
+                } else if (sessionData && sessionData.valid && !sessionData.isAdmin) {
+                    sessionStorage.removeItem(TOKEN_KEY);
+                    sessionStorage.removeItem(PASSWORD_KEY);
+                    return;
+                }
+            }
+        }
+    } catch {
+        // متابعة التحقق عبر التوكن المحفوظ إن وجد
+    }
+
     const headers = getAdminAuthHeaders();
     if (!headers.Authorization && !headers['x-admin-password']) return;
 

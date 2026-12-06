@@ -4568,7 +4568,10 @@ app.post('/api/posts/:id/vote', checkVoteRateLimit, async (req, res) => {
     }
 
     const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown').split(',')[0].trim();
-    const voterFingerprint = crypto.createHmac('sha256', SESSION_SECRET).update(`${ip}:${id}`).digest('hex');
+    const rawVisitorId = (req.body && typeof req.body.visitorId === 'string') ? req.body.visitorId.trim().slice(0, 80) : '';
+    const cleanVisitorId = /^[A-Za-z0-9_-]{8,80}$/.test(rawVisitorId) ? rawVisitorId : '';
+    const actorKey = cleanVisitorId || ip;
+    const voterFingerprint = crypto.createHmac('sha256', SESSION_SECRET).update(`${actorKey}:${id}`).digest('hex');
 
     const votesData = await readPostVotesDataAsync();
     const votersList = Array.isArray(votesData[id]) ? votesData[id] : [];
@@ -4798,7 +4801,10 @@ app.post('/api/posts/:id/like', checkVoteRateLimit, async (req, res) => {
 
     const post = posts[idx];
     const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown').split(',')[0].trim();
-    const likerFingerprint = crypto.createHmac('sha256', SESSION_SECRET).update(`${ip}:${id}:like`).digest('hex');
+    const rawVisitorId = (req.body && typeof req.body.visitorId === 'string') ? req.body.visitorId.trim().slice(0, 80) : '';
+    const cleanVisitorId = /^[A-Za-z0-9_-]{8,80}$/.test(rawVisitorId) ? rawVisitorId : '';
+    const actorKey = cleanVisitorId || ip;
+    const likerFingerprint = crypto.createHmac('sha256', SESSION_SECRET).update(`${actorKey}:${id}:like`).digest('hex');
 
     const likesData = await readPostLikesDataAsync();
     const likersList = Array.isArray(likesData[id]) ? likesData[id] : [];
