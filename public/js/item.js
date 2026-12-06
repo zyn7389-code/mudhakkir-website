@@ -372,7 +372,7 @@ function renderItem(item) {
 
     function updateFavBtn() {
         const isFav = isItemSaved(item.id);
-        if (favIcon) favIcon.textContent = isFav ? '⭐' : '🤍';
+        if (favIcon) favIcon.innerHTML = isFav ? getUiSvgIcon('bookmarkFilled') : getUiSvgIcon('bookmark');
         if (favText) favText.textContent = isFav ? 'محفوظة في مكتبتي' : 'حفظ في مكتبتي';
         if (favBtn) favBtn.classList.toggle('active', isFav);
     }
@@ -766,7 +766,7 @@ function initProfessionalReader(item, isInteractiveHtml) {
     const btnTbToggle = document.getElementById('btn-reader-tb-toggle');
 
     if (btnTbSaved) {
-        btnTbSaved.textContent = isItemSaved(item.id) ? '⭐ محفوظة في مكتبتي' : '🤍 حفظ في محفوظاتي';
+        btnTbSaved.innerHTML = isItemSaved(item.id) ? `${getUiSvgIcon('bookmarkFilled')} محفوظة في مكتبتي` : `${getUiSvgIcon('bookmark')} حفظ في محفوظاتي`;
         btnTbSaved.addEventListener('click', () => {
             toggleSaveItem(item.id, item.title, btnTbSaved);
         });
@@ -1362,31 +1362,31 @@ function createRelatedItemCard(item) {
         <div class="item-actions">
             ${hasHtml ? `
                 <a href="${openHtmlTarget}" class="btn-item btn-item-interactive" onclick="recordReadHistory('${safeIdAttr}', '${safeTitleAttr}')">
-                    🌐 تفاعلي
+                    ${getUiSvgIcon('globe')} تفاعلي
                 </a>
             ` : `
                 <a href="item.html?id=${encodeURIComponent(item.id)}" class="btn-item btn-item-interactive">
-                    📖 صفحة المادة
+                    ${getUiSvgIcon('book')} صفحة المادة
                 </a>
             `}
             ${hasPdf ? `
                 <a href="${escapeHtml(openPdfTarget)}" class="btn-item btn-item-pdf" onclick="event.stopPropagation(); recordReadHistory('${safeIdAttr}', '${safeTitleAttr}')">
-                    📕 PDF
+                    ${getUiSvgIcon('pdf')} PDF
                 </a>
             ` : ''}
         </div>
         <div class="item-card-footer-actions">
             <button type="button" class="btn-fav-toggle" onclick="event.stopPropagation(); toggleSaveItem('${safeIdAttr}', '${safeTitleAttr}', this)">
-                ${isSaved ? '⭐ محفوظة في مكتبتي' : '🤍 حفظ في مكتبتي'}
+                ${isSaved ? `${getUiSvgIcon('bookmarkFilled')} محفوظة في مكتبتي` : `${getUiSvgIcon('bookmark')} حفظ في مكتبتي`}
             </button>
             <div class="item-card-quick-tools">
                 ${hasPdf ? `
                     <a href="${getMaterialFileUrl(hasPdf, 'download')}" download target="_blank" rel="noopener noreferrer" class="btn-card-action" title="تحميل ملف PDF" onclick="event.stopPropagation();">
-                        📕 تحميل PDF
+                        ${getUiSvgIcon('download')} تحميل PDF
                     </a>
                 ` : ''}
                 <button type="button" class="btn-card-action" title="مشاركة رابط المادة" onclick="shareMaterialCard(event, '${safeIdAttr}', '${safeTitleAttr}')">
-                    🔗 مشاركة
+                    ${getUiSvgIcon('share')} مشاركة
                 </button>
             </div>
         </div>

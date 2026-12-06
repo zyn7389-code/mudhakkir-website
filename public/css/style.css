@@ -4222,20 +4222,25 @@ mark.mudhakkir-highlight {
 .stat-card,
 .admin-stat-card,
 .upload-card,
-.modal-box {
-    background: rgba(39, 18, 26, 0.62);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
-    border: 1px solid rgba(247, 186, 7, 0.24);
-    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+.modal-box,
+.step-card,
+.about-card {
+    background: rgba(39, 18, 26, 0.68);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border: 1.5px solid rgba(247, 186, 7, 0.42);
+    box-shadow: 0 14px 34px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+    transition: border-color 0.25s ease, box-shadow 0.25s ease, transform 0.2s ease;
 }
 
 .material-card:hover,
 .series-card:hover,
 .speaker-card:hover,
-.post-card:hover {
-    border-color: rgba(247, 186, 7, 0.45);
-    box-shadow: 0 16px 36px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+.post-card:hover,
+.step-card:hover,
+.about-card:hover {
+    border-color: rgba(247, 186, 7, 0.78);
+    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.26);
 }
 
 .btn-outline,
@@ -4247,12 +4252,14 @@ mark.mudhakkir-highlight {
 .post-save-img-btn,
 .poll-option-btn,
 .poll-result-item,
-.study-time-widget {
-    background: rgba(24, 9, 15, 0.52);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
-    border-color: rgba(247, 186, 7, 0.28);
-    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+.study-time-widget,
+.tab-btn,
+.btn-fav-toggle {
+    background: rgba(24, 9, 15, 0.58);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border: 1.5px solid rgba(247, 186, 7, 0.42);
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.16);
 }
 
 .btn-outline:hover,
@@ -4260,15 +4267,77 @@ mark.mudhakkir-highlight {
 .post-like-btn:hover,
 .post-share-btn:hover,
 .post-save-img-btn:hover,
-.poll-option-btn:hover {
-    border-color: rgba(247, 186, 7, 0.55);
-    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+.poll-option-btn:hover,
+.tab-btn:hover,
+.btn-fav-toggle:hover {
+    border-color: rgba(247, 186, 7, 0.78);
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+}
+
+/* حاوية الأيقونات الزجاجية الموحّدة وأيقونات SVG المتجهية */
+.ui-icon-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    border-radius: 14px;
+    background: rgba(24, 9, 15, 0.62);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    border: 1.5px solid rgba(247, 186, 7, 0.5);
+    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+    color: var(--gold);
+    flex-shrink: 0;
+    vertical-align: middle;
+}
+
+.ui-icon-badge.is-sm {
+    width: 28px;
+    height: 28px;
+    border-radius: 9px;
+}
+
+.ui-svg-icon {
+    display: inline-block;
+    width: 18px;
+    height: 18px;
+    vertical-align: middle;
+    flex-shrink: 0;
+    stroke: currentColor;
+    fill: none;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.ui-icon-badge .ui-svg-icon {
+    width: 22px;
+    height: 22px;
+    color: var(--gold);
+}
+
+.ui-icon-badge.is-sm .ui-svg-icon {
+    width: 15px;
+    height: 15px;
 }
 
 .tracker-rank-icon,
-.stat-icon {
-    background: rgba(247, 186, 7, 0.12);
-    border: 1px solid rgba(247, 186, 7, 0.35);
-    border-radius: 50%;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+.stat-icon,
+.hero-stat-icon,
+.step-icon,
+.about-card-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(24, 9, 15, 0.62);
+    border: 1.5px solid rgba(247, 186, 7, 0.5);
+    border-radius: 14px;
+    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+    color: var(--gold);
+}
+
+.post-like-btn.is-liked .ui-svg-icon {
+    fill: #ff5e6c;
+    stroke: #ff5e6c;
 }

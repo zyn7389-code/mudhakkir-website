@@ -152,12 +152,12 @@ function highlightHashPostIfNeeded() {
 
 function buildUpdateCardHtml(post) {
     const typeMeta = {
-        working: { label: '🛠️ قيد العمل', cls: 'post-badge-working' },
-        teaser: { label: '✨ قريبًا', cls: 'post-badge-teaser' },
-        poll: { label: '📊 استفتاء', cls: 'post-badge-poll' }
+        working: { label: `${getUiSvgIcon('wrench')} قيد العمل`, cls: 'post-badge-working' },
+        teaser: { label: `${getUiSvgIcon('sparkle')} قريبًا`, cls: 'post-badge-teaser' },
+        poll: { label: `${getUiSvgIcon('chart')} استفتاء`, cls: 'post-badge-poll' }
     };
     const meta = typeMeta[post.type] || typeMeta.working;
-    const pinBadge = post.pinned ? `<span class="post-badge post-badge-pinned">📌 مثبّت</span>` : '';
+    const pinBadge = post.pinned ? `<span class="post-badge post-badge-pinned">${getUiSvgIcon('pin')} مثبّت</span>` : '';
     const dateText = formatArabicDate(post.createdAt);
 
     let mediaHtml = '';
@@ -210,15 +210,15 @@ function buildUpdateCardHtml(post) {
             ${pollHtml}
             <div class="post-actions-bar">
                 <button type="button" class="post-like-btn${isLiked ? ' is-liked' : ''}" data-post-id="${escapeHtml(post.id)}" aria-pressed="${isLiked ? 'true' : 'false'}" title="إعجاب">
-                    <span class="post-like-icon">${isLiked ? '❤️' : '🤍'}</span>
+                    <span class="post-like-icon">${getUiSvgIcon('heart')}</span>
                     <span class="post-like-count">${toArabicNumerals(likesCount)}</span>
                 </button>
                 <button type="button" class="post-share-btn" data-post-id="${escapeHtml(post.id)}" title="مشاركة المنشور">
-                    <span>🔗</span>
+                    ${getUiSvgIcon('share')}
                     <span>مشاركة</span>
                 </button>
                 <button type="button" class="post-save-img-btn" data-post-id="${escapeHtml(post.id)}" title="حفظ المنشور كصورة">
-                    <span>🖼️</span>
+                    ${getUiSvgIcon('image')}
                     <span>حفظ كصورة</span>
                 </button>
             </div>
@@ -271,7 +271,7 @@ function buildPollSectionHtml(post) {
             </div>
             <div class="poll-footer-meta">
                 <span>إجمالي الأصوات: ${toArabicNumerals(totalVotes)}</span>
-                <span>${post.pollClosed ? '🔒 التصويت مغلق' : '✓ تم تسجيل مشاركتك'}</span>
+                <span>${post.pollClosed ? `${getUiSvgIcon('lock')} التصويت مغلق` : `${getUiSvgIcon('check')} تم تسجيل مشاركتك`}</span>
             </div>
         </div>
     `;
@@ -384,9 +384,7 @@ function setupPostActionsDelegation() {
             setSavedPostLike(postId, nextLiked);
             likeBtn.classList.toggle('is-liked', nextLiked);
             likeBtn.setAttribute('aria-pressed', nextLiked ? 'true' : 'false');
-            const iconEl = likeBtn.querySelector('.post-like-icon');
             const countEl = likeBtn.querySelector('.post-like-count');
-            if (iconEl) iconEl.textContent = nextLiked ? '❤️' : '🤍';
             if (countEl) countEl.textContent = toArabicNumerals(optimisticCount);
 
             try {
@@ -405,13 +403,11 @@ function setupPostActionsDelegation() {
                 if (post) post.likes = serverCount;
                 likeBtn.classList.toggle('is-liked', serverLiked);
                 likeBtn.setAttribute('aria-pressed', serverLiked ? 'true' : 'false');
-                if (iconEl) iconEl.textContent = serverLiked ? '❤️' : '🤍';
                 if (countEl) countEl.textContent = toArabicNumerals(serverCount);
             } catch (err) {
                 setSavedPostLike(postId, wasLiked);
                 likeBtn.classList.toggle('is-liked', wasLiked);
                 likeBtn.setAttribute('aria-pressed', wasLiked ? 'true' : 'false');
-                if (iconEl) iconEl.textContent = wasLiked ? '❤️' : '🤍';
                 if (countEl) countEl.textContent = toArabicNumerals(prevCount);
                 showToast(err.message || 'تعذر تسجيل الإعجاب', 'error');
             } finally {

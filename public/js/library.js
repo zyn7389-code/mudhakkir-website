@@ -179,31 +179,31 @@ function createLibraryCard(item) {
         <div class="item-actions">
             ${hasHtml ? `
                 <a href="${escapeHtml(openHtmlTarget)}" class="btn-item btn-item-interactive">
-                    🌐 تفاعلي
+                    ${getUiSvgIcon('globe')} تفاعلي
                 </a>
             ` : `
                 <a href="item.html?id=${encodeURIComponent(item.id)}" class="btn-item btn-item-interactive">
-                    📖 صفحة المادة
+                    ${getUiSvgIcon('book')} صفحة المادة
                 </a>
             `}
             ${hasPdf ? `
                 <a href="${escapeHtml(openPdfTarget)}" class="btn-item btn-item-pdf">
-                    📕 PDF
+                    ${getUiSvgIcon('pdf')} PDF
                 </a>
             ` : ''}
         </div>
         <div class="item-card-footer-actions">
             <button type="button" class="btn-fav-toggle">
-                ${isSaved ? '⭐ محفوظة في مكتبتي' : '🤍 حفظ في مكتبتي'}
+                ${isSaved ? `${getUiSvgIcon('bookmarkFilled')} محفوظة في مكتبتي` : `${getUiSvgIcon('bookmark')} حفظ في مكتبتي`}
             </button>
             <div class="item-card-quick-tools">
                 ${hasPdf ? `
                     <a href="${escapeHtml(sanitizeUrl(getMaterialFileUrl(hasPdf, 'download'), '#'))}" download target="_blank" rel="noopener noreferrer" class="btn-card-action js-pdf-download" title="تحميل ملف PDF">
-                        📕 تحميل PDF
+                        ${getUiSvgIcon('download')} تحميل PDF
                     </a>
                 ` : ''}
                 <button type="button" class="btn-card-action js-share-btn" title="مشاركة رابط المادة">
-                    🔗 مشاركة
+                    ${getUiSvgIcon('share')} مشاركة
                 </button>
             </div>
         </div>

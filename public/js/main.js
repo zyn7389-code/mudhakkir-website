@@ -127,31 +127,31 @@ function createItemCard(item) {
         <div class="item-actions">
             ${hasHtml ? `
                 <a href="${escapeHtml(openHtmlTarget)}" class="btn-item btn-item-interactive">
-                    🌐 تفاعلي
+                    ${getUiSvgIcon('globe')} تفاعلي
                 </a>
             ` : `
                 <a href="item.html?id=${encodeURIComponent(item.id)}" class="btn-item btn-item-interactive">
-                    📖 صفحة المادة
+                    ${getUiSvgIcon('book')} صفحة المادة
                 </a>
             `}
             ${hasPdf ? `
                 <a href="${escapeHtml(openPdfTarget)}" class="btn-item btn-item-pdf">
-                    📕 PDF
+                    ${getUiSvgIcon('pdf')} PDF
                 </a>
             ` : ''}
         </div>
         <div class="item-card-footer-actions">
             <button type="button" class="btn-fav-toggle">
-                ${isSaved ? '⭐ محفوظة في مكتبتي' : '🤍 حفظ في مكتبتي'}
+                ${isSaved ? `${getUiSvgIcon('bookmarkFilled')} محفوظة في مكتبتي` : `${getUiSvgIcon('bookmark')} حفظ في مكتبتي`}
             </button>
             <div class="item-card-quick-tools">
                 ${hasPdf ? `
                     <a href="${escapeHtml(sanitizeUrl(getMaterialFileUrl(hasPdf, 'download'), '#'))}" download target="_blank" rel="noopener noreferrer" class="btn-card-action js-pdf-download" title="تحميل ملف PDF">
-                        📕 تحميل PDF
+                        ${getUiSvgIcon('download')} تحميل PDF
                     </a>
                 ` : ''}
                 <button type="button" class="btn-card-action js-share-btn" title="مشاركة رابط المادة">
-                    🔗 مشاركة
+                    ${getUiSvgIcon('share')} مشاركة
                 </button>
             </div>
         </div>
@@ -389,12 +389,12 @@ function renderHomeFeaturedPost() {
 
     const post = homeFeaturedPostData;
     const typeMeta = {
-        working: { label: '🛠️ قيد العمل', cls: 'post-badge-working' },
-        teaser: { label: '✨ قريبًا', cls: 'post-badge-teaser' },
-        poll: { label: '📊 استفتاء', cls: 'post-badge-poll' }
+        working: { label: `${getUiSvgIcon('wrench')} قيد العمل`, cls: 'post-badge-working' },
+        teaser: { label: `${getUiSvgIcon('sparkle')} قريبًا`, cls: 'post-badge-teaser' },
+        poll: { label: `${getUiSvgIcon('chart')} استفتاء`, cls: 'post-badge-poll' }
     };
     const meta = typeMeta[post.type] || typeMeta.working;
-    const pinBadge = post.pinned ? `<span class="post-badge post-badge-pinned">📌 مثبّت</span>` : '';
+    const pinBadge = post.pinned ? `<span class="post-badge post-badge-pinned">${getUiSvgIcon('pin')} مثبّت</span>` : '';
 
     let mediaHtml = '';
     if ((post.type === 'teaser' || post.type === 'working') && post.imageUrl && isSafeHomePostImageUrl(post.imageUrl)) {
@@ -466,7 +466,7 @@ function renderHomeFeaturedPost() {
                     </div>
                     <div class="poll-footer-meta">
                         <span>إجمالي الأصوات: ${toArabicNumerals(totalVotes)}</span>
-                        <span>${post.pollClosed ? '🔒 التصويت مغلق' : '✓ تم تسجيل مشاركتك'}</span>
+                        <span>${post.pollClosed ? `${getUiSvgIcon('lock')} التصويت مغلق` : `${getUiSvgIcon('check')} تم تسجيل مشاركتك`}</span>
                     </div>
                 </div>
             `;
@@ -493,15 +493,15 @@ function renderHomeFeaturedPost() {
             ${pollHtml}
             <div class="post-actions-bar">
                 <button type="button" class="post-like-btn${isLiked ? ' is-liked' : ''}" data-post-id="${escapeHtml(post.id)}" aria-pressed="${isLiked ? 'true' : 'false'}" title="إعجاب">
-                    <span class="post-like-icon">${isLiked ? '❤️' : '🤍'}</span>
+                    <span class="post-like-icon">${getUiSvgIcon('heart')}</span>
                     <span class="post-like-count">${toArabicNumerals(likesCount)}</span>
                 </button>
                 <button type="button" class="post-share-btn" data-post-id="${escapeHtml(post.id)}" title="مشاركة المنشور">
-                    <span>🔗</span>
+                    ${getUiSvgIcon('share')}
                     <span>مشاركة</span>
                 </button>
                 <button type="button" class="post-save-img-btn" data-post-id="${escapeHtml(post.id)}" title="حفظ المنشور كصورة">
-                    <span>🖼️</span>
+                    ${getUiSvgIcon('image')}
                     <span>حفظ كصورة</span>
                 </button>
             </div>
@@ -525,9 +525,7 @@ function renderHomeFeaturedPost() {
             setHomeSavedPostLike(postId, nextLiked);
             likeBtn.classList.toggle('is-liked', nextLiked);
             likeBtn.setAttribute('aria-pressed', nextLiked ? 'true' : 'false');
-            const iconEl = likeBtn.querySelector('.post-like-icon');
             const countEl = likeBtn.querySelector('.post-like-count');
-            if (iconEl) iconEl.textContent = nextLiked ? '❤️' : '🤍';
             if (countEl) countEl.textContent = toArabicNumerals(optimisticCount);
 
             try {
@@ -546,13 +544,11 @@ function renderHomeFeaturedPost() {
                 homeFeaturedPostData.likes = serverCount;
                 likeBtn.classList.toggle('is-liked', serverLiked);
                 likeBtn.setAttribute('aria-pressed', serverLiked ? 'true' : 'false');
-                if (iconEl) iconEl.textContent = serverLiked ? '❤️' : '🤍';
                 if (countEl) countEl.textContent = toArabicNumerals(serverCount);
             } catch (err) {
                 setHomeSavedPostLike(postId, wasLiked);
                 likeBtn.classList.toggle('is-liked', wasLiked);
                 likeBtn.setAttribute('aria-pressed', wasLiked ? 'true' : 'false');
-                if (iconEl) iconEl.textContent = wasLiked ? '❤️' : '🤍';
                 if (countEl) countEl.textContent = toArabicNumerals(prevCount);
                 showToast(err.message || 'تعذر تسجيل الإعجاب', 'error');
             } finally {

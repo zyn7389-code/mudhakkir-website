@@ -1806,15 +1806,15 @@ function renderAdminPosts(posts) {
     }
 
     const typeLabels = {
-        working: '🛠️ قيد العمل',
-        teaser: '✨ تشويق وقريبًا',
-        poll: '📊 استفتاء'
+        working: `${getUiSvgIcon('wrench')} قيد العمل`,
+        teaser: `${getUiSvgIcon('sparkle')} تشويق وقريبًا`,
+        poll: `${getUiSvgIcon('chart')} استفتاء`
     };
 
     listEl.innerHTML = posts.map(post => {
-        const badgeLabel = typeLabels[post.type] || '📢 مستجد';
-        const pinBadge = post.pinned ? `<span class="badge-tag" style="border-color: var(--gold); color: var(--gold);">📌 مثبّت</span>` : '';
-        const closedBadge = (post.type === 'poll' && post.pollClosed) ? `<span class="badge-tag" style="color: #ff8585; border-color: rgba(231, 76, 60, 0.4);">🔒 مغلق</span>` : '';
+        const badgeLabel = typeLabels[post.type] || `${getUiSvgIcon('sparkle')} مستجد`;
+        const pinBadge = post.pinned ? `<span class="badge-tag" style="border-color: var(--gold); color: var(--gold);">${getUiSvgIcon('pin')} مثبّت</span>` : '';
+        const closedBadge = (post.type === 'poll' && post.pollClosed) ? `<span class="badge-tag" style="color: #ff8585; border-color: rgba(231, 76, 60, 0.4);">${getUiSvgIcon('lock')} مغلق</span>` : '';
         const progressHtml = (post.type === 'working' && typeof post.progress === 'number')
             ? `<div style="margin-top: 6px; font-size: 0.85rem; color: var(--gold);">نسبة الإنجاز: ${toArabicNumerals(post.progress)}٪</div>`
             : '';
@@ -1824,7 +1824,7 @@ function renderAdminPosts(posts) {
                </div>`
             : '';
         const togglePollBtn = post.type === 'poll'
-            ? `<button type="button" class="btn btn-outline btn-sm" data-action="toggle-poll" data-post-id="${escapeHtml(post.id)}">${post.pollClosed ? '🔓 فتح التصويت' : '🔒 إغلاق التصويت'}</button>`
+            ? `<button type="button" class="btn btn-outline btn-sm" data-action="toggle-poll" data-post-id="${escapeHtml(post.id)}">${post.pollClosed ? `${getUiSvgIcon('unlock')} فتح التصويت` : `${getUiSvgIcon('lock')} إغلاق التصويت`}</button>`
             : '';
 
         return `
@@ -1842,10 +1842,10 @@ function renderAdminPosts(posts) {
                         ${pollSummaryHtml}
                     </div>
                     <div style="display: flex; gap: 6px; flex-wrap: wrap;">
-                        <button type="button" class="btn btn-outline btn-sm" data-action="edit" data-post-id="${escapeHtml(post.id)}">✏️ تعديل</button>
-                        <button type="button" class="btn btn-outline btn-sm" data-action="toggle-pin" data-post-id="${escapeHtml(post.id)}">${post.pinned ? 'إلغاء التثبيت' : '📌 تثبيت'}</button>
+                        <button type="button" class="btn btn-outline btn-sm" data-action="edit" data-post-id="${escapeHtml(post.id)}">${getUiSvgIcon('edit')} تعديل</button>
+                        <button type="button" class="btn btn-outline btn-sm" data-action="toggle-pin" data-post-id="${escapeHtml(post.id)}">${post.pinned ? 'إلغاء التثبيت' : `${getUiSvgIcon('pin')} تثبيت`}</button>
                         ${togglePollBtn}
-                        <button type="button" class="btn btn-danger btn-sm" data-action="delete" data-post-id="${escapeHtml(post.id)}">🗑️ حذف</button>
+                        <button type="button" class="btn btn-danger btn-sm" data-action="delete" data-post-id="${escapeHtml(post.id)}">${getUiSvgIcon('trash')} حذف</button>
                     </div>
                 </div>
             </div>

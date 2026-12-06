@@ -57,9 +57,9 @@
                     <p style="color: var(--text-muted); font-size: 0.95rem;">إضافة وتعديل وحفظ ومراجعة التفريغات، والمقدّمين، والمجالات</p>
                 </div>
                 <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
-                    <a href="#updates-management-section" class="btn btn-outline">📢 المستجدات والاستفتاءات</a>
-                    <a href="#promo-designer-section" class="btn btn-outline">🎨 مصمّم المنشورات</a>
-                    <button type="button" class="btn btn-primary" id="btn-admin-backup" title="تصدير نسخة احتياطية كاملة للمكتبة والإعدادات والإحصائيات">💾 تصدير نسخة احتياطية</button>
+                    <a href="#updates-management-section" class="btn btn-outline"><svg class="ui-svg-icon" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg> المستجدات والاستفتاءات</a>
+                    <a href="#promo-designer-section" class="btn btn-outline"><svg class="ui-svg-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg> مصمّم المنشورات</a>
+                    <button type="button" class="btn btn-primary" id="btn-admin-backup" title="تصدير نسخة احتياطية كاملة للمكتبة والإعدادات والإحصائيات"><svg class="ui-svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> تصدير نسخة احتياطية</button>
                     <button class="btn btn-outline" id="logout-btn">تسجيل الخروج</button>
                 </div>
             </div>
@@ -387,12 +387,12 @@
             <div class="upload-card" id="updates-management-section" style="margin-top: 28px; border: 1.5px solid var(--gold);">
                 <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 16px;">
                     <div>
-                        <h3 class="card-title" style="margin: 0; color: var(--gold);">📢 المستجدات والاستفتاءات</h3>
+                        <h3 class="card-title" style="margin: 0; color: var(--gold);"><svg class="ui-svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3L12 3Z"/></svg> المستجدات والاستفتاءات</h3>
                         <p style="color: var(--text-muted); font-size: 0.88rem; margin: 4px 0 0;">
                             انشر أخبار العمل الجاري، والتشويقات، واستفتاءات الرأي (تحفظ مباشرة في Redis دون الحاجة لإعادة النشر).
                         </p>
                     </div>
-                    <button type="button" class="btn btn-outline btn-sm" id="btn-refresh-posts">🔄 تحديث القائمة</button>
+                    <button type="button" class="btn btn-outline btn-sm" id="btn-refresh-posts"><svg class="ui-svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M3 21v-5h5"/></svg> تحديث القائمة</button>
                 </div>
 
                 <form id="post-form" class="upload-form" style="margin-bottom: 24px;">
@@ -450,13 +450,13 @@
                             <label for="post-image-url">غلاف / صورة المنشور (رابط صورة، رابط يوتيوب، أو استخراج من PDF)</label>
                             <div class="admin-cover-input-row">
                                 <input type="text" id="post-image-url" class="form-input" maxlength="200000" placeholder="https://... أو رابط يوتيوب (فيديو/قائمة تشغيل)">
-                                <label for="post-pdf-cover-input" class="btn btn-outline btn-sm admin-pdf-cover-btn" id="btn-pick-post-pdf">📄 اختيار ملف PDF لاستخراج الغلاف</label>
+                                <label for="post-pdf-cover-input" class="btn btn-outline btn-sm admin-pdf-cover-btn" id="btn-pick-post-pdf"><svg class="ui-svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg> اختيار ملف PDF لاستخراج الغلاف</label>
                                 <input type="file" id="post-pdf-cover-input" accept="application/pdf" class="hidden">
                             </div>
                             <div id="post-cover-status" class="admin-cover-status hidden"></div>
                             <div id="post-cover-preview-wrap" class="admin-cover-preview hidden">
                                 <img id="post-cover-preview-img" src="" alt="معاينة غلاف المنشور">
-                                <button type="button" class="btn btn-outline btn-sm admin-cover-remove-btn" id="btn-remove-post-cover">🗑️ إزالة الصورة</button>
+                                <button type="button" class="btn btn-outline btn-sm admin-cover-remove-btn" id="btn-remove-post-cover"><svg class="ui-svg-icon" viewBox="0 0 24 24" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg> إزالة الصورة</button>
                             </div>
                         </div>
                     </div>
@@ -465,10 +465,10 @@
                         <label>خيارات الاستفتاء (من ٢ إلى ٥ خيارات) *</label>
                         <div id="post-options-list" style="display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px;"></div>
                         <div style="display: flex; gap: 12px; align-items: center; flex-wrap: wrap;">
-                            <button type="button" class="btn btn-outline btn-sm" id="btn-add-poll-option">➕ إضافة خيار</button>
+                            <button type="button" class="btn btn-outline btn-sm" id="btn-add-poll-option"><svg class="ui-svg-icon" viewBox="0 0 24 24" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg> إضافة خيار</button>
                             <label style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-size: 0.9rem;">
                                 <input type="checkbox" id="post-poll-closed">
-                                <span>🔒 إغلاق التصويت</span>
+                                <span>إغلاق التصويت</span>
                             </label>
                         </div>
                     </div>
@@ -476,11 +476,11 @@
                     <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 8px;">
                         <label style="display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-size: 0.95rem;">
                             <input type="checkbox" id="post-pinned">
-                            <span>📌 تثبيت في الأعلى</span>
+                            <span>تثبيت في الأعلى</span>
                         </label>
                         <div style="display: flex; gap: 10px;">
                             <button type="button" class="btn btn-outline hidden" id="btn-cancel-post-edit">إلغاء التعديل</button>
-                            <button type="submit" class="btn btn-primary" id="btn-save-post">🚀 نشر المنشور</button>
+                            <button type="submit" class="btn btn-primary" id="btn-save-post">نشر المنشور</button>
                         </div>
                     </div>
                 </form>
@@ -495,7 +495,7 @@
             <div class="upload-card promo-designer-card" id="promo-designer-section" style="margin-top: 28px; border: 1.5px solid var(--gold);">
                 <div class="promo-designer-header">
                     <div>
-                        <h3 class="card-title" style="margin: 0; color: var(--gold);">🎨 مصمّم منشورات المحاضرات والسلاسل (فيسبوك وإنستغرام)</h3>
+                        <h3 class="card-title" style="margin: 0; color: var(--gold);"><svg class="ui-svg-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg> مصمّم منشورات المحاضرات والسلاسل (فيسبوك وإنستغرام)</h3>
                         <p class="promo-designer-subtitle">
                             صمّم بطاقات دعوية جاهزة للنشر بمقاس 1080×1350 (4:5) بهوية مُذَكِّر، مع جلب غلاف يوتيوب بنسبة 16:9 كاملة دون قصّ.
                         </p>
@@ -568,7 +568,7 @@
                         </div>
 
                         <div class="promo-designer-actions">
-                            <button type="button" class="btn btn-primary btn-block" id="btn-promo-download">⬇️ تحميل الصورة (PNG 1080×1350)</button>
+                            <button type="button" class="btn btn-primary btn-block" id="btn-promo-download"><svg class="ui-svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg> تحميل الصورة (PNG 1080×1350)</button>
                         </div>
                     </div>
 
