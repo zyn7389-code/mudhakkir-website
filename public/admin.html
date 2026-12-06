@@ -418,6 +418,29 @@
                         <textarea id="post-body" class="form-input" rows="3" maxlength="2000" placeholder="اكتب تفاصيل المستجد أو سؤال الاستفتاء..."></textarea>
                     </div>
 
+                    <div class="form-grid-2" id="post-media-fields">
+                        <div class="form-group">
+                            <label for="post-media-kind">تصنيف المادة (اختياري لبطاقة الصورة)</label>
+                            <select id="post-media-kind" class="form-input">
+                                <option value="general">📢 عام</option>
+                                <option value="lecture">🎙️ محاضرة</option>
+                                <option value="series">📚 سلسلة</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label for="post-speaker">اسم المحاضِر / المقدّم (اختياري)</label>
+                            <input type="text" id="post-speaker" class="form-input" maxlength="100" placeholder="مثال: الشيخ د. ...">
+                        </div>
+                        <div class="form-group hidden" id="post-duration-group">
+                            <label for="post-duration">مدة المحاضرة</label>
+                            <input type="text" id="post-duration" class="form-input" maxlength="40" placeholder="تُجلب تلقائيًا من يوتيوب أو تُعدّل يدويًا">
+                        </div>
+                        <div class="form-group hidden" id="post-episodes-group">
+                            <label for="post-episodes-count">عدد المحاضرات</label>
+                            <input type="text" id="post-episodes-count" class="form-input" maxlength="40" placeholder="مثال: 25 محاضرة (أو أي تسمية مخصصة)">
+                        </div>
+                    </div>
+
                     <div class="form-grid-2">
                         <div class="form-group" id="post-progress-group">
                             <label for="post-progress">نسبة الإنجاز (٠ - ١٠٠٪ اختياري)</label>

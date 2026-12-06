@@ -4259,13 +4259,20 @@ function isSafePostImageUrl(rawUrl) {
   }
 }
 
+const ALLOWED_POST_MEDIA_KINDS = new Set(['general', 'lecture', 'series']);
+
 function sanitizePublicPost(post) {
   if (!post || typeof post !== 'object') return null;
+  const mediaKind = ALLOWED_POST_MEDIA_KINDS.has(post.mediaKind) ? post.mediaKind : 'general';
   return {
     id: String(post.id || ''),
     type: ALLOWED_POST_TYPES.has(post.type) ? post.type : 'working',
     title: String(post.title || ''),
     body: String(post.body || ''),
+    mediaKind,
+    speaker: String(post.speaker || ''),
+    duration: String(post.duration || ''),
+    episodesCount: String(post.episodesCount || ''),
     progress: (post.type === 'working' && typeof post.progress === 'number') ? post.progress : null,
     imageUrl: (post.type === 'teaser' || post.type === 'working') ? String(post.imageUrl || '') : '',
     options: post.type === 'poll' && Array.isArray(post.options)
@@ -4351,6 +4358,17 @@ function validateAndBuildPost(rawBody, existingPost = null) {
     }
   }
 
+  const rawKind = input.mediaKind !== undefined ? input.mediaKind : (existingPost ? existingPost.mediaKind : 'general');
+  const mediaKind = (type !== 'poll' && typeof rawKind === 'string' && ALLOWED_POST_MEDIA_KINDS.has(rawKind.trim()))
+    ? rawKind.trim()
+    : 'general';
+  const rawSpeaker = input.speaker !== undefined ? input.speaker : (existingPost ? existingPost.speaker : '');
+  const speaker = (type !== 'poll' && typeof rawSpeaker === 'string') ? rawSpeaker.trim().slice(0, 100) : '';
+  const rawDuration = input.duration !== undefined ? input.duration : (existingPost ? existingPost.duration : '');
+  const duration = (type !== 'poll' && typeof rawDuration === 'string') ? rawDuration.trim().slice(0, 40) : '';
+  const rawEpisodesCount = input.episodesCount !== undefined ? input.episodesCount : (existingPost ? existingPost.episodesCount : '');
+  const episodesCount = (type !== 'poll' && typeof rawEpisodesCount === 'string') ? rawEpisodesCount.trim().slice(0, 40) : '';
+
   const pollClosed = type === 'poll'
     ? Boolean(input.pollClosed !== undefined ? input.pollClosed : (existingPost ? existingPost.pollClosed : false))
     : false;
@@ -4362,6 +4380,10 @@ function validateAndBuildPost(rawBody, existingPost = null) {
       type,
       title,
       body,
+      mediaKind,
+      speaker,
+      duration,
+      episodesCount,
       progress,
       imageUrl,
       options,

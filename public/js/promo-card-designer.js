@@ -799,8 +799,8 @@
             }
 
             const durationEl = document.getElementById('promo-duration');
-            if (durationEl && typeof metaData.duration === 'string' && metaData.duration) {
-                durationEl.value = metaData.duration;
+            if (durationEl) {
+                durationEl.value = typeof metaData.duration === 'string' ? metaData.duration : '';
             }
 
             const imgRes = await fetch(`/api/admin/proxy-yt-thumb?url=${encodeURIComponent(metaData.thumbnailUrl)}`, { headers });
@@ -902,8 +902,10 @@
 
                 const titleEl = document.getElementById('promo-title');
                 const speakerEl = document.getElementById('promo-speaker');
+                const durationEl = document.getElementById('promo-duration');
                 if (titleEl) titleEl.value = item.title || '';
                 if (speakerEl) speakerEl.value = item.speaker || '';
+                if (durationEl) durationEl.value = item.duration || '';
 
                 const possibleYt = [item.youtubeUrl, item.videoUrl, item.sourceUrl, item.url]
                     .find(u => typeof u === 'string' && isYouTubeUrl(u));

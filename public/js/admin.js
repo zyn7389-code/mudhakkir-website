@@ -1476,15 +1476,27 @@ function setupPostsManager() {
 
     if (!postForm || !postTypeSelect) return;
 
+    const syncPostMediaKindFields = () => {
+        const kind = document.getElementById('post-media-kind')?.value || 'general';
+        const durGroup = document.getElementById('post-duration-group');
+        const epGroup = document.getElementById('post-episodes-group');
+        if (durGroup) durGroup.classList.toggle('hidden', kind !== 'lecture');
+        if (epGroup) epGroup.classList.toggle('hidden', kind !== 'series');
+    };
+
     const syncFormFieldsByType = () => {
         const type = postTypeSelect.value;
         const progressGroup = document.getElementById('post-progress-group');
         const imageGroup = document.getElementById('post-image-group');
+        const mediaFields = document.getElementById('post-media-fields');
         const pollGroup = document.getElementById('post-poll-group');
 
         if (progressGroup) progressGroup.classList.toggle('hidden', type !== 'working');
         if (imageGroup) imageGroup.classList.toggle('hidden', type === 'poll');
+        if (mediaFields) mediaFields.classList.toggle('hidden', type === 'poll');
         if (pollGroup) pollGroup.classList.toggle('hidden', type !== 'poll');
+
+        syncPostMediaKindFields();
 
         if (type === 'poll') {
             const optionsList = document.getElementById('post-options-list');
@@ -1493,6 +1505,11 @@ function setupPostsManager() {
             }
         }
     };
+
+    const postMediaKindEl = document.getElementById('post-media-kind');
+    if (postMediaKindEl) {
+        postMediaKindEl.addEventListener('change', syncPostMediaKindFields);
+    }
 
     postTypeSelect.addEventListener('change', syncFormFieldsByType);
     syncFormFieldsByType();
@@ -1526,6 +1543,10 @@ function setupPostsManager() {
         const body = (document.getElementById('post-body')?.value || '').trim();
         const progressRaw = (document.getElementById('post-progress')?.value || '').trim();
         const imageUrl = (document.getElementById('post-image-url')?.value || '').trim();
+        const mediaKind = (document.getElementById('post-media-kind')?.value || 'general').trim();
+        const speaker = (document.getElementById('post-speaker')?.value || '').trim();
+        const duration = (document.getElementById('post-duration')?.value || '').trim();
+        const episodesCount = (document.getElementById('post-episodes-count')?.value || '').trim();
         const pinned = Boolean(document.getElementById('post-pinned')?.checked);
         const pollClosed = Boolean(document.getElementById('post-poll-closed')?.checked);
 
@@ -1533,8 +1554,16 @@ function setupPostsManager() {
         if (type === 'working') {
             payload.progress = progressRaw === '' ? null : Number(progressRaw);
             payload.imageUrl = imageUrl;
+            payload.mediaKind = mediaKind;
+            payload.speaker = speaker;
+            payload.duration = duration;
+            payload.episodesCount = episodesCount;
         } else if (type === 'teaser') {
             payload.imageUrl = imageUrl;
+            payload.mediaKind = mediaKind;
+            payload.speaker = speaker;
+            payload.duration = duration;
+            payload.episodesCount = episodesCount;
         } else if (type === 'poll') {
             const rows = document.querySelectorAll('#post-options-list .poll-option-row');
             const options = [];
@@ -1673,6 +1702,11 @@ function resetPostForm() {
     if (btnCancel) btnCancel.classList.add('hidden');
     const btnSave = document.getElementById('btn-save-post');
     if (btnSave) btnSave.textContent = '🚀 نشر المنشور';
+    const postMediaKindEl = document.getElementById('post-media-kind');
+    if (postMediaKindEl) {
+        postMediaKindEl.value = 'general';
+        postMediaKindEl.dispatchEvent(new Event('change'));
+    }
     const postTypeSelect = document.getElementById('post-type');
     if (postTypeSelect) {
         postTypeSelect.value = 'working';
@@ -1692,6 +1726,10 @@ function fillPostFormForEdit(post) {
     const bodyEl = document.getElementById('post-body');
     const progressEl = document.getElementById('post-progress');
     const imageEl = document.getElementById('post-image-url');
+    const mediaKindEl = document.getElementById('post-media-kind');
+    const speakerEl = document.getElementById('post-speaker');
+    const durationEl = document.getElementById('post-duration');
+    const episodesEl = document.getElementById('post-episodes-count');
     const pinnedEl = document.getElementById('post-pinned');
     const closedEl = document.getElementById('post-poll-closed');
     const btnCancel = document.getElementById('btn-cancel-post-edit');
@@ -1706,6 +1744,13 @@ function fillPostFormForEdit(post) {
     if (bodyEl) bodyEl.value = post.body || '';
     if (progressEl) progressEl.value = (post.progress !== null && post.progress !== undefined) ? post.progress : '';
     if (imageEl) imageEl.value = post.imageUrl || '';
+    if (mediaKindEl) {
+        mediaKindEl.value = post.mediaKind || 'general';
+        mediaKindEl.dispatchEvent(new Event('change'));
+    }
+    if (speakerEl) speakerEl.value = post.speaker || '';
+    if (durationEl) durationEl.value = post.duration || '';
+    if (episodesEl) episodesEl.value = post.episodesCount || '';
     updatePostCoverPreview(post.imageUrl || '');
     setPostCoverStatus('');
     if (pinnedEl) pinnedEl.checked = Boolean(post.pinned);
@@ -1946,6 +1991,10 @@ function setupPostCoverTools() {
                     throw new Error(data.error || 'تعذر جلب غلاف يوتيوب');
                 }
                 imageUrlInput.value = data.thumbnailUrl;
+                const postDurationEl = document.getElementById('post-duration');
+                if (postDurationEl && typeof data.duration === 'string' && data.duration) {
+                    postDurationEl.value = data.duration;
+                }
                 updatePostCoverPreview(data.thumbnailUrl);
                 setPostCoverStatus('✅ تم جلب صورة غلاف يوتيوب تلقائياً');
             } catch (err) {
