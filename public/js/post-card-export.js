@@ -1,10 +1,22 @@
 /**
  * مُذَكِّر - مولّد بطاقة المنشور كصورة PNG بمقاس 1080×1350 (نسبة 4:5)
+ * موحّد مع الهوية البصرية الزجاجية ثلاثية الأبعاد (3D Glassmorphism) للموقع
  */
 (function () {
     const CARD_WIDTH = 1080;
     const CARD_HEIGHT = 1350;
     const POLL_VOTES_KEY = 'mudhakkir_poll_votes';
+
+    const BRAND = {
+        primary: '#4A0E2E',
+        bgDark: '#18090f',
+        bgCard: '#27121a',
+        gold: '#f7ba07',
+        text: '#f2e8ea',
+        white: '#ffffff',
+        fontBody: '"Thmanyah", "Amiri", serif',
+        fontHeading: '"ThmanyahD", "Thmanyah", serif'
+    };
 
     function loadSameOriginImage(src) {
         return new Promise((resolve) => {
@@ -30,7 +42,154 @@
         ctx.closePath();
     }
 
+    function drawGlassPanel(ctx, x, y, w, h, radius, opts = {}) {
+        const fill = opts.fill || 'rgba(39, 18, 26, 0.56)';
+        const border = opts.border || 'rgba(247, 186, 7, 0.34)';
+        const topHighlight = opts.topHighlight || 'rgba(255, 255, 255, 0.34)';
+        const lineWidth = opts.lineWidth || 1.8;
+
+        ctx.save();
+        ctx.shadowColor = opts.shadowColor || 'rgba(0, 0, 0, 0.5)';
+        ctx.shadowBlur = opts.shadowBlur || 28;
+        ctx.shadowOffsetY = opts.shadowOffsetY || 12;
+        drawRoundedRectPath(ctx, x, y, w, h, radius);
+        ctx.fillStyle = fill;
+        ctx.fill();
+        ctx.restore();
+
+        ctx.save();
+        drawRoundedRectPath(ctx, x, y, w, h, radius);
+        ctx.clip();
+
+        const sheenGrad = ctx.createLinearGradient(x, y, x, y + h);
+        sheenGrad.addColorStop(0, 'rgba(255, 255, 255, 0.11)');
+        sheenGrad.addColorStop(0.35, 'rgba(255, 255, 255, 0.02)');
+        sheenGrad.addColorStop(1, 'rgba(0, 0, 0, 0.18)');
+        ctx.fillStyle = sheenGrad;
+        ctx.fillRect(x, y, w, h);
+
+        drawRoundedRectPath(ctx, x + 2, y + 2, w - 4, h - 4, Math.max(4, radius - 2));
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.09)';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(x + radius, y + 1.5);
+        ctx.lineTo(x + w - radius, y + 1.5);
+        ctx.strokeStyle = topHighlight;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.save();
+        drawRoundedRectPath(ctx, x, y, w, h, radius);
+        ctx.strokeStyle = border;
+        ctx.lineWidth = lineWidth;
+        ctx.stroke();
+        ctx.restore();
+    }
+
+    function drawGlassCircle(ctx, cx, cy, r, fill, border) {
+        ctx.save();
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.38)';
+        ctx.shadowBlur = 16;
+        ctx.shadowOffsetY = 6;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.fillStyle = fill || 'rgba(247, 186, 7, 0.12)';
+        ctx.fill();
+        ctx.restore();
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.strokeStyle = border || 'rgba(247, 186, 7, 0.45)';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        ctx.restore();
+    }
+
+    function drawLogoGlassCircle(ctx, img, cx, cy, radius) {
+        drawGlassCircle(ctx, cx, cy, radius + 8, 'rgba(242, 232, 234, 0.08)', 'rgba(247, 186, 7, 0.52)');
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+        ctx.closePath();
+        ctx.clip();
+        if (img) {
+            ctx.drawImage(img, cx - radius, cy - radius, radius * 2, radius * 2);
+        } else {
+            ctx.fillStyle = BRAND.bgCard;
+            ctx.fillRect(cx - radius, cy - radius, radius * 2, radius * 2);
+        }
+        ctx.restore();
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(247, 186, 7, 0.78)';
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
+        ctx.restore();
+    }
+
+    function drawTypeVectorIcon(ctx, type, cx, cy) {
+        drawGlassCircle(ctx, cx, cy, 18, 'rgba(247, 186, 7, 0.14)', 'rgba(247, 186, 7, 0.48)');
+        ctx.save();
+        ctx.strokeStyle = BRAND.gold;
+        ctx.lineWidth = 2.1;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        if (type === 'teaser') {
+            // نجمة رباعية نظيفة للتشويق
+            ctx.beginPath();
+            ctx.moveTo(cx, cy - 10);
+            ctx.quadraticCurveTo(cx + 2, cy - 2, cx + 10, cy);
+            ctx.quadraticCurveTo(cx + 2, cy + 2, cx, cy + 10);
+            ctx.quadraticCurveTo(cx - 2, cy + 2, cx - 10, cy);
+            ctx.quadraticCurveTo(cx - 2, cy - 2, cx, cy - 10);
+            ctx.stroke();
+        } else if (type === 'poll') {
+            // أعمدة إحصائية للاستفتاء
+            ctx.beginPath();
+            ctx.moveTo(cx - 7, cy + 7);
+            ctx.lineTo(cx - 7, cy + 1);
+            ctx.moveTo(cx, cy + 7);
+            ctx.lineTo(cx, cy - 8);
+            ctx.moveTo(cx + 7, cy + 7);
+            ctx.lineTo(cx + 7, cy - 3);
+            ctx.stroke();
+        } else {
+            // ترس/مؤشر إنجاز لـ «قيد العمل»
+            ctx.beginPath();
+            ctx.arc(cx, cy, 7, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(cx, cy - 10);
+            ctx.lineTo(cx, cy - 7);
+            ctx.moveTo(cx, cy + 7);
+            ctx.lineTo(cx, cy + 10);
+            ctx.moveTo(cx - 10, cy);
+            ctx.lineTo(cx - 7, cy);
+            ctx.moveTo(cx + 7, cy);
+            ctx.lineTo(cx + 10, cy);
+            ctx.stroke();
+        }
+        ctx.restore();
+    }
+
     function drawImageCover(ctx, img, x, y, w, h, radius) {
+        ctx.save();
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+        ctx.shadowBlur = 32;
+        ctx.shadowOffsetY = 14;
+        drawRoundedRectPath(ctx, x, y, w, h, radius);
+        ctx.fillStyle = BRAND.bgDark;
+        ctx.fill();
+        ctx.restore();
+
         ctx.save();
         drawRoundedRectPath(ctx, x, y, w, h, radius);
         ctx.clip();
@@ -57,8 +216,8 @@
 
         ctx.save();
         drawRoundedRectPath(ctx, x, y, w, h, radius);
-        ctx.strokeStyle = 'rgba(247, 186, 7, 0.55)';
-        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(247, 186, 7, 0.4)';
+        ctx.lineWidth = 2.5;
         ctx.stroke();
         ctx.restore();
     }
@@ -84,7 +243,6 @@
                         lines.push(currentLine);
                         if (lines.length >= maxLines) break;
                     }
-                    // إذا كانت الكلمة الواحدة أطول من العرض الأقصى
                     if (ctx.measureText(words[i]).width > maxWidth) {
                         let chunk = '';
                         for (const ch of words[i]) {
@@ -161,39 +319,20 @@
 
         ctx.direction = 'rtl';
 
-        // 1) خلفية عنابية فاخرة متدرجة
-        const bgGrad = ctx.createLinearGradient(0, 0, CARD_WIDTH, CARD_HEIGHT);
-        bgGrad.addColorStop(0, '#360921');
-        bgGrad.addColorStop(0.5, '#4A0E2E');
-        bgGrad.addColorStop(1, '#180810');
-        ctx.fillStyle = bgGrad;
+        // 1) خلفية الموقع الحقيقية (#18090f + radial-gradient لـ .hero) دون إطار خارجي أو زخارف ركنية
+        ctx.fillStyle = BRAND.bgDark;
         ctx.fillRect(0, 0, CARD_WIDTH, CARD_HEIGHT);
 
-        // توهّج ذهبي خفيف في الزوايا
-        const glowTop = ctx.createRadialGradient(CARD_WIDTH - 120, 120, 20, CARD_WIDTH - 120, 120, 480);
-        glowTop.addColorStop(0, 'rgba(247, 186, 7, 0.16)');
-        glowTop.addColorStop(1, 'rgba(247, 186, 7, 0)');
-        ctx.fillStyle = glowTop;
+        const siteRadGrad = ctx.createRadialGradient(
+            CARD_WIDTH * 0.5, CARD_HEIGHT * 0.2, 20,
+            CARD_WIDTH * 0.5, CARD_HEIGHT * 0.2, CARD_HEIGHT * 0.72
+        );
+        siteRadGrad.addColorStop(0, 'rgba(74, 14, 46, 0.62)');
+        siteRadGrad.addColorStop(1, 'rgba(24, 9, 15, 0)');
+        ctx.fillStyle = siteRadGrad;
         ctx.fillRect(0, 0, CARD_WIDTH, CARD_HEIGHT);
 
-        const glowBottom = ctx.createRadialGradient(140, CARD_HEIGHT - 140, 20, 140, CARD_HEIGHT - 140, 420);
-        glowBottom.addColorStop(0, 'rgba(247, 186, 7, 0.10)');
-        glowBottom.addColorStop(1, 'rgba(247, 186, 7, 0)');
-        ctx.fillStyle = glowBottom;
-        ctx.fillRect(0, 0, CARD_WIDTH, CARD_HEIGHT);
-
-        // 2) الإطار الذهبي الخارجي
-        drawRoundedRectPath(ctx, 32, 32, CARD_WIDTH - 64, CARD_HEIGHT - 64, 34);
-        ctx.strokeStyle = 'rgba(247, 186, 7, 0.72)';
-        ctx.lineWidth = 3.5;
-        ctx.stroke();
-
-        drawRoundedRectPath(ctx, 46, 46, CARD_WIDTH - 92, CARD_HEIGHT - 92, 26);
-        ctx.strokeStyle = 'rgba(247, 186, 7, 0.18)';
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-
-        // 3) الشريط العلوي: الشعار + اسم مُذَكِّر + شارة نوع المنشور
+        // 2) الشعار العلوّي المكبّر مع التسطير الذهبي تحته (النصوص بالأبيض/العاجي)
         const [logoImg, postImg] = await Promise.all([
             loadSameOriginImage('/assets/logo.jpg'),
             (post.type !== 'poll' && post.imageUrl)
@@ -201,132 +340,159 @@
                 : Promise.resolve(null)
         ]);
 
-        const headerY = 82;
-        if (logoImg) {
-            drawImageCover(ctx, logoImg, CARD_WIDTH - 158, headerY, 76, 76, 20);
-        }
+        const logoCenterY = 108;
+        drawLogoGlassCircle(ctx, logoImg, CARD_WIDTH / 2 + 108, logoCenterY, 52);
 
         ctx.textAlign = 'right';
-        ctx.fillStyle = '#f7ba07';
-        ctx.font = '700 38px "ThmanyahD", "Thmanyah", Tahoma, Arial, sans-serif';
-        ctx.fillText('مُذَكِّر', CARD_WIDTH - 178, headerY + 36);
+        ctx.fillStyle = BRAND.white;
+        ctx.font = `900 54px ${BRAND.fontHeading}`;
+        ctx.fillText('مُذَكِّر', CARD_WIDTH / 2 + 28, logoCenterY + 8);
 
-        ctx.fillStyle = 'rgba(245, 238, 242, 0.78)';
-        ctx.font = '400 22px "Thmanyah", Tahoma, Arial, sans-serif';
-        ctx.fillText('المستجدات والاستفتاءات', CARD_WIDTH - 178, headerY + 68);
+        ctx.fillStyle = BRAND.text;
+        ctx.font = `400 25px ${BRAND.fontBody}`;
+        ctx.fillText('المستجدات والاستفتاءات', CARD_WIDTH / 2 + 28, logoCenterY + 44);
 
-        const typeMeta = {
-            working: { label: '🛠️ قيد العمل', bg: 'rgba(247, 186, 7, 0.16)', border: 'rgba(247, 186, 7, 0.65)', color: '#f7ba07' },
-            teaser: { label: '✨ قريبًا', bg: 'rgba(155, 89, 182, 0.22)', border: 'rgba(195, 140, 224, 0.65)', color: '#ebd2fa' },
-            poll: { label: '📊 استفتاء', bg: 'rgba(46, 204, 113, 0.18)', border: 'rgba(46, 204, 113, 0.6)', color: '#a8f0c6' }
-        };
-        const meta = typeMeta[post.type] || typeMeta.working;
-
-        ctx.font = '700 24px "Thmanyah", Tahoma, Arial, sans-serif';
-        const badgeTextW = ctx.measureText(meta.label).width;
-        const badgeW = badgeTextW + 44;
-        const badgeH = 50;
-        const badgeX = 82;
-        const badgeY = headerY + 13;
-
-        drawRoundedRectPath(ctx, badgeX, badgeY, badgeW, badgeH, 25);
-        ctx.fillStyle = meta.bg;
-        ctx.fill();
-        ctx.strokeStyle = meta.border;
-        ctx.lineWidth = 2;
-        ctx.stroke();
-
-        ctx.textAlign = 'center';
-        ctx.fillStyle = meta.color;
-        ctx.fillText(meta.label, badgeX + badgeW / 2, badgeY + 33);
-
-        // خط فاصل أسفل الترويسة
+        const underlineW = 320;
+        const underlineY = 186;
         ctx.beginPath();
-        ctx.moveTo(82, 182);
-        ctx.lineTo(CARD_WIDTH - 82, 182);
-        ctx.strokeStyle = 'rgba(247, 186, 7, 0.22)';
-        ctx.lineWidth = 1.5;
+        ctx.moveTo((CARD_WIDTH - underlineW) / 2, underlineY);
+        ctx.lineTo((CARD_WIDTH + underlineW) / 2, underlineY);
+        ctx.strokeStyle = BRAND.gold;
+        ctx.lineWidth = 3.2;
         ctx.stroke();
 
-        let cursorY = 218;
-        const contentX = 82;
-        const contentW = CARD_WIDTH - 164;
+        // 3) شارة نوع المنشور الزجاجية مع أيقونة متجهية نظيفة
+        const contentX = 90;
+        const contentW = CARD_WIDTH - 180;
+        let cursorY = 222;
 
-        // 4) صورة المنشور إن وُجدت
+        const typeLabels = {
+            working: 'قيد العمل',
+            teaser: 'قريبًا',
+            poll: 'استفتاء'
+        };
+        const badgeLabel = typeLabels[post.type] || typeLabels.working;
+
+        ctx.font = `700 24px ${BRAND.fontBody}`;
+        const badgeW = Math.min(280, ctx.measureText(badgeLabel).width + 86);
+        const badgeH = 54;
+        const badgeX = CARD_WIDTH - contentX - badgeW;
+
+        drawGlassPanel(ctx, badgeX, cursorY, badgeW, badgeH, 27, {
+            fill: 'rgba(39, 18, 26, 0.54)',
+            border: 'rgba(247, 186, 7, 0.42)',
+            topHighlight: 'rgba(255, 255, 255, 0.3)',
+            shadowBlur: 18,
+            shadowOffsetY: 8
+        });
+
+        drawTypeVectorIcon(ctx, post.type, badgeX + badgeW - 28, cursorY + badgeH / 2);
+
+        ctx.textAlign = 'right';
+        ctx.fillStyle = BRAND.white;
+        ctx.font = `700 24px ${BRAND.fontBody}`;
+        ctx.fillText(badgeLabel, badgeX + badgeW - 56, cursorY + 35);
+
+        cursorY += badgeH + 26;
+
+        // 4) بطاقة الصورة بإطار زجاجي شفاف (إن وُجدت)
         if (postImg) {
             const imgH = 380;
-            drawImageCover(ctx, postImg, contentX, cursorY, contentW, imgH, 24);
-            cursorY += imgH + 38;
+            drawImageCover(ctx, postImg, contentX, cursorY, contentW, imgH, 22);
+            cursorY += imgH + 28;
         }
 
-        // 5) العنوان
-        ctx.textAlign = 'right';
-        ctx.fillStyle = '#f7ba07';
-        ctx.font = '700 44px "ThmanyahD", "Thmanyah", Tahoma, Arial, sans-serif';
-        const titleLines = wrapTextLines(ctx, post.title || '', contentW, 3);
-        const titleLineH = 60;
-        for (const line of titleLines) {
-            ctx.fillText(line, CARD_WIDTH - contentX, cursorY + 42);
-            cursorY += titleLineH;
-        }
-        cursorY += 16;
-
-        // 6) نص المنشور
-        const footerTopY = CARD_HEIGHT - 124;
+        // 5) قالب زجاجي 3D لبطاقة النص (العنوان + التفاصيل بالنص الأبيض/العاجي)
+        const footerTopY = 1236;
         const reservedBottom = post.type === 'working' && typeof post.progress === 'number'
-            ? 140
-            : (post.type === 'poll' && Array.isArray(post.options) ? Math.min(5, post.options.length) * 86 + 60 : 20);
-        const availableBodyH = Math.max(90, footerTopY - cursorY - reservedBottom);
-        const bodyLineH = 46;
-        const maxBodyLines = Math.max(2, Math.floor(availableBodyH / bodyLineH));
+            ? 144
+            : (post.type === 'poll' && Array.isArray(post.options) ? Math.min(5, post.options.length) * 86 + 34 : 24);
 
-        if (post.body) {
-            ctx.fillStyle = '#f5eef2';
-            ctx.font = '400 30px "Thmanyah", Tahoma, Arial, sans-serif';
-            const bodyLines = wrapTextLines(ctx, post.body, contentW, maxBodyLines);
-            for (const line of bodyLines) {
-                ctx.fillText(line, CARD_WIDTH - contentX, cursorY + 30);
-                cursorY += bodyLineH;
-            }
-            cursorY += 20;
+        ctx.font = `800 42px ${BRAND.fontHeading}`;
+        const titleLines = wrapTextLines(ctx, post.title || '', contentW - 64, 3);
+        const titleLineH = 58;
+        const titleBlockH = titleLines.length * titleLineH;
+
+        const maxBodySpace = Math.max(96, footerTopY - cursorY - reservedBottom - titleBlockH - 74);
+        const bodyLineH = 44;
+        const maxBodyLines = Math.max(2, Math.floor(maxBodySpace / bodyLineH));
+
+        ctx.font = `400 28px ${BRAND.fontBody}`;
+        const bodyLines = post.body ? wrapTextLines(ctx, post.body, contentW - 64, maxBodyLines) : [];
+        const bodyBlockH = bodyLines.length ? (bodyLines.length * bodyLineH + 14) : 0;
+
+        const textCardH = 56 + titleBlockH + bodyBlockH;
+
+        drawGlassPanel(ctx, contentX, cursorY, contentW, textCardH, 24, {
+            fill: 'rgba(39, 18, 26, 0.56)',
+            border: 'rgba(247, 186, 7, 0.36)',
+            topHighlight: 'rgba(255, 255, 255, 0.32)'
+        });
+
+        let textY = cursorY + 36;
+        ctx.textAlign = 'right';
+        ctx.fillStyle = BRAND.white;
+        ctx.font = `800 42px ${BRAND.fontHeading}`;
+        for (const line of titleLines) {
+            ctx.fillText(line, CARD_WIDTH - contentX - 32, textY + 32);
+            textY += titleLineH;
         }
 
-        // 7) شريط الإنجاز لنوع «قيد العمل»
+        if (bodyLines.length) {
+            textY += 12;
+            ctx.fillStyle = BRAND.text;
+            ctx.font = `400 28px ${BRAND.fontBody}`;
+            for (const line of bodyLines) {
+                ctx.fillText(line, CARD_WIDTH - contentX - 32, textY + 26);
+                textY += bodyLineH;
+            }
+        }
+
+        cursorY += textCardH + 26;
+
+        // 6) شريط الإنجاز الزجاجي لنوع «قيد العمل»
         if (post.type === 'working' && typeof post.progress === 'number') {
             const pct = Math.max(0, Math.min(100, Math.round(post.progress)));
-            const barY = Math.max(cursorY + 10, footerTopY - 115);
+            const progCardH = 104;
+            const progY = Math.min(cursorY, footerTopY - progCardH - 22);
 
-            ctx.font = '700 26px "Thmanyah", Tahoma, Arial, sans-serif';
-            ctx.fillStyle = '#f5eef2';
+            drawGlassPanel(ctx, contentX, progY, contentW, progCardH, 20, {
+                fill: 'rgba(39, 18, 26, 0.52)',
+                border: 'rgba(247, 186, 7, 0.34)',
+                topHighlight: 'rgba(255, 255, 255, 0.28)'
+            });
+
+            ctx.font = `700 25px ${BRAND.fontBody}`;
+            ctx.fillStyle = BRAND.white;
             ctx.textAlign = 'right';
-            ctx.fillText('نسبة الإنجاز', CARD_WIDTH - contentX, barY);
+            ctx.fillText('نسبة الإنجاز', CARD_WIDTH - contentX - 28, progY + 42);
 
-            ctx.fillStyle = '#f7ba07';
+            ctx.fillStyle = BRAND.white;
             ctx.textAlign = 'left';
-            ctx.fillText(`${toArNum(pct)}٪`, contentX, barY);
+            ctx.font = `800 26px ${BRAND.fontHeading}`;
+            ctx.fillText(`${toArNum(pct)}٪`, contentX + 28, progY + 42);
 
-            const trackY = barY + 20;
-            const trackH = 24;
-            drawRoundedRectPath(ctx, contentX, trackY, contentW, trackH, 12);
-            ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+            const trackX = contentX + 28;
+            const trackW = contentW - 56;
+            const trackY = progY + 60;
+            const trackH = 22;
+            drawRoundedRectPath(ctx, trackX, trackY, trackW, trackH, 11);
+            ctx.fillStyle = 'rgba(24, 9, 15, 0.72)';
             ctx.fill();
             ctx.strokeStyle = 'rgba(247, 186, 7, 0.35)';
             ctx.lineWidth = 1.5;
             ctx.stroke();
 
             if (pct > 0) {
-                const fillW = Math.max(24, (contentW * pct) / 100);
-                const fillX = contentX + (contentW - fillW);
-                drawRoundedRectPath(ctx, fillX, trackY, fillW, trackH, 12);
-                const barGrad = ctx.createLinearGradient(fillX, trackY, fillX + fillW, trackY);
-                barGrad.addColorStop(0, '#d99b00');
-                barGrad.addColorStop(1, '#f7ba07');
-                ctx.fillStyle = barGrad;
+                const fillW = Math.max(22, (trackW * pct) / 100);
+                const fillX = trackX + (trackW - fillW);
+                drawRoundedRectPath(ctx, fillX, trackY, fillW, trackH, 11);
+                ctx.fillStyle = BRAND.gold;
                 ctx.fill();
             }
         }
 
-        // 8) خيارات الاستفتاء لنوع «استفتاء»
+        // 7) خيارات الاستفتاء داخل قوالب زجاجية 3D
         if (post.type === 'poll' && Array.isArray(post.options) && post.options.length) {
             const savedVotes = getPollVotesMap();
             const userChoiceId = savedVotes[post.id] || '';
@@ -334,72 +500,74 @@
             const options = post.options.slice(0, 5);
             const totalVotes = options.reduce((sum, opt) => sum + Math.max(0, Number(opt.votes) || 0), 0);
 
-            let optY = cursorY + 10;
+            let optY = cursorY;
             const optH = 72;
             const optGap = 14;
 
             for (const opt of options) {
-                if (optY + optH > footerTopY - 24) break;
+                if (optY + optH > footerTopY - 22) break;
                 const votes = Math.max(0, Number(opt.votes) || 0);
                 const pct = totalVotes > 0 ? Math.round((votes / totalVotes) * 100) : 0;
                 const isChosen = Boolean(userChoiceId && userChoiceId === opt.id);
 
-                drawRoundedRectPath(ctx, contentX, optY, contentW, optH, 16);
-                ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
-                ctx.fill();
-                ctx.strokeStyle = isChosen ? '#f7ba07' : 'rgba(255, 255, 255, 0.16)';
-                ctx.lineWidth = isChosen ? 2.5 : 1.5;
-                ctx.stroke();
+                drawGlassPanel(ctx, contentX, optY, contentW, optH, 18, {
+                    fill: 'rgba(39, 18, 26, 0.54)',
+                    border: isChosen ? 'rgba(247, 186, 7, 0.8)' : 'rgba(242, 232, 234, 0.22)',
+                    topHighlight: 'rgba(255, 255, 255, 0.26)',
+                    lineWidth: isChosen ? 2.2 : 1.5,
+                    shadowBlur: 18,
+                    shadowOffsetY: 8
+                });
 
                 if (showResults && pct > 0) {
                     ctx.save();
-                    drawRoundedRectPath(ctx, contentX, optY, contentW, optH, 16);
+                    drawRoundedRectPath(ctx, contentX, optY, contentW, optH, 18);
                     ctx.clip();
                     const fillW = (contentW * pct) / 100;
-                    ctx.fillStyle = 'rgba(247, 186, 7, 0.24)';
+                    ctx.fillStyle = 'rgba(247, 186, 7, 0.22)';
                     ctx.fillRect(contentX + (contentW - fillW), optY, fillW, optH);
                     ctx.restore();
                 }
 
-                ctx.font = '700 25px "Thmanyah", Tahoma, Arial, sans-serif';
-                ctx.fillStyle = isChosen ? '#f7ba07' : '#ffffff';
+                ctx.font = `700 24px ${BRAND.fontBody}`;
+                ctx.fillStyle = BRAND.white;
                 ctx.textAlign = 'right';
                 const labelPrefix = isChosen ? '✓ ' : '';
                 const maxOptTextW = showResults ? contentW - 170 : contentW - 48;
                 const optLines = wrapTextLines(ctx, `${labelPrefix}${opt.text || ''}`, maxOptTextW, 1);
-                ctx.fillText(optLines[0] || '', CARD_WIDTH - contentX - 22, optY + 45);
+                ctx.fillText(optLines[0] || '', CARD_WIDTH - contentX - 24, optY + 45);
 
                 if (showResults) {
                     ctx.textAlign = 'left';
-                    ctx.fillStyle = '#f7ba07';
-                    ctx.font = '700 23px "Thmanyah", Tahoma, Arial, sans-serif';
-                    ctx.fillText(`${toArNum(pct)}٪`, contentX + 22, optY + 45);
+                    ctx.fillStyle = BRAND.text;
+                    ctx.font = `800 23px ${BRAND.fontHeading}`;
+                    ctx.fillText(`${toArNum(pct)}٪`, contentX + 24, optY + 45);
                 }
 
                 optY += optH + optGap;
             }
         }
 
-        // 9) التذييل السفلي
+        // 8) التذييل النظيف في الأسفل
         ctx.beginPath();
-        ctx.moveTo(82, footerTopY);
-        ctx.lineTo(CARD_WIDTH - 82, footerTopY);
-        ctx.strokeStyle = 'rgba(247, 186, 7, 0.28)';
+        ctx.moveTo(contentX, footerTopY);
+        ctx.lineTo(CARD_WIDTH - contentX, footerTopY);
+        ctx.strokeStyle = 'rgba(247, 186, 7, 0.32)';
         ctx.lineWidth = 1.5;
         ctx.stroke();
 
         ctx.textAlign = 'right';
-        ctx.fillStyle = '#f7ba07';
-        ctx.font = '700 24px "Thmanyah", Tahoma, Arial, sans-serif';
-        ctx.fillText('مكتبة مُذَكِّر | المستجدات والاستفتاءات', CARD_WIDTH - 82, footerTopY + 52);
+        ctx.fillStyle = BRAND.text;
+        ctx.font = `700 23px ${BRAND.fontBody}`;
+        ctx.fillText('مكتبة مُذَكِّر | المستجدات والاستفتاءات', CARD_WIDTH - contentX, footerTopY + 48);
 
         ctx.textAlign = 'left';
-        ctx.fillStyle = 'rgba(245, 238, 242, 0.72)';
-        ctx.font = '400 21px Tahoma, Arial, sans-serif';
+        ctx.fillStyle = BRAND.text;
+        ctx.font = '400 20px Tahoma, Arial, sans-serif';
         ctx.direction = 'ltr';
-        ctx.fillText(window.location.host || 'mudhakkir-website', 82, footerTopY + 52);
+        ctx.fillText(window.location.host || 'mudhakkir-website', contentX, footerTopY + 48);
 
-        // 10) تنزيل الصورة مباشرة بصيغة PNG
+        // 9) تنزيل الصورة مباشرة بصيغة PNG
         const safeId = String(post.id).replace(/[^a-zA-Z0-9_-]/g, '');
         const fileName = `mudhakkir-post-${safeId || 'card'}.png`;
 

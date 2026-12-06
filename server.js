@@ -4684,10 +4684,50 @@ app.get('/api/admin/youtube-thumb', requireAdmin, async (req, res) => {
         }
       };
 
-      const [thumbnailUrl, title] = await Promise.all([checkMaxres(), fetchTitleSafe()]);
+      const fetchDurationSafe = async () => {
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), 4000);
+        try {
+          const watchUrl = `https://www.youtube.com/watch?v=${videoId}`;
+          const r = await fetch(watchUrl, {
+            signal: ctrl.signal,
+            headers: {
+              'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+              'Accept-Language': 'en-US,en;q=0.9'
+            }
+          });
+          clearTimeout(t);
+          if (!r.ok) return '';
+          const html = await r.text();
+          let totalSec = 0;
+          const secMatch = html.match(/"lengthSeconds"\s*:\s*"(\d+)"/);
+          if (secMatch && secMatch[1]) {
+            totalSec = parseInt(secMatch[1], 10);
+          } else {
+            const msMatch = html.match(/"approxDurationMs"\s*:\s*"(\d+)"/);
+            if (msMatch && msMatch[1]) {
+              totalSec = Math.round(parseInt(msMatch[1], 10) / 1000);
+            }
+          }
+          if (!Number.isFinite(totalSec) || totalSec <= 0) return '';
+          const hrs = Math.floor(totalSec / 3600);
+          const mins = Math.floor((totalSec % 3600) / 60);
+          const secs = totalSec % 60;
+          if (hrs > 0) {
+            return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+          }
+          return `${mins}:${String(secs).padStart(2, '0')}`;
+        } catch {
+          clearTimeout(t);
+          return '';
+        }
+      };
+
+      const [thumbnailUrl, title, duration] = await Promise.all([checkMaxres(), fetchTitleSafe(), fetchDurationSafe()]);
       return res.json({
         thumbnailUrl,
         title,
+        duration,
         source: 'youtube-video'
       });
     }

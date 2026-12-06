@@ -20,7 +20,7 @@
 
     const DEFAULT_HEADLINES = {
         lecture: 'تفريغ المحاضرة كاملة',
-        series: 'تفريغ السلسلة كاملة'
+        series: 'تفريغ السلسلة كاملةً'
     };
 
     const state = {
@@ -215,6 +215,25 @@
         ctx.moveTo(cx - 3, cy + 10);
         ctx.lineTo(cx + 10, cy + 10);
         ctx.lineTo(cx + 10, cy - 3);
+        ctx.stroke();
+        ctx.restore();
+    }
+
+    function drawClockVectorIcon(ctx, cx, cy) {
+        ctx.save();
+        ctx.strokeStyle = BRAND.gold;
+        ctx.lineWidth = 2.4;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        ctx.beginPath();
+        ctx.arc(cx, cy, 11, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - 6);
+        ctx.lineTo(cx, cy);
+        ctx.lineTo(cx + 5, cy + 3);
         ctx.stroke();
         ctx.restore();
     }
@@ -423,6 +442,46 @@
         }
     }
 
+    function drawLectureDurationGlassBadge(ctx, img, thumbX, thumbY, thumbW, thumbH, durationText) {
+        const cleanDur = String(durationText || '').trim();
+        if (!cleanDur) return;
+
+        ctx.font = `900 34px ${BRAND.fontHeading}`;
+        const textW = ctx.measureText(cleanDur).width;
+        const badgeW = Math.min(380, Math.max(170, textW + 86));
+        const badgeH = 68;
+        const badgeX = thumbX + thumbW - badgeW - 22;
+        const badgeY = thumbY + 22;
+        const radius = 20;
+
+        ctx.save();
+        drawRoundedRect(ctx, badgeX, badgeY, badgeW, badgeH, radius);
+        ctx.clip();
+        if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
+            const r = computeImageCoverOrContainRect(img, thumbX, thumbY, thumbW, thumbH);
+            ctx.filter = 'blur(14px)';
+            ctx.drawImage(img, r.drawX, r.drawY, r.drawW, r.drawH);
+            ctx.filter = 'none';
+        }
+        ctx.fillStyle = 'rgba(24, 9, 15, 0.66)';
+        ctx.fillRect(badgeX, badgeY, badgeW, badgeH);
+        ctx.restore();
+
+        drawGlassPanel(ctx, badgeX, badgeY, badgeW, badgeH, radius, {
+            fill: 'rgba(74, 14, 46, 0.45)',
+            border: 'rgba(247, 186, 7, 0.72)',
+            topHighlight: 'rgba(255, 255, 255, 0.38)',
+            lineWidth: 2.2
+        });
+
+        drawClockVectorIcon(ctx, badgeX + badgeW - 30, badgeY + badgeH / 2);
+
+        ctx.textAlign = 'right';
+        ctx.fillStyle = BRAND.white;
+        ctx.font = `900 34px ${BRAND.fontHeading}`;
+        ctx.fillText(cleanDur, badgeX + badgeW - 56, badgeY + 46);
+    }
+
     function formatSeriesCount(rawCount) {
         const trimmed = String(rawCount || '').trim();
         if (!trimmed) return '';
@@ -436,12 +495,13 @@
         const template = (document.getElementById('promo-template')?.value || 'lecture').trim();
         const title = (document.getElementById('promo-title')?.value || '').trim();
         const speaker = (document.getElementById('promo-speaker')?.value || '').trim();
+        const duration = (document.getElementById('promo-duration')?.value || '').trim();
         const countRaw = (document.getElementById('promo-count')?.value || '').trim();
         const count = formatSeriesCount(countRaw);
         const headline = (document.getElementById('promo-badge')?.value || '').trim() || DEFAULT_HEADLINES[template] || DEFAULT_HEADLINES.lecture;
         const cta = (document.getElementById('promo-cta')?.value || '').trim() || 'للتحميل والقراءة — الرابط في المنشور';
         const footer = (document.getElementById('promo-footer')?.value || '').trim() || 'مُذكِر | منارٌ للعلم وتيسيرٌ لمصادره';
-        return { template, title, speaker, count, headline, cta, footer };
+        return { template, title, speaker, duration, count, headline, cta, footer };
     }
 
     async function renderPromoCanvas() {
@@ -481,27 +541,27 @@
         ctx.fillStyle = siteRadGrad;
         ctx.fillRect(0, 0, CARD_W, CARD_H);
 
-        // 2) الأعلى: تكبير كتلة الشعار + اسم مُذَكِّر بالأبيض + خط تسطير ذهبي أنيق أسفلها
-        const logoCenterY = 104;
-        drawLogoGlassCircle(ctx, state.logoImg, CARD_W / 2 + 94, logoCenterY, 46);
+        // 2) الأعلى: تكبير كتلة الشعار بنسبة ~15% + اسم مُذَكِّر بالأبيض + خط تسطير ذهبي أنيق أسفلها
+        const logoCenterY = 108;
+        drawLogoGlassCircle(ctx, state.logoImg, CARD_W / 2 + 108, logoCenterY, 52);
 
         ctx.textAlign = 'right';
         ctx.fillStyle = BRAND.white;
-        ctx.font = `900 48px ${BRAND.fontHeading}`;
-        ctx.fillText('مُذَكِّر', CARD_W / 2 + 24, logoCenterY + 7);
+        ctx.font = `900 54px ${BRAND.fontHeading}`;
+        ctx.fillText('مُذَكِّر', CARD_W / 2 + 28, logoCenterY + 8);
 
         ctx.fillStyle = BRAND.text;
-        ctx.font = `400 22px ${BRAND.fontBody}`;
-        ctx.fillText('مكتبة التفريغات العلمية', CARD_W / 2 + 24, logoCenterY + 39);
+        ctx.font = `400 25px ${BRAND.fontBody}`;
+        ctx.fillText('مكتبة التفريغات العلمية', CARD_W / 2 + 28, logoCenterY + 44);
 
         // خط تسطير ذهبي أنيق أسفل كتلة الشعار مباشرةً
-        const underlineW = 280;
-        const underlineY = 172;
+        const underlineW = 320;
+        const underlineY = 186;
         ctx.beginPath();
         ctx.moveTo((CARD_W - underlineW) / 2, underlineY);
         ctx.lineTo((CARD_W + underlineW) / 2, underlineY);
         ctx.strokeStyle = BRAND.gold;
-        ctx.lineWidth = 3;
+        ctx.lineWidth = 3.2;
         ctx.stroke();
 
         // 3) قياس الكتلة الوسطى وتكبير الخط ديناميكياً ليمتد على كامل عرض الصورة (880px)
@@ -550,7 +610,7 @@
             pillsTopGap +
             pillsH;
 
-        const topBoundary = 194;
+        const topBoundary = 206;
         const footerTopY = 1238;
         const availableSpace = footerTopY - topBoundary;
         let cursorY = topBoundary + Math.max(8, Math.round((availableSpace - totalMiddleH) / 2));
@@ -598,6 +658,8 @@
 
         if (isSeries && vals.count) {
             drawSeriesCountGlassBadge(ctx, state.thumbImg, thumbX, thumbY, thumbW, thumbH, vals.count);
+        } else if (!isSeries && vals.duration) {
+            drawLectureDurationGlassBadge(ctx, state.thumbImg, thumbX, thumbY, thumbW, thumbH, vals.duration);
         }
 
         cursorY = thumbY + thumbH + optionalTextGap;
@@ -736,6 +798,11 @@
                 throw new Error(metaData.error || 'تعذر جلب صورة يوتيوب');
             }
 
+            const durationEl = document.getElementById('promo-duration');
+            if (durationEl && typeof metaData.duration === 'string' && metaData.duration) {
+                durationEl.value = metaData.duration;
+            }
+
             const imgRes = await fetch(`/api/admin/proxy-yt-thumb?url=${encodeURIComponent(metaData.thumbnailUrl)}`, { headers });
             if (!imgRes.ok) {
                 throw new Error('تعذر تحميل الصورة المصغّرة للرسم');
@@ -770,16 +837,20 @@
         if (currentVal) select.value = currentVal;
     }
 
-    function syncSeriesVisibility() {
+    function syncSeriesVisibility(forceHeadlineReset = false) {
         const template = document.getElementById('promo-template')?.value || 'lecture';
         const countGroup = document.getElementById('promo-count-group');
+        const durationGroup = document.getElementById('promo-duration-group');
         const badgeInput = document.getElementById('promo-badge');
         if (countGroup) {
             countGroup.classList.toggle('hidden', template !== 'series');
         }
+        if (durationGroup) {
+            durationGroup.classList.toggle('hidden', template !== 'lecture');
+        }
         if (badgeInput) {
             const cur = badgeInput.value.trim();
-            if (!cur || cur === DEFAULT_HEADLINES.lecture || cur === DEFAULT_HEADLINES.series) {
+            if (forceHeadlineReset || !cur || cur === DEFAULT_HEADLINES.lecture || cur === DEFAULT_HEADLINES.series || cur === 'تفريغ السلسلة كاملة') {
                 badgeInput.value = DEFAULT_HEADLINES[template] || DEFAULT_HEADLINES.lecture;
             }
         }
@@ -798,6 +869,7 @@
         const textInputs = [
             'promo-title',
             'promo-speaker',
+            'promo-duration',
             'promo-count',
             'promo-badge',
             'promo-cta',
@@ -811,7 +883,7 @@
 
         if (templateEl) {
             templateEl.addEventListener('change', () => {
-                syncSeriesVisibility();
+                syncSeriesVisibility(true);
                 scheduleRender();
             });
         }

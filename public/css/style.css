@@ -4211,3 +4211,64 @@ mark.mudhakkir-highlight {
         grid-template-columns: 1fr;
     }
 }
+
+/* ==============================
+   تعميم الهوية الزجاجية ثلاثية الأبعاد (3D Glassmorphism)
+   ============================== */
+.material-card,
+.series-card,
+.speaker-card,
+.post-card,
+.stat-card,
+.admin-stat-card,
+.upload-card,
+.modal-box {
+    background: rgba(39, 18, 26, 0.62);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    border: 1px solid rgba(247, 186, 7, 0.24);
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.material-card:hover,
+.series-card:hover,
+.speaker-card:hover,
+.post-card:hover {
+    border-color: rgba(247, 186, 7, 0.45);
+    box-shadow: 0 16px 36px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+}
+
+.btn-outline,
+.badge-tag,
+.post-badge,
+.updates-filter-btn,
+.post-like-btn,
+.post-share-btn,
+.post-save-img-btn,
+.poll-option-btn,
+.poll-result-item,
+.study-time-widget {
+    background: rgba(24, 9, 15, 0.52);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    border-color: rgba(247, 186, 7, 0.28);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.btn-outline:hover,
+.updates-filter-btn:hover,
+.post-like-btn:hover,
+.post-share-btn:hover,
+.post-save-img-btn:hover,
+.poll-option-btn:hover {
+    border-color: rgba(247, 186, 7, 0.55);
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+.tracker-rank-icon,
+.stat-icon {
+    background: rgba(247, 186, 7, 0.12);
+    border: 1px solid rgba(247, 186, 7, 0.35);
+    border-radius: 50%;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
