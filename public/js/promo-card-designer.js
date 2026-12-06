@@ -6,8 +6,8 @@
     const CARD_H = 1350;
 
     const DEFAULT_BADGES = {
-        lecture: 'تفريغ محاضرة كاملة',
-        series: 'سلسلة علمية مفرّغة كاملة'
+        lecture: 'تفريغ المحاضرة كاملة',
+        series: 'تفريغ السلسلة كاملة'
     };
 
     const state = {
@@ -145,7 +145,6 @@
     }
 
     function drawThumbnailFull16x9(ctx, img, x, y, w, h, radius) {
-        // إطار 16:9 كامل مع ظل ناعم وحواف مستديرة وإطار ذهبي دون قصّ أطراف الصورة
         ctx.save();
         ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
         ctx.shadowBlur = 32;
@@ -202,15 +201,25 @@
         ctx.restore();
     }
 
+    function formatSeriesCount(rawCount) {
+        const trimmed = String(rawCount || '').trim();
+        if (!trimmed) return '';
+        if (/^[0-9٠-٩]+$/.test(trimmed)) {
+            return `${trimmed} محاضرات`;
+        }
+        return trimmed;
+    }
+
     function readFormValues() {
         const template = (document.getElementById('promo-template')?.value || 'lecture').trim();
         const title = (document.getElementById('promo-title')?.value || '').trim();
         const speaker = (document.getElementById('promo-speaker')?.value || '').trim();
-        const count = (document.getElementById('promo-count')?.value || '').trim();
-        const badge = (document.getElementById('promo-badge')?.value || '').trim() || DEFAULT_BADGES[template] || DEFAULT_BADGES.lecture;
-        const cta = (document.getElementById('promo-cta')?.value || '').trim() || 'للقراءة والتحميل مجانًا عبر موقع مُذكِر — الرابط في المنشور';
+        const countRaw = (document.getElementById('promo-count')?.value || '').trim();
+        const count = formatSeriesCount(countRaw);
+        const headline = (document.getElementById('promo-badge')?.value || '').trim() || DEFAULT_BADGES[template] || DEFAULT_BADGES.lecture;
+        const cta = (document.getElementById('promo-cta')?.value || '').trim() || 'للقراءة والتحميل مجانًا — الرابط في المنشور';
         const footer = (document.getElementById('promo-footer')?.value || '').trim() || 'مُذكِر | منارٌ للعلم وتيسيرٌ لمصادره';
-        return { template, title, speaker, count, badge, cta, footer };
+        return { template, title, speaker, count, headline, cta, footer };
     }
 
     async function renderPromoCanvas() {
@@ -245,13 +254,13 @@
         ctx.fillStyle = bg;
         ctx.fillRect(0, 0, CARD_W, CARD_H);
 
-        const radTop = ctx.createRadialGradient(CARD_W * 0.82, 160, 20, CARD_W * 0.82, 160, 520);
+        const radTop = ctx.createRadialGradient(CARD_W * 0.5, 190, 30, CARD_W * 0.5, 190, 560);
         radTop.addColorStop(0, 'rgba(247, 186, 7, 0.16)');
         radTop.addColorStop(1, 'rgba(247, 186, 7, 0)');
         ctx.fillStyle = radTop;
         ctx.fillRect(0, 0, CARD_W, CARD_H);
 
-        const radCenter = ctx.createRadialGradient(CARD_W / 2, 520, 40, CARD_W / 2, 520, 520);
+        const radCenter = ctx.createRadialGradient(CARD_W / 2, 660, 40, CARD_W / 2, 660, 540);
         radCenter.addColorStop(0, 'rgba(247, 186, 7, 0.08)');
         radCenter.addColorStop(1, 'rgba(247, 186, 7, 0)');
         ctx.fillStyle = radCenter;
@@ -268,75 +277,109 @@
         drawCornerOrnament(ctx, 56, CARD_H - 56, false, true);
         drawCornerOrnament(ctx, CARD_W - 56, CARD_H - 56, true, true);
 
-        // 3) الترويسة العلوية: الشعار + اسم مُذَكِّر + الشارة الذهبية
-        drawLogoCircle(ctx, state.logoImg, CARD_W - 116, 114, 42);
+        // 3) الترويسة العلوية: شعار مُذكِر فقط في أعلى البطاقة (دون شارة زاوية يسارية)
+        const logoCenterY = 112;
+        drawLogoCircle(ctx, state.logoImg, CARD_W / 2 + 76, logoCenterY, 40);
 
         ctx.textAlign = 'right';
         ctx.fillStyle = '#f7ba07';
-        ctx.font = '700 36px "ThmanyahD", "Thmanyah", Tahoma, Arial, sans-serif';
-        ctx.fillText('مُذَكِّر', CARD_W - 174, 112);
+        ctx.font = '700 40px "ThmanyahD", "Thmanyah", Tahoma, Arial, sans-serif';
+        ctx.fillText('مُذَكِّر', CARD_W / 2 + 22, logoCenterY + 6);
 
         ctx.fillStyle = 'rgba(245, 238, 242, 0.78)';
         ctx.font = '400 20px "Thmanyah", Tahoma, Arial, sans-serif';
-        ctx.fillText('مكتبة التفريغات العلمية', CARD_W - 174, 144);
+        ctx.fillText('مكتبة التفريغات العلمية', CARD_W / 2 + 22, logoCenterY + 36);
 
-        // شارة النوع الذهبية على اليسار
-        ctx.font = '700 23px "Thmanyah", Tahoma, Arial, sans-serif';
-        const badgeTextW = ctx.measureText(vals.badge).width;
-        const badgeW = Math.min(440, badgeTextW + 48);
-        const badgeH = 50;
-        const badgeX = 76;
-        const badgeY = 88;
+        // 4) حساب ارتفاع الكتلة الوسطى لتوسيط الصورة والمحتوى عمودياً دون أي فراغ زائد
+        const textBoxW = CARD_W - 156;
+        ctx.font = '700 54px "ThmanyahD", "Thmanyah", Tahoma, Arial, sans-serif';
+        const headlineLines = wrapRtlLines(ctx, vals.headline, textBoxW, 2);
+        const headlineBlockH = headlineLines.length * 70;
 
-        drawRoundedRect(ctx, badgeX, badgeY, badgeW, badgeH, 25);
-        const badgeGrad = ctx.createLinearGradient(badgeX, badgeY, badgeX + badgeW, badgeY);
-        badgeGrad.addColorStop(0, 'rgba(247, 186, 7, 0.24)');
-        badgeGrad.addColorStop(1, 'rgba(216, 163, 40, 0.14)');
-        ctx.fillStyle = badgeGrad;
-        ctx.fill();
-        ctx.strokeStyle = 'rgba(247, 186, 7, 0.75)';
-        ctx.lineWidth = 2;
-        ctx.stroke();
+        const hasSeriesCount = Boolean(isSeries && vals.count);
+        const countBadgeBlockH = hasSeriesCount ? 62 : 0;
 
+        const thumbW = isSeries ? 860 : 900;
+        const thumbH = Math.round((thumbW * 9) / 16);
+        const seriesStackTopPad = isSeries ? 32 : 0;
+
+        ctx.font = '700 40px "ThmanyahD", "Thmanyah", Tahoma, Arial, sans-serif';
+        const titleLines = vals.title ? wrapRtlLines(ctx, vals.title, textBoxW, 2) : [];
+        const titleBlockH = titleLines.length ? (titleLines.length * 56 + 10) : 0;
+        const speakerBlockH = vals.speaker ? 44 : 0;
+        const optionalTextGap = (titleLines.length || vals.speaker) ? 28 : 0;
+
+        const ctaH = 82;
+        const ctaTopGap = 30;
+        const pillsTopGap = 24;
+        const pillsH = 46;
+
+        const totalMiddleH =
+            headlineBlockH +
+            countBadgeBlockH +
+            26 +
+            seriesStackTopPad +
+            thumbH +
+            optionalTextGap +
+            titleBlockH +
+            speakerBlockH +
+            ctaTopGap +
+            ctaH +
+            pillsTopGap +
+            pillsH;
+
+        const topBoundary = 188;
+        const footerLineY = 1228;
+        const availableSpace = footerLineY - topBoundary;
+        let cursorY = topBoundary + Math.max(12, Math.round((availableSpace - totalMiddleH) / 2));
+
+        // 5) العنوان الرئيسي العريض والبارز فوق الصورة المصغّرة مباشرةً
         ctx.textAlign = 'center';
-        ctx.fillStyle = '#f7ba07';
-        ctx.fillText(vals.badge, badgeX + badgeW / 2, badgeY + 33);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '700 54px "ThmanyahD", "Thmanyah", Tahoma, Arial, sans-serif';
+        for (const line of headlineLines) {
+            ctx.fillText(line, CARD_W / 2, cursorY + 46);
+            cursorY += 70;
+        }
 
-        // شارة عدد المحاضرات لقالب السلسلة (إن وُجد)
-        if (isSeries && vals.count) {
-            ctx.font = '700 21px "Thmanyah", Tahoma, Arial, sans-serif';
-            const cntW = Math.min(220, ctx.measureText(vals.count).width + 36);
-            const cntH = 40;
-            const cntX = badgeX;
-            const cntY = badgeY + badgeH + 12;
+        // شارة عدد المحاضرات البارزة لقالب السلسلة
+        if (hasSeriesCount) {
+            cursorY += 8;
+            ctx.font = '700 25px "Thmanyah", Tahoma, Arial, sans-serif';
+            const cntW = Math.min(320, ctx.measureText(`📚 ${vals.count}`).width + 52);
+            const cntH = 46;
+            const cntX = Math.round((CARD_W - cntW) / 2);
 
-            drawRoundedRect(ctx, cntX, cntY, cntW, cntH, 20);
-            ctx.fillStyle = 'rgba(247, 186, 7, 0.95)';
+            drawRoundedRect(ctx, cntX, cursorY, cntW, cntH, 23);
+            const cntGrad = ctx.createLinearGradient(cntX, cursorY, cntX + cntW, cursorY);
+            cntGrad.addColorStop(0, '#d99b00');
+            cntGrad.addColorStop(0.5, '#f7ba07');
+            cntGrad.addColorStop(1, '#d99b00');
+            ctx.fillStyle = cntGrad;
             ctx.fill();
 
             ctx.textAlign = 'center';
-            ctx.fillStyle = '#2b071a';
-            ctx.fillText(vals.count, cntX + cntW / 2, cntY + 27);
+            ctx.fillStyle = '#260617';
+            ctx.fillText(`📚 ${vals.count}`, CARD_W / 2, cursorY + 31);
+            cursorY += 54;
         }
 
-        // 4) إطار الصورة المصغّرة 16:9 كاملة (مع طبقات السلسلة المتراكبة لقالب series)
-        const thumbW = isSeries ? 840 : 880;
-        const thumbH = Math.round((thumbW * 9) / 16);
+        cursorY += 26 + seriesStackTopPad;
+
+        // 6) الصورة المصغّرة 16:9 كاملة دون قصّ (مع طبقات السلسلة المتراكبة لقالب series)
         const thumbX = Math.round((CARD_W - thumbW) / 2);
-        const thumbY = isSeries ? 228 : 206;
+        const thumbY = cursorY;
 
         if (isSeries) {
-            // الطبقة الخلفية الثانية
             drawRoundedRect(ctx, thumbX + 36, thumbY - 30, thumbW - 72, thumbH, 22);
-            ctx.fillStyle = 'rgba(28, 7, 18, 0.75)';
+            ctx.fillStyle = 'rgba(28, 7, 18, 0.78)';
             ctx.fill();
             ctx.strokeStyle = 'rgba(247, 186, 7, 0.25)';
             ctx.lineWidth = 2;
             ctx.stroke();
 
-            // الطبقة الخلفية الأولى
             drawRoundedRect(ctx, thumbX + 18, thumbY - 15, thumbW - 36, thumbH, 22);
-            ctx.fillStyle = 'rgba(38, 9, 24, 0.88)';
+            ctx.fillStyle = 'rgba(38, 9, 24, 0.9)';
             ctx.fill();
             ctx.strokeStyle = 'rgba(247, 186, 7, 0.45)';
             ctx.lineWidth = 2;
@@ -344,69 +387,36 @@
         }
 
         drawThumbnailFull16x9(ctx, state.thumbImg, thumbX, thumbY, thumbW, thumbH, 22);
+        cursorY = thumbY + thumbH + optionalTextGap;
 
-        // 5) كتلة العنوان واسم المحاضِر
-        let cursorY = thumbY + thumbH + 54;
-        const textBoxW = CARD_W - 156;
-        const titleText = vals.title || (isSeries ? 'عنوان السلسلة العلمية المفرّغة' : 'عنوان المحاضرة المفرّغة');
-
-        ctx.textAlign = 'center';
-        ctx.fillStyle = '#ffffff';
-        ctx.font = '700 44px "ThmanyahD", "Thmanyah", Tahoma, Arial, sans-serif';
-        const titleLines = wrapRtlLines(ctx, titleText, textBoxW, 3);
-        const titleLineH = 62;
-        for (const line of titleLines) {
-            ctx.fillText(line, CARD_W / 2, cursorY);
-            cursorY += titleLineH;
+        // 7) العنوان الاختياري واسم المحاضِر (يُرسمان فقط إذا أدخلهما المدير)
+        if (titleLines.length) {
+            ctx.textAlign = 'center';
+            ctx.fillStyle = '#ffffff';
+            ctx.font = '700 40px "ThmanyahD", "Thmanyah", Tahoma, Arial, sans-serif';
+            for (const line of titleLines) {
+                ctx.fillText(line, CARD_W / 2, cursorY + 34);
+                cursorY += 56;
+            }
+            cursorY += 10;
         }
 
         if (vals.speaker) {
-            cursorY += 8;
+            ctx.textAlign = 'center';
             ctx.fillStyle = '#f7ba07';
             ctx.font = '700 28px "Thmanyah", Tahoma, Arial, sans-serif';
             const spkLines = wrapRtlLines(ctx, vals.speaker, textBoxW, 1);
-            ctx.fillText(spkLines[0] || vals.speaker, CARD_W / 2, cursorY);
+            ctx.fillText(spkLines[0] || vals.speaker, CARD_W / 2, cursorY + 24);
             cursorY += 44;
-        } else {
-            cursorY += 20;
         }
 
-        // 6) شريط المزايا الخفيف
-        const features = isSeries
-            ? ['📄 نسخ PDF للطباعة', '✨ قراءة تفاعلية', '📚 سلسلة مرتّبة']
-            : ['📄 نسخة PDF للطباعة', '✨ قراءة تفاعلية'];
-        const pillY = Math.max(cursorY + 12, 1028);
-        ctx.font = '700 22px "Thmanyah", Tahoma, Arial, sans-serif';
-
-        const pillWidths = features.map(f => ctx.measureText(f).width + 38);
-        const pillGap = 16;
-        const totalPillsW = pillWidths.reduce((a, b) => a + b, 0) + pillGap * (features.length - 1);
-        let pillX = (CARD_W + totalPillsW) / 2;
-
-        for (let i = 0; i < features.length; i++) {
-            const pw = pillWidths[i];
-            pillX -= pw;
-            drawRoundedRect(ctx, pillX, pillY, pw, 44, 22);
-            ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
-            ctx.fill();
-            ctx.strokeStyle = 'rgba(247, 186, 7, 0.35)';
-            ctx.lineWidth = 1.5;
-            ctx.stroke();
-
-            ctx.textAlign = 'center';
-            ctx.fillStyle = '#f5eef2';
-            ctx.fillText(features[i], pillX + pw / 2, pillY + 29);
-            pillX -= pillGap;
-        }
-
-        // 7) شريط الدعوة للعمل (CTA)
+        // 8) شريط الدعوة للعمل (CTA) مباشرةً أسفل العنوان أو أسفل الصورة
+        cursorY += ctaTopGap;
         const ctaW = CARD_W - 152;
-        const ctaH = 74;
         const ctaX = 76;
-        const ctaY = 1118;
 
-        drawRoundedRect(ctx, ctaX, ctaY, ctaW, ctaH, 20);
-        const ctaGrad = ctx.createLinearGradient(ctaX, ctaY, ctaX + ctaW, ctaY);
+        drawRoundedRect(ctx, ctaX, cursorY, ctaW, ctaH, 22);
+        const ctaGrad = ctx.createLinearGradient(ctaX, cursorY, ctaX + ctaW, cursorY);
         ctaGrad.addColorStop(0, '#d99b00');
         ctaGrad.addColorStop(0.5, '#f7ba07');
         ctaGrad.addColorStop(1, '#d99b00');
@@ -415,23 +425,49 @@
 
         ctx.textAlign = 'center';
         ctx.fillStyle = '#260617';
-        ctx.font = '700 24px "Thmanyah", Tahoma, Arial, sans-serif';
+        ctx.font = '700 30px "ThmanyahD", "Thmanyah", Tahoma, Arial, sans-serif';
         const ctaLines = wrapRtlLines(ctx, vals.cta, ctaW - 44, 1);
-        ctx.fillText(ctaLines[0] || vals.cta, CARD_W / 2, ctaY + 45);
+        ctx.fillText(ctaLines[0] || vals.cta, CARD_W / 2, cursorY + 51);
+        cursorY += ctaH + pillsTopGap;
 
-        // 8) التذييل النظيف
+        // 9) الشارتان السفليتان في القالبين (بدون «سلسلة مرتّبة»)
+        const features = ['📄 نسخة PDF للطباعة والتحميل', '✨ قراءة تفاعلية'];
+        ctx.font = '700 22px "Thmanyah", Tahoma, Arial, sans-serif';
+
+        const pillWidths = features.map(f => ctx.measureText(f).width + 42);
+        const pillGap = 18;
+        const totalPillsW = pillWidths.reduce((a, b) => a + b, 0) + pillGap * (features.length - 1);
+        let pillX = (CARD_W + totalPillsW) / 2;
+
+        for (let i = 0; i < features.length; i++) {
+            const pw = pillWidths[i];
+            pillX -= pw;
+            drawRoundedRect(ctx, pillX, cursorY, pw, pillsH, 23);
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(247, 186, 7, 0.35)';
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+
+            ctx.textAlign = 'center';
+            ctx.fillStyle = '#f5eef2';
+            ctx.fillText(features[i], pillX + pw / 2, cursorY + 30);
+            pillX -= pillGap;
+        }
+
+        // 10) التذييل النظيف في أسفل البطاقة
         ctx.beginPath();
-        ctx.moveTo(96, 1228);
-        ctx.lineTo(CARD_W - 96, 1228);
+        ctx.moveTo(96, footerLineY);
+        ctx.lineTo(CARD_W - 96, footerLineY);
         ctx.strokeStyle = 'rgba(247, 186, 7, 0.24)';
         ctx.lineWidth = 1.5;
         ctx.stroke();
 
         ctx.textAlign = 'center';
-        ctx.fillStyle = 'rgba(245, 238, 242, 0.82)';
-        ctx.font = '700 23px "Thmanyah", Tahoma, Arial, sans-serif';
+        ctx.fillStyle = 'rgba(245, 238, 242, 0.85)';
+        ctx.font = '700 24px "Thmanyah", Tahoma, Arial, sans-serif';
         const footLines = wrapRtlLines(ctx, vals.footer, CARD_W - 140, 1);
-        ctx.fillText(footLines[0] || vals.footer, CARD_W / 2, 1272);
+        ctx.fillText(footLines[0] || vals.footer, CARD_W / 2, footerLineY + 46);
     }
 
     function scheduleRender() {
@@ -463,18 +499,13 @@
         if (cleanUrl === state.lastFetchedYt) return;
         state.lastFetchedYt = cleanUrl;
 
-        setPromoStatus('⏳ جاري جلب غلاف وعنوان يوتيوب...');
+        setPromoStatus('⏳ جاري جلب غلاف يوتيوب...');
         try {
             const headers = state.getAuthHeaders();
             const metaRes = await fetch(`/api/admin/youtube-thumb?url=${encodeURIComponent(cleanUrl)}`, { headers });
             const metaData = await metaRes.json();
             if (!metaRes.ok || !metaData.thumbnailUrl) {
                 throw new Error(metaData.error || 'تعذر جلب صورة يوتيوب');
-            }
-
-            const titleInput = document.getElementById('promo-title');
-            if (titleInput && !titleInput.value.trim() && metaData.title) {
-                titleInput.value = metaData.title;
             }
 
             const imgRes = await fetch(`/api/admin/proxy-yt-thumb?url=${encodeURIComponent(metaData.thumbnailUrl)}`, { headers });
@@ -520,7 +551,7 @@
         }
         if (badgeInput) {
             const cur = badgeInput.value.trim();
-            if (!cur || cur === DEFAULT_BADGES.lecture || cur === DEFAULT_BADGES.series) {
+            if (!cur || cur === DEFAULT_BADGES.lecture || cur === DEFAULT_BADGES.series || cur === 'تفريغ محاضرة كاملة' || cur === 'سلسلة علمية مفرّغة كاملة') {
                 badgeInput.value = DEFAULT_BADGES[template] || DEFAULT_BADGES.lecture;
             }
         }
