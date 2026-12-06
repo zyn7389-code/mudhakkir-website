@@ -415,6 +415,74 @@ app.get(['/item.html', '/item'], (req, res, next) => {
   }
 });
 
+// حقن وسوم Open Graph وTwitter Card ديناميكياً لروابط منشورات المستجدات (?post=<id>)
+app.get(['/updates', '/updates.html'], async (req, res, next) => {
+  try {
+    const postId = typeof req.query.post === 'string' ? req.query.post.trim() : '';
+    const updatesHtmlPath = path.join(PUBLIC_DIR, 'updates.html');
+    if (!fs.existsSync(updatesHtmlPath)) return next();
+
+    let html = fs.readFileSync(updatesHtmlPath, 'utf-8');
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+
+    if (!postId) {
+      return res.send(html);
+    }
+
+    const posts = await readPostsDataAsync();
+    const post = posts.find(p => p && p.id === postId);
+    if (!post) {
+      return res.send(html);
+    }
+
+    const proto = req.headers['x-forwarded-proto'] || req.protocol || 'https';
+    const host = req.headers.host || 'mudhakkir-website-o58u.vercel.app';
+    const origin = `${proto}://${host}`;
+
+    const rawTitle = `${post.title || 'مستجد'} | مُذَكِّر`;
+    let rawDesc = typeof post.body === 'string' ? post.body.replace(/\s+/g, ' ').trim() : '';
+    if (!rawDesc && post.type === 'poll' && Array.isArray(post.options) && post.options.length) {
+      rawDesc = `استفتاء: ${post.options.map(o => o.text).filter(Boolean).join(' • ')}`;
+    }
+    if (!rawDesc) {
+      rawDesc = 'تابع أحدث المستجدات والاستفتاءات في مكتبة مُذَكِّر.';
+    }
+    const shortDesc = rawDesc.length > 160 ? `${rawDesc.slice(0, 157)}...` : rawDesc;
+    const ogImage = `${origin}/api/posts/${encodeURIComponent(post.id)}/image`;
+    const ogUrl = `${origin}/updates.html?post=${encodeURIComponent(post.id)}`;
+
+    const escTitle = escapeHtmlServer(rawTitle);
+    const escDesc = escapeHtmlServer(shortDesc);
+    const escImg = escapeHtmlServer(ogImage);
+    const escUrl = escapeHtmlServer(ogUrl);
+
+    html = html
+      .replace(/<title>[\s\S]*?<\/title>/i, `<title>${escTitle}</title>`)
+      .replace(/<meta\s+name="description"\s+content="[^"]*"\s*>/i, `<meta name="description" content="${escDesc}">`)
+      .replace(/<link\s+rel="canonical"\s+href="[^"]*"\s*>/i, `<link rel="canonical" href="${escUrl}">`)
+      .replace(/<meta\s+property="og:type"\s+content="[^"]*"\s*>/i, `<meta property="og:type" content="article">`)
+      .replace(/<meta\s+property="og:title"\s+content="[^"]*"\s*>/i, `<meta property="og:title" content="${escTitle}">`)
+      .replace(/<meta\s+property="og:description"\s+content="[^"]*"\s*>/i, `<meta property="og:description" content="${escDesc}">`)
+      .replace(/<meta\s+property="og:url"\s+content="[^"]*"\s*>/i, `<meta property="og:url" content="${escUrl}">`)
+      .replace(/<meta\s+property="og:image"\s+content="[^"]*"\s*>/i, `<meta property="og:image" content="${escImg}">`);
+
+    const extraMetaTags = [
+      `<meta property="og:image:alt" content="${escTitle}">`,
+      `<meta name="twitter:card" content="summary_large_image">`,
+      `<meta name="twitter:title" content="${escTitle}">`,
+      `<meta name="twitter:description" content="${escDesc}">`,
+      `<meta name="twitter:image" content="${escImg}">`
+    ].join('\n    ');
+    html = html.replace(/<\/head>/i, `    ${extraMetaTags}\n</head>`);
+
+    res.send(html);
+  } catch (err) {
+    console.warn('Updates OG injection error:', err.message);
+    next();
+  }
+});
+
 // تقديم الملفات الثابتة
 app.use(express.static(PUBLIC_DIR));
 app.use('/uploads', express.static(UPLOADS_DIR));
@@ -3624,6 +3692,82 @@ function validateAndBuildPost(rawBody, existingPost = null) {
     }
   };
 }
+
+/** GET /api/posts/:id/image - إرجاع صورة المنشور كملف ثنائي مباشر أو شعار الموقع */
+app.get('/api/posts/:id/image', async (req, res) => {
+  const sendFallbackLogo = () => {
+    const logoPath = path.join(PUBLIC_DIR, 'assets', 'logo.jpg');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.setHeader('Content-Type', 'image/jpeg');
+    if (fs.existsSync(logoPath)) {
+      return res.sendFile(logoPath);
+    }
+    return res.status(404).end();
+  };
+
+  try {
+    const id = String(req.params.id || '').trim();
+    if (!id) return sendFallbackLogo();
+
+    const posts = await readPostsDataAsync();
+    const post = posts.find(p => p && p.id === id);
+    if (!post || !post.imageUrl || typeof post.imageUrl !== 'string') {
+      return sendFallbackLogo();
+    }
+
+    const imgCheck = isSafePostImageUrl(post.imageUrl);
+    if (!imgCheck.valid || !imgCheck.value) {
+      return sendFallbackLogo();
+    }
+    const imgUrl = imgCheck.value;
+
+    const dataMatch = imgUrl.match(/^data:(image\/(?:jpeg|webp));base64,([A-Za-z0-9+/]+=*)$/i);
+    if (dataMatch) {
+      const mimeType = dataMatch[1].toLowerCase();
+      const buf = Buffer.from(dataMatch[2], 'base64');
+      if (!buf.length) return sendFallbackLogo();
+      res.setHeader('Content-Type', mimeType);
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      return res.send(buf);
+    }
+
+    if (imgUrl.startsWith('/')) {
+      const relPath = imgUrl.replace(/^\/+/, '');
+      const resolvedPath = path.resolve(PUBLIC_DIR, relPath);
+      if (!resolvedPath.startsWith(path.resolve(PUBLIC_DIR) + path.sep) || !fs.existsSync(resolvedPath)) {
+        return sendFallbackLogo();
+      }
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      return res.sendFile(resolvedPath);
+    }
+
+    if (/^https:\/\//i.test(imgUrl)) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      try {
+        const imgRes = await fetch(imgUrl, { signal: controller.signal });
+        clearTimeout(timer);
+        if (!imgRes.ok) return sendFallbackLogo();
+        const contentType = (imgRes.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+        if (!contentType.startsWith('image/')) return sendFallbackLogo();
+        const arrayBuf = await imgRes.arrayBuffer();
+        const buf = Buffer.from(arrayBuf);
+        if (!buf.length) return sendFallbackLogo();
+        res.setHeader('Content-Type', contentType);
+        res.setHeader('Cache-Control', 'public, max-age=3600');
+        return res.send(buf);
+      } catch {
+        clearTimeout(timer);
+        return sendFallbackLogo();
+      }
+    }
+
+    return sendFallbackLogo();
+  } catch (err) {
+    console.error('GET /api/posts/:id/image error:', err);
+    return sendFallbackLogo();
+  }
+});
 
 /** GET /api/posts - جلب المنشورات مرتّبة (المثبّت أولاً ثم الأحدث) */
 app.get('/api/posts', async (req, res) => {

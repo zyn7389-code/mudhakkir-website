@@ -128,10 +128,20 @@ function renderUpdatesList() {
 }
 
 function highlightHashPostIfNeeded() {
-    const hash = window.location.hash || '';
-    if (!hash.startsWith('#post-')) return;
-    const targetId = hash.slice(1);
-    const el = document.getElementById(targetId);
+    let targetDomId = '';
+    const params = new URLSearchParams(window.location.search);
+    const queryPostId = (params.get('post') || '').trim();
+    if (queryPostId) {
+        targetDomId = `post-${queryPostId}`;
+    } else {
+        const hash = window.location.hash || '';
+        if (hash.startsWith('#post-')) {
+            targetDomId = hash.slice(1);
+        }
+    }
+    if (!targetDomId) return;
+
+    const el = document.getElementById(targetDomId);
     if (!el) return;
     el.classList.add('post-card-highlighted');
     el.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -203,9 +213,13 @@ function buildUpdateCardHtml(post) {
                     <span class="post-like-icon">${isLiked ? '❤️' : '🤍'}</span>
                     <span class="post-like-count">${toArabicNumerals(likesCount)}</span>
                 </button>
-                <button type="button" class="post-share-btn" data-post-id="${escapeHtml(post.id)}" data-post-title="${escapeHtml(post.title)}" title="مشاركة رابط المنشور">
+                <button type="button" class="post-share-btn" data-post-id="${escapeHtml(post.id)}" title="مشاركة المنشور">
                     <span>🔗</span>
                     <span>مشاركة</span>
+                </button>
+                <button type="button" class="post-save-img-btn" data-post-id="${escapeHtml(post.id)}" title="حفظ المنشور كصورة">
+                    <span>🖼️</span>
+                    <span>حفظ كصورة</span>
                 </button>
             </div>
         </article>
@@ -331,6 +345,25 @@ async function copyPostShareLink(url) {
     document.body.removeChild(ta);
 }
 
+function buildFormattedPostShareText(post, shareUrl) {
+    const typeLabels = {
+        working: '🛠️ قيد العمل',
+        teaser: '✨ قريبًا',
+        poll: '📊 استفتاء'
+    };
+    const badge = typeLabels[post.type] || '📢 مستجد';
+    const parts = [`${badge} | ${post.title || ''}`];
+    if (post.body) {
+        parts.push(post.body.trim());
+    }
+    if (post.type === 'poll' && Array.isArray(post.options) && post.options.length) {
+        const optsText = post.options.map(o => `• ${o.text || ''}`).join('\n');
+        parts.push(`خيارات الاستفتاء:\n${optsText}`);
+    }
+    parts.push(shareUrl);
+    return parts.join('\n\n');
+}
+
 function setupPostActionsDelegation() {
     const grid = document.getElementById('updates-grid');
     if (!grid) return;
@@ -384,13 +417,18 @@ function setupPostActionsDelegation() {
         const shareBtn = e.target.closest('.post-share-btn[data-post-id]');
         if (shareBtn) {
             const postId = shareBtn.dataset.postId;
-            const postTitle = shareBtn.dataset.postTitle || 'مستجد في مُذَكِّر';
-            if (!postId) return;
-            const shareUrl = `${window.location.origin}/updates.html#post-${encodeURIComponent(postId)}`;
+            const post = allUpdatesPosts.find(p => p.id === postId);
+            if (!postId || !post) return;
+            const shareUrl = `${window.location.origin}/updates.html?post=${encodeURIComponent(postId)}`;
+            const shareText = buildFormattedPostShareText(post, shareUrl);
 
             if (typeof navigator.share === 'function') {
                 try {
-                    await navigator.share({ title: postTitle, url: shareUrl });
+                    await navigator.share({
+                        title: post.title || 'مستجد في مُذَكِّر',
+                        text: shareText,
+                        url: shareUrl
+                    });
                     return;
                 } catch (err) {
                     if (err && err.name === 'AbortError') return;
@@ -398,10 +436,34 @@ function setupPostActionsDelegation() {
             }
 
             try {
-                await copyPostShareLink(shareUrl);
-                showToast('تم نسخ رابط المنشور', 'success');
+                await copyPostShareLink(shareText);
+                showToast('تم نسخ نص المنشور والرابط', 'success');
             } catch {
                 showToast('تعذر نسخ رابط المنشور', 'error');
+            }
+            return;
+        }
+
+        const saveImgBtn = e.target.closest('.post-save-img-btn[data-post-id]');
+        if (saveImgBtn) {
+            const postId = saveImgBtn.dataset.postId;
+            const post = allUpdatesPosts.find(p => p.id === postId);
+            if (!postId || !post || saveImgBtn.disabled) return;
+            if (typeof window.downloadPostAsImage !== 'function') {
+                showToast('أداة حفظ الصورة غير جاهزة بعد', 'error');
+                return;
+            }
+            const originalHtml = saveImgBtn.innerHTML;
+            saveImgBtn.disabled = true;
+            saveImgBtn.innerHTML = '<span>⏳</span><span>جاري التجهيز...</span>';
+            try {
+                await window.downloadPostAsImage(post);
+                showToast('تم حفظ بطاقة المنشور كصورة', 'success');
+            } catch (err) {
+                showToast(err.message || 'تعذر حفظ بطاقة المنشور كصورة', 'error');
+            } finally {
+                saveImgBtn.innerHTML = originalHtml;
+                saveImgBtn.disabled = false;
             }
         }
     });
