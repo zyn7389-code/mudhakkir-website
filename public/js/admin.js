@@ -579,18 +579,30 @@ async function loadVisitorAnalytics() {
         if (elAvg) elAvg.textContent = toArabicNumerals(data.avgMinutesPerVisitor || '0');
         if (elViews) elViews.textContent = toArabicNumerals(data.pageViews || 0);
 
-        // 2. تحديث قائمة أكثر المواد قراءة
+        // 2. تحديث قائمة أكثر المواد قراءة وتفاعلاً
         const topMaterialsList = document.getElementById('admin-top-materials-list');
         if (topMaterialsList) {
             if (!data.topMaterials || data.topMaterials.length === 0) {
                 topMaterialsList.innerHTML = '<p class="text-muted" style="text-align: center; margin: 10px 0;">لا توجد تفاعلات مسجلة بعد</p>';
             } else {
-                topMaterialsList.innerHTML = data.topMaterials.map((m, idx) => `
-                    <div style="display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-bottom: 1px solid rgba(255,255,255,0.06);">
+                topMaterialsList.innerHTML = data.topMaterials.map((m, idx) => {
+                    const savesHtml = m.saves > 0
+                        ? `<span class="badge-tag" style="background: rgba(46, 204, 113, 0.14); color: #82e0aa;">⭐ ${toArabicNumerals(m.saves)} حفظ</span>`
+                        : '';
+                    const downloadsHtml = m.downloads > 0
+                        ? `<span class="badge-tag" style="background: rgba(52, 152, 219, 0.16); color: #85c1e9;">📥 ${toArabicNumerals(m.downloads)} تحميل</span>`
+                        : '';
+                    return `
+                    <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 0; border-bottom: 1px solid rgba(255,255,255,0.06);">
                         <span style="font-weight: 600;">${toArabicNumerals(idx + 1)}. ${escapeHtml(m.title)}</span>
-                        <span class="badge-tag" style="background: rgba(247, 186, 7, 0.15); color: var(--gold);">${toArabicNumerals(m.views)} قراءة</span>
+                        <span style="display: inline-flex; gap: 6px; flex-wrap: wrap; align-items: center;">
+                            <span class="badge-tag" style="background: rgba(247, 186, 7, 0.15); color: var(--gold);">${toArabicNumerals(m.views)} قراءة</span>
+                            ${savesHtml}
+                            ${downloadsHtml}
+                        </span>
                     </div>
-                `).join('');
+                `;
+                }).join('');
             }
         }
 
@@ -601,12 +613,27 @@ async function loadVisitorAnalytics() {
                 recentSessionsList.innerHTML = '<p class="text-muted" style="text-align: center; margin: 10px 0;">لا توجد جلسات حديثة</p>';
             } else {
                 recentSessionsList.innerHTML = data.recentSessions.map(s => {
-                    const durM = Math.round((s.durationSeconds || 60) / 60);
                     const timeStr = formatArabicDate(s.date) || 'اليوم';
+                    let typeLabel = s.type || 'زيارة';
+                    let metaText = timeStr;
+
+                    if (s.type === 'read_item' || s.type === 'مطالعة مادة') {
+                        typeLabel = 'مطالعة مادة';
+                    } else if (s.type === 'download_pdf' || s.type === 'تحميل PDF') {
+                        typeLabel = 'تحميل PDF';
+                    } else {
+                        typeLabel = 'جلسة تصفح';
+                        const durSec = Math.max(0, Number(s.durationSeconds) || 0);
+                        const durLabel = durSec < 60
+                            ? 'أقل من دقيقة'
+                            : `${toArabicNumerals(Math.round(durSec / 60))} دقيقة`;
+                        metaText = `${durLabel} • ${timeStr}`;
+                    }
+
                     return `
                         <div style="display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-bottom: 1px solid rgba(255,255,255,0.06); font-size: 0.82rem;">
-                            <span>🔹 ${escapeHtml(s.page || 'تصفح')} (${escapeHtml(s.type || 'زيارة')})</span>
-                            <span style="color: var(--gold);">${toArabicNumerals(durM)} دقيقة • ${timeStr}</span>
+                            <span>🔹 ${escapeHtml(s.page || 'تصفح')} (${escapeHtml(typeLabel)})</span>
+                            <span style="color: var(--gold);">${metaText}</span>
                         </div>
                     `;
                 }).join('');

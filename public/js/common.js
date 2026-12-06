@@ -571,9 +571,27 @@ function isItemSaved(id) {
     return getSavedItemIds().includes(id);
 }
 
+function isCurrentAdminSession() {
+    try {
+        return Boolean(sessionStorage.getItem(ADMIN_TOKEN_KEY));
+    } catch {
+        return false;
+    }
+}
+
+function updateSaveCountBadges(itemId, savesCount) {
+    if (!itemId) return;
+    const count = Math.max(0, Number(savesCount) || 0);
+    document.querySelectorAll(`.save-count-badge[data-save-count-id="${CSS.escape(String(itemId))}"]`).forEach(badge => {
+        badge.textContent = toArabicNumerals(count);
+        badge.classList.toggle('hidden', count === 0);
+    });
+}
+
 function toggleSaveItem(id, title, btn) {
     let saved = getSavedItemIds();
     const alreadySaved = saved.includes(id);
+    const action = alreadySaved ? 'unsave' : 'save';
 
     if (alreadySaved) {
         saved = saved.filter(i => i !== id);
@@ -585,6 +603,25 @@ function toggleSaveItem(id, title, btn) {
         localStorage.setItem(FAVORITES_KEY, JSON.stringify(saved));
         if (btn) btn.innerHTML = '⭐ محفوظة في مكتبتي';
         showToast('تم حفظ المادة في «مكتبتي» بنجاح', 'success');
+    }
+
+    try {
+        const { visitorId } = getMudhakkirVisitorMeta();
+        fetch('/api/stats/item-save', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            keepalive: true,
+            body: JSON.stringify({ itemId: id, action, visitorId })
+        })
+            .then(r => (r.ok ? r.json() : null))
+            .then(data => {
+                if (data && typeof data.saves === 'number') {
+                    updateSaveCountBadges(id, data.saves);
+                }
+            })
+            .catch(() => {});
+    } catch {
+        // تجاهل أخطاء الشبكة
     }
 }
 
@@ -625,7 +662,7 @@ function recordReadHistory(itemId, title) {
         localStorage.setItem(READING_HISTORY_KEY, JSON.stringify(history));
 
         window.__mudhakkirCurrentItem = { id: itemId, title: title || 'مادة علمية' };
-        if (recentlyTracked) return;
+        if (recentlyTracked || isCurrentAdminSession() || window.location.pathname.includes('admin')) return;
 
         const { visitorId } = getMudhakkirVisitorMeta();
 
@@ -644,6 +681,33 @@ function recordReadHistory(itemId, title) {
         }).catch(() => {});
     } catch {
         // تجاهل
+    }
+}
+
+function trackPdfDownload(itemId, title) {
+    if (!itemId || isCurrentAdminSession() || window.location.pathname.includes('admin')) return;
+    try {
+        const { visitorId } = getMudhakkirVisitorMeta();
+        const payload = JSON.stringify({
+            type: 'download_pdf',
+            itemId,
+            itemTitle: title || 'ملف PDF',
+            visitorId,
+            path: window.location.pathname
+        });
+        if (navigator.sendBeacon) {
+            const blob = new Blob([payload], { type: 'application/json' });
+            navigator.sendBeacon('/api/stats/track', blob);
+            return;
+        }
+        fetch('/api/stats/track', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            keepalive: true,
+            body: payload
+        }).catch(() => {});
+    } catch {
+        // تجاهل أخطاء التتبع
     }
 }
 
@@ -728,14 +792,17 @@ function getNextStudyRank(totalMinutes) {
 }
 
 let sessionSeconds = 0;
+let totalSessionSeconds = 0;
 let unsentReadingSeconds = 0;
 let currentRankId = null;
 
 function initStudyTimeTracker() {
     const isAdminPage = window.location.pathname.includes('admin');
+    const isAdminSession = isCurrentAdminSession();
+    const skipStatsTracking = isAdminPage || isAdminSession;
 
-    // 1. تسجيل كل تصفح صفحة عامة فوراً مع معرّف زائر فريد في localStorage
-    if (!isAdminPage) {
+    // 1. تسجيل كل تصفح صفحة عامة فوراً مع معرّف زائر فريد في localStorage (باستثناء المدير)
+    if (!skipStatsTracking) {
         const { visitorId, isNewVisitor } = getMudhakkirVisitorMeta();
         fetch('/api/stats/track', {
             method: 'POST',
@@ -784,6 +851,7 @@ function initStudyTimeTracker() {
     setInterval(() => {
         if (document.hidden) return;
         sessionSeconds++;
+        totalSessionSeconds++;
         unsentReadingSeconds++;
         totalSeconds++;
         if (sessionSeconds % 15 === 0) {
@@ -802,15 +870,24 @@ function initStudyTimeTracker() {
         updateTrackerUI(sessionSeconds, totalSeconds, rank);
     }, 1000);
 
+    let lastSessionEndSentTotal = 0;
+
     function flushReadingTime(useBeacon) {
-        if (isAdminPage || unsentReadingSeconds <= 0) return;
+        if (skipStatsTracking) return;
+        if (!useBeacon && unsentReadingSeconds <= 0) return;
+        if (useBeacon && unsentReadingSeconds <= 0 && totalSessionSeconds <= lastSessionEndSentTotal) return;
+
         const durationToSend = Math.min(unsentReadingSeconds, 600);
         unsentReadingSeconds = 0;
+        if (useBeacon) {
+            lastSessionEndSentTotal = totalSessionSeconds;
+        }
 
         const activeItem = window.__mudhakkirCurrentItem || null;
         const payload = JSON.stringify({
             type: useBeacon ? 'session_end' : 'heartbeat',
             durationSeconds: durationToSend,
+            sessionTotalSeconds: totalSessionSeconds,
             itemId: activeItem ? activeItem.id : undefined,
             itemTitle: activeItem ? activeItem.title : undefined,
             path: window.location.pathname

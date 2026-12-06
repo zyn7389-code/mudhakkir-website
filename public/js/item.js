@@ -347,6 +347,11 @@ function renderItem(item) {
         pdfBtn.href = sanitizeUrl(pdfDownloadUrl, '#');
         pdfBtn.setAttribute('download', '');
         pdfBtn.removeAttribute('target');
+        pdfBtn.onclick = () => {
+            if (typeof trackPdfDownload === 'function') {
+                trackPdfDownload(item.id, item.title);
+            }
+        };
         pdfBtn.style.display = 'inline-flex';
         if (openPdfWindowBtn) {
             openPdfWindowBtn.href = directPdfUrl;
@@ -374,6 +379,29 @@ function renderItem(item) {
     updateFavBtn();
 
     if (favBtn) {
+        let saveBadge = document.querySelector(`.save-count-badge[data-save-count-id="${CSS.escape(String(item.id))}"]`);
+        if (!saveBadge) {
+            saveBadge = document.createElement('span');
+            saveBadge.className = 'save-count-badge hidden';
+            saveBadge.setAttribute('data-save-count-id', String(item.id));
+            saveBadge.title = 'عدد مرات الحفظ في مكتبتي';
+            favBtn.insertAdjacentElement('afterend', saveBadge);
+        }
+
+        fetch('/api/stats/saves', { cache: 'no-store' })
+            .then(r => (r.ok ? r.json() : null))
+            .then(data => {
+                const savesMap = (data && data.saves && typeof data.saves === 'object') ? data.saves : {};
+                const count = Math.max(0, Number(savesMap[item.id]) || 0);
+                if (typeof updateSaveCountBadges === 'function') {
+                    updateSaveCountBadges(item.id, count);
+                } else {
+                    saveBadge.textContent = toArabicNumerals(count);
+                    saveBadge.classList.toggle('hidden', count === 0);
+                }
+            })
+            .catch(() => {});
+
         favBtn.addEventListener('click', () => {
             toggleSaveItem(item.id, item.title, null);
             updateFavBtn();

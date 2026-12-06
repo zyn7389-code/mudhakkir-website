@@ -66,9 +66,13 @@ if (!IS_VERCEL) {
       const initialStats = {
         totalVisitors: 0,
         registeredUsers: 0,
+        knownRegisteredUsers: [],
         totalReadingSeconds: 0,
         pageViews: 0,
+        totalDownloads: 0,
         materialsReadCount: {},
+        itemDownloads: {},
+        itemSaves: {},
         dailyVisits: {},
         recentSessions: []
       };
@@ -112,7 +116,8 @@ function isRestrictedCorsRoute(req) {
     p.startsWith('/api/files/') ||
     p === '/api/comments' ||
     p.startsWith('/api/comments/') ||
-    p.startsWith('/api/posts/');
+    p.startsWith('/api/posts/') ||
+    p === '/api/stats/item-save';
 
   if (isMutationPath) {
     const method = (req.method || '').toUpperCase();
@@ -202,6 +207,65 @@ async function writePostLikesDataAsync(likesData) {
     return true;
   } catch (err) {
     console.error('Redis write post_likes error:', err.message);
+    return false;
+  }
+}
+
+/** قراءة بصمات حفظ المواد من Upstash Redis (مع نسخة احتياطية في الذاكرة) */
+async function readItemSavesDataAsync() {
+  if (!hasRedisConfig()) {
+    return (memoryItemSaves && typeof memoryItemSaves === 'object') ? memoryItemSaves : {};
+  }
+  try {
+    const res = await fetch(REDIS_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${REDIS_REST_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(['GET', ITEM_SAVES_REDIS_KEY])
+    });
+    if (!res.ok) {
+      throw new Error(`Redis GET item_saves failed: ${res.status}`);
+    }
+    const payload = await res.json();
+    if (!payload || payload.result === null || payload.result === undefined) {
+      return (memoryItemSaves && typeof memoryItemSaves === 'object') ? memoryItemSaves : {};
+    }
+    const parsed = typeof payload.result === 'string' ? JSON.parse(payload.result) : payload.result;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      memoryItemSaves = parsed;
+      return parsed;
+    }
+    return {};
+  } catch (err) {
+    console.error('Redis read item_saves error:', err.message);
+    return (memoryItemSaves && typeof memoryItemSaves === 'object') ? memoryItemSaves : {};
+  }
+}
+
+/** حفظ بصمات حفظ المواد في Upstash Redis (مع نسخة احتياطية في الذاكرة) */
+async function writeItemSavesDataAsync(savesData) {
+  const safeSaves = (savesData && typeof savesData === 'object' && !Array.isArray(savesData)) ? savesData : {};
+  memoryItemSaves = safeSaves;
+  if (!hasRedisConfig()) {
+    return true;
+  }
+  try {
+    const res = await fetch(REDIS_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${REDIS_REST_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(['SET', ITEM_SAVES_REDIS_KEY, JSON.stringify(safeSaves)])
+    });
+    if (!res.ok) {
+      throw new Error(`Redis SET item_saves failed: ${res.status}`);
+    }
+    return true;
+  } catch (err) {
+    console.error('Redis write item_saves error:', err.message);
     return false;
   }
 }
@@ -594,6 +658,65 @@ async function writePostLikesDataAsync(likesData) {
   }
 }
 
+/** قراءة بصمات حفظ المواد من Upstash Redis (مع نسخة احتياطية في الذاكرة) */
+async function readItemSavesDataAsync() {
+  if (!hasRedisConfig()) {
+    return (memoryItemSaves && typeof memoryItemSaves === 'object') ? memoryItemSaves : {};
+  }
+  try {
+    const res = await fetch(REDIS_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${REDIS_REST_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(['GET', ITEM_SAVES_REDIS_KEY])
+    });
+    if (!res.ok) {
+      throw new Error(`Redis GET item_saves failed: ${res.status}`);
+    }
+    const payload = await res.json();
+    if (!payload || payload.result === null || payload.result === undefined) {
+      return (memoryItemSaves && typeof memoryItemSaves === 'object') ? memoryItemSaves : {};
+    }
+    const parsed = typeof payload.result === 'string' ? JSON.parse(payload.result) : payload.result;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      memoryItemSaves = parsed;
+      return parsed;
+    }
+    return {};
+  } catch (err) {
+    console.error('Redis read item_saves error:', err.message);
+    return (memoryItemSaves && typeof memoryItemSaves === 'object') ? memoryItemSaves : {};
+  }
+}
+
+/** حفظ بصمات حفظ المواد في Upstash Redis (مع نسخة احتياطية في الذاكرة) */
+async function writeItemSavesDataAsync(savesData) {
+  const safeSaves = (savesData && typeof savesData === 'object' && !Array.isArray(savesData)) ? savesData : {};
+  memoryItemSaves = safeSaves;
+  if (!hasRedisConfig()) {
+    return true;
+  }
+  try {
+    const res = await fetch(REDIS_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${REDIS_REST_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(['SET', ITEM_SAVES_REDIS_KEY, JSON.stringify(safeSaves)])
+    });
+    if (!res.ok) {
+      throw new Error(`Redis SET item_saves failed: ${res.status}`);
+    }
+    return true;
+  } catch (err) {
+    console.error('Redis write item_saves error:', err.message);
+    return false;
+  }
+}
+
 /** جلب جميع المواد */
 function getAllMaterials() {
   return readFilesData();
@@ -614,9 +737,11 @@ const TMP_COMMENTS_FILE = '/tmp/mudhakkir_comments.json';
 const POSTS_REDIS_KEY = 'mudhakkir:posts';
 const POST_VOTES_REDIS_KEY = 'mudhakkir:post_votes';
 const POST_LIKES_REDIS_KEY = 'mudhakkir:post_likes';
+const ITEM_SAVES_REDIS_KEY = 'mudhakkir:item_saves';
 let memoryPosts = [];
 let memoryPostVotes = {};
 let memoryPostLikes = {};
+let memoryItemSaves = {};
 
 function hasRedisConfig() {
   return Boolean(REDIS_REST_URL && REDIS_REST_TOKEN);
@@ -627,9 +752,13 @@ function normalizeStats(parsed) {
   return {
     totalVisitors: Number(data.totalVisitors) || 0,
     registeredUsers: Number(data.registeredUsers) || 0,
+    knownRegisteredUsers: Array.isArray(data.knownRegisteredUsers) ? data.knownRegisteredUsers : [],
     totalReadingSeconds: Number(data.totalReadingSeconds) || 0,
     pageViews: Number(data.pageViews) || 0,
+    totalDownloads: Number(data.totalDownloads) || 0,
     materialsReadCount: (data.materialsReadCount && typeof data.materialsReadCount === 'object') ? data.materialsReadCount : {},
+    itemDownloads: (data.itemDownloads && typeof data.itemDownloads === 'object') ? data.itemDownloads : {},
+    itemSaves: (data.itemSaves && typeof data.itemSaves === 'object') ? data.itemSaves : {},
     dailyVisits: (data.dailyVisits && typeof data.dailyVisits === 'object') ? data.dailyVisits : {},
     recentSessions: Array.isArray(data.recentSessions) ? data.recentSessions : [],
     knownVisitors: (data.knownVisitors && typeof data.knownVisitors === 'object') ? data.knownVisitors : {}
@@ -716,6 +845,65 @@ async function writePostLikesDataAsync(likesData) {
     return true;
   } catch (err) {
     console.error('Redis write post_likes error:', err.message);
+    return false;
+  }
+}
+
+/** قراءة بصمات حفظ المواد من Upstash Redis (مع نسخة احتياطية في الذاكرة) */
+async function readItemSavesDataAsync() {
+  if (!hasRedisConfig()) {
+    return (memoryItemSaves && typeof memoryItemSaves === 'object') ? memoryItemSaves : {};
+  }
+  try {
+    const res = await fetch(REDIS_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${REDIS_REST_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(['GET', ITEM_SAVES_REDIS_KEY])
+    });
+    if (!res.ok) {
+      throw new Error(`Redis GET item_saves failed: ${res.status}`);
+    }
+    const payload = await res.json();
+    if (!payload || payload.result === null || payload.result === undefined) {
+      return (memoryItemSaves && typeof memoryItemSaves === 'object') ? memoryItemSaves : {};
+    }
+    const parsed = typeof payload.result === 'string' ? JSON.parse(payload.result) : payload.result;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      memoryItemSaves = parsed;
+      return parsed;
+    }
+    return {};
+  } catch (err) {
+    console.error('Redis read item_saves error:', err.message);
+    return (memoryItemSaves && typeof memoryItemSaves === 'object') ? memoryItemSaves : {};
+  }
+}
+
+/** حفظ بصمات حفظ المواد في Upstash Redis (مع نسخة احتياطية في الذاكرة) */
+async function writeItemSavesDataAsync(savesData) {
+  const safeSaves = (savesData && typeof savesData === 'object' && !Array.isArray(savesData)) ? savesData : {};
+  memoryItemSaves = safeSaves;
+  if (!hasRedisConfig()) {
+    return true;
+  }
+  try {
+    const res = await fetch(REDIS_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${REDIS_REST_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(['SET', ITEM_SAVES_REDIS_KEY, JSON.stringify(safeSaves)])
+    });
+    if (!res.ok) {
+      throw new Error(`Redis SET item_saves failed: ${res.status}`);
+    }
+    return true;
+  } catch (err) {
+    console.error('Redis write item_saves error:', err.message);
     return false;
   }
 }
@@ -864,6 +1052,65 @@ async function writePostLikesDataAsync(likesData) {
     return true;
   } catch (err) {
     console.error('Redis write post_likes error:', err.message);
+    return false;
+  }
+}
+
+/** قراءة بصمات حفظ المواد من Upstash Redis (مع نسخة احتياطية في الذاكرة) */
+async function readItemSavesDataAsync() {
+  if (!hasRedisConfig()) {
+    return (memoryItemSaves && typeof memoryItemSaves === 'object') ? memoryItemSaves : {};
+  }
+  try {
+    const res = await fetch(REDIS_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${REDIS_REST_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(['GET', ITEM_SAVES_REDIS_KEY])
+    });
+    if (!res.ok) {
+      throw new Error(`Redis GET item_saves failed: ${res.status}`);
+    }
+    const payload = await res.json();
+    if (!payload || payload.result === null || payload.result === undefined) {
+      return (memoryItemSaves && typeof memoryItemSaves === 'object') ? memoryItemSaves : {};
+    }
+    const parsed = typeof payload.result === 'string' ? JSON.parse(payload.result) : payload.result;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      memoryItemSaves = parsed;
+      return parsed;
+    }
+    return {};
+  } catch (err) {
+    console.error('Redis read item_saves error:', err.message);
+    return (memoryItemSaves && typeof memoryItemSaves === 'object') ? memoryItemSaves : {};
+  }
+}
+
+/** حفظ بصمات حفظ المواد في Upstash Redis (مع نسخة احتياطية في الذاكرة) */
+async function writeItemSavesDataAsync(savesData) {
+  const safeSaves = (savesData && typeof savesData === 'object' && !Array.isArray(savesData)) ? savesData : {};
+  memoryItemSaves = safeSaves;
+  if (!hasRedisConfig()) {
+    return true;
+  }
+  try {
+    const res = await fetch(REDIS_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${REDIS_REST_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(['SET', ITEM_SAVES_REDIS_KEY, JSON.stringify(safeSaves)])
+    });
+    if (!res.ok) {
+      throw new Error(`Redis SET item_saves failed: ${res.status}`);
+    }
+    return true;
+  } catch (err) {
+    console.error('Redis write item_saves error:', err.message);
     return false;
   }
 }
@@ -1043,6 +1290,65 @@ async function writePostLikesDataAsync(likesData) {
   }
 }
 
+/** قراءة بصمات حفظ المواد من Upstash Redis (مع نسخة احتياطية في الذاكرة) */
+async function readItemSavesDataAsync() {
+  if (!hasRedisConfig()) {
+    return (memoryItemSaves && typeof memoryItemSaves === 'object') ? memoryItemSaves : {};
+  }
+  try {
+    const res = await fetch(REDIS_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${REDIS_REST_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(['GET', ITEM_SAVES_REDIS_KEY])
+    });
+    if (!res.ok) {
+      throw new Error(`Redis GET item_saves failed: ${res.status}`);
+    }
+    const payload = await res.json();
+    if (!payload || payload.result === null || payload.result === undefined) {
+      return (memoryItemSaves && typeof memoryItemSaves === 'object') ? memoryItemSaves : {};
+    }
+    const parsed = typeof payload.result === 'string' ? JSON.parse(payload.result) : payload.result;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      memoryItemSaves = parsed;
+      return parsed;
+    }
+    return {};
+  } catch (err) {
+    console.error('Redis read item_saves error:', err.message);
+    return (memoryItemSaves && typeof memoryItemSaves === 'object') ? memoryItemSaves : {};
+  }
+}
+
+/** حفظ بصمات حفظ المواد في Upstash Redis (مع نسخة احتياطية في الذاكرة) */
+async function writeItemSavesDataAsync(savesData) {
+  const safeSaves = (savesData && typeof savesData === 'object' && !Array.isArray(savesData)) ? savesData : {};
+  memoryItemSaves = safeSaves;
+  if (!hasRedisConfig()) {
+    return true;
+  }
+  try {
+    const res = await fetch(REDIS_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${REDIS_REST_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(['SET', ITEM_SAVES_REDIS_KEY, JSON.stringify(safeSaves)])
+    });
+    if (!res.ok) {
+      throw new Error(`Redis SET item_saves failed: ${res.status}`);
+    }
+    return true;
+  } catch (err) {
+    console.error('Redis write item_saves error:', err.message);
+    return false;
+  }
+}
+
 /** قراءة بصمات المصوّتين من Upstash Redis (مع نسخة احتياطية في الذاكرة) */
 async function readPostVotesDataAsync() {
   if (!hasRedisConfig()) {
@@ -1161,6 +1467,65 @@ async function writePostLikesDataAsync(likesData) {
   }
 }
 
+/** قراءة بصمات حفظ المواد من Upstash Redis (مع نسخة احتياطية في الذاكرة) */
+async function readItemSavesDataAsync() {
+  if (!hasRedisConfig()) {
+    return (memoryItemSaves && typeof memoryItemSaves === 'object') ? memoryItemSaves : {};
+  }
+  try {
+    const res = await fetch(REDIS_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${REDIS_REST_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(['GET', ITEM_SAVES_REDIS_KEY])
+    });
+    if (!res.ok) {
+      throw new Error(`Redis GET item_saves failed: ${res.status}`);
+    }
+    const payload = await res.json();
+    if (!payload || payload.result === null || payload.result === undefined) {
+      return (memoryItemSaves && typeof memoryItemSaves === 'object') ? memoryItemSaves : {};
+    }
+    const parsed = typeof payload.result === 'string' ? JSON.parse(payload.result) : payload.result;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      memoryItemSaves = parsed;
+      return parsed;
+    }
+    return {};
+  } catch (err) {
+    console.error('Redis read item_saves error:', err.message);
+    return (memoryItemSaves && typeof memoryItemSaves === 'object') ? memoryItemSaves : {};
+  }
+}
+
+/** حفظ بصمات حفظ المواد في Upstash Redis (مع نسخة احتياطية في الذاكرة) */
+async function writeItemSavesDataAsync(savesData) {
+  const safeSaves = (savesData && typeof savesData === 'object' && !Array.isArray(savesData)) ? savesData : {};
+  memoryItemSaves = safeSaves;
+  if (!hasRedisConfig()) {
+    return true;
+  }
+  try {
+    const res = await fetch(REDIS_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${REDIS_REST_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(['SET', ITEM_SAVES_REDIS_KEY, JSON.stringify(safeSaves)])
+    });
+    if (!res.ok) {
+      throw new Error(`Redis SET item_saves failed: ${res.status}`);
+    }
+    return true;
+  } catch (err) {
+    console.error('Redis write item_saves error:', err.message);
+    return false;
+  }
+}
+
 /** قراءة إعدادات المدير وبيانات الدخول التلقائي */
 function readAdminConfig() {
   try {
@@ -1240,6 +1605,65 @@ async function writePostLikesDataAsync(likesData) {
     return true;
   } catch (err) {
     console.error('Redis write post_likes error:', err.message);
+    return false;
+  }
+}
+
+/** قراءة بصمات حفظ المواد من Upstash Redis (مع نسخة احتياطية في الذاكرة) */
+async function readItemSavesDataAsync() {
+  if (!hasRedisConfig()) {
+    return (memoryItemSaves && typeof memoryItemSaves === 'object') ? memoryItemSaves : {};
+  }
+  try {
+    const res = await fetch(REDIS_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${REDIS_REST_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(['GET', ITEM_SAVES_REDIS_KEY])
+    });
+    if (!res.ok) {
+      throw new Error(`Redis GET item_saves failed: ${res.status}`);
+    }
+    const payload = await res.json();
+    if (!payload || payload.result === null || payload.result === undefined) {
+      return (memoryItemSaves && typeof memoryItemSaves === 'object') ? memoryItemSaves : {};
+    }
+    const parsed = typeof payload.result === 'string' ? JSON.parse(payload.result) : payload.result;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      memoryItemSaves = parsed;
+      return parsed;
+    }
+    return {};
+  } catch (err) {
+    console.error('Redis read item_saves error:', err.message);
+    return (memoryItemSaves && typeof memoryItemSaves === 'object') ? memoryItemSaves : {};
+  }
+}
+
+/** حفظ بصمات حفظ المواد في Upstash Redis (مع نسخة احتياطية في الذاكرة) */
+async function writeItemSavesDataAsync(savesData) {
+  const safeSaves = (savesData && typeof savesData === 'object' && !Array.isArray(savesData)) ? savesData : {};
+  memoryItemSaves = safeSaves;
+  if (!hasRedisConfig()) {
+    return true;
+  }
+  try {
+    const res = await fetch(REDIS_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${REDIS_REST_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(['SET', ITEM_SAVES_REDIS_KEY, JSON.stringify(safeSaves)])
+    });
+    if (!res.ok) {
+      throw new Error(`Redis SET item_saves failed: ${res.status}`);
+    }
+    return true;
+  } catch (err) {
+    console.error('Redis write item_saves error:', err.message);
     return false;
   }
 }
@@ -1355,6 +1779,65 @@ async function writePostLikesDataAsync(likesData) {
   }
 }
 
+/** قراءة بصمات حفظ المواد من Upstash Redis (مع نسخة احتياطية في الذاكرة) */
+async function readItemSavesDataAsync() {
+  if (!hasRedisConfig()) {
+    return (memoryItemSaves && typeof memoryItemSaves === 'object') ? memoryItemSaves : {};
+  }
+  try {
+    const res = await fetch(REDIS_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${REDIS_REST_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(['GET', ITEM_SAVES_REDIS_KEY])
+    });
+    if (!res.ok) {
+      throw new Error(`Redis GET item_saves failed: ${res.status}`);
+    }
+    const payload = await res.json();
+    if (!payload || payload.result === null || payload.result === undefined) {
+      return (memoryItemSaves && typeof memoryItemSaves === 'object') ? memoryItemSaves : {};
+    }
+    const parsed = typeof payload.result === 'string' ? JSON.parse(payload.result) : payload.result;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      memoryItemSaves = parsed;
+      return parsed;
+    }
+    return {};
+  } catch (err) {
+    console.error('Redis read item_saves error:', err.message);
+    return (memoryItemSaves && typeof memoryItemSaves === 'object') ? memoryItemSaves : {};
+  }
+}
+
+/** حفظ بصمات حفظ المواد في Upstash Redis (مع نسخة احتياطية في الذاكرة) */
+async function writeItemSavesDataAsync(savesData) {
+  const safeSaves = (savesData && typeof savesData === 'object' && !Array.isArray(savesData)) ? savesData : {};
+  memoryItemSaves = safeSaves;
+  if (!hasRedisConfig()) {
+    return true;
+  }
+  try {
+    const res = await fetch(REDIS_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${REDIS_REST_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(['SET', ITEM_SAVES_REDIS_KEY, JSON.stringify(safeSaves)])
+    });
+    if (!res.ok) {
+      throw new Error(`Redis SET item_saves failed: ${res.status}`);
+    }
+    return true;
+  } catch (err) {
+    console.error('Redis write item_saves error:', err.message);
+    return false;
+  }
+}
+
 /** مقارنة نصين بأسلوب آمن ضد هجمات التوقيت */
 function safeEqual(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string') return false;
@@ -1443,6 +1926,65 @@ async function writePostLikesDataAsync(likesData) {
     return true;
   } catch (err) {
     console.error('Redis write post_likes error:', err.message);
+    return false;
+  }
+}
+
+/** قراءة بصمات حفظ المواد من Upstash Redis (مع نسخة احتياطية في الذاكرة) */
+async function readItemSavesDataAsync() {
+  if (!hasRedisConfig()) {
+    return (memoryItemSaves && typeof memoryItemSaves === 'object') ? memoryItemSaves : {};
+  }
+  try {
+    const res = await fetch(REDIS_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${REDIS_REST_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(['GET', ITEM_SAVES_REDIS_KEY])
+    });
+    if (!res.ok) {
+      throw new Error(`Redis GET item_saves failed: ${res.status}`);
+    }
+    const payload = await res.json();
+    if (!payload || payload.result === null || payload.result === undefined) {
+      return (memoryItemSaves && typeof memoryItemSaves === 'object') ? memoryItemSaves : {};
+    }
+    const parsed = typeof payload.result === 'string' ? JSON.parse(payload.result) : payload.result;
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      memoryItemSaves = parsed;
+      return parsed;
+    }
+    return {};
+  } catch (err) {
+    console.error('Redis read item_saves error:', err.message);
+    return (memoryItemSaves && typeof memoryItemSaves === 'object') ? memoryItemSaves : {};
+  }
+}
+
+/** حفظ بصمات حفظ المواد في Upstash Redis (مع نسخة احتياطية في الذاكرة) */
+async function writeItemSavesDataAsync(savesData) {
+  const safeSaves = (savesData && typeof savesData === 'object' && !Array.isArray(savesData)) ? savesData : {};
+  memoryItemSaves = safeSaves;
+  if (!hasRedisConfig()) {
+    return true;
+  }
+  try {
+    const res = await fetch(REDIS_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${REDIS_REST_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify(['SET', ITEM_SAVES_REDIS_KEY, JSON.stringify(safeSaves)])
+    });
+    if (!res.ok) {
+      throw new Error(`Redis SET item_saves failed: ${res.status}`);
+    }
+    return true;
+  } catch (err) {
+    console.error('Redis write item_saves error:', err.message);
     return false;
   }
 }
@@ -1936,13 +2478,26 @@ app.get('/api/home', async (req, res) => {
   }
 });
 
+function isBotUserAgent(userAgent) {
+  const ua = typeof userAgent === 'string' ? userAgent : '';
+  if (!ua) return false;
+  if (/(FBAN|FBAV|Telegram)/i.test(ua) && !/(headless|curl|wget)/i.test(ua)) {
+    return false;
+  }
+  return /(bot|crawler|spider|headless|lighthouse|pingdom|uptime|curl|wget)/i.test(ua);
+}
+
 /**
  * POST /api/stats/track
- * تسجيل حركة الزوار، تصفح الصفحات، وقت القراءة، وقراءة المواد
+ * تسجيل حركة الزوار، تصفح الصفحات، وقت القراءة، قراءة المواد، وتحميلات PDF
  */
 app.post('/api/stats/track', async (req, res) => {
   try {
-    const { type, durationSeconds, itemId, itemTitle, path: pagePath, visitorId, isNewVisitor } = req.body || {};
+    if (isBotUserAgent(req.headers['user-agent'])) {
+      return res.json({ success: true, ignored: true });
+    }
+
+    const { type, durationSeconds, sessionTotalSeconds, itemId, itemTitle, path: pagePath, visitorId, isNewVisitor } = req.body || {};
     const stats = await readStatsDataAsync();
 
     if (type === 'pageview' || type === 'visit') {
@@ -1984,17 +2539,45 @@ app.post('/api/stats/track', async (req, res) => {
       if (itemTitle) stats.materialsReadCount[itemId].title = itemTitle;
     }
 
-    if (type === 'read_item' || (type === 'session_end' && typeof durationSeconds === 'number' && durationSeconds >= 10)) {
+    if (type === 'download_pdf' && itemId) {
+      stats.totalDownloads = (stats.totalDownloads || 0) + 1;
+      stats.itemDownloads = stats.itemDownloads || {};
+      stats.itemDownloads[itemId] = (Number(stats.itemDownloads[itemId]) || 0) + 1;
+    }
+
+    if (type === 'read_item') {
       stats.recentSessions = stats.recentSessions || [];
       stats.recentSessions.unshift({
         date: new Date().toISOString(),
-        durationSeconds: Math.round(durationSeconds || 60),
-        page: itemTitle || pagePath || 'تصفح عام',
-        type: type === 'read_item' ? 'مطالعة مادة' : 'جلسة تصفح'
+        durationSeconds: 0,
+        page: itemTitle || pagePath || 'مادة علمية',
+        type: 'read_item'
       });
-      if (stats.recentSessions.length > 50) {
-        stats.recentSessions = stats.recentSessions.slice(0, 50);
+    } else if (type === 'download_pdf') {
+      stats.recentSessions = stats.recentSessions || [];
+      stats.recentSessions.unshift({
+        date: new Date().toISOString(),
+        durationSeconds: 0,
+        page: itemTitle || pagePath || 'ملف PDF',
+        type: 'download_pdf'
+      });
+    } else if (type === 'session_end') {
+      const fullSessionDur = (typeof sessionTotalSeconds === 'number' && sessionTotalSeconds > 0)
+        ? Math.min(Math.round(sessionTotalSeconds), 86400)
+        : Math.round(durationSeconds || 0);
+      if (fullSessionDur >= 10) {
+        stats.recentSessions = stats.recentSessions || [];
+        stats.recentSessions.unshift({
+          date: new Date().toISOString(),
+          durationSeconds: fullSessionDur,
+          page: itemTitle || pagePath || 'تصفح عام',
+          type: 'session_end'
+        });
       }
+    }
+
+    if (Array.isArray(stats.recentSessions) && stats.recentSessions.length > 50) {
+      stats.recentSessions = stats.recentSessions.slice(0, 50);
     }
 
     await writeStatsDataAsync(stats);
@@ -2005,19 +2588,99 @@ app.post('/api/stats/track', async (req, res) => {
 });
 
 /**
+ * POST /api/stats/item-save
+ * تحديث عدّاد «حفظ في مكتبتي» لكل مادة مع منع التكرار ببصمة HMAC-SHA256
+ */
+app.post('/api/stats/item-save', checkVoteRateLimit, async (req, res) => {
+  try {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const itemId = typeof body.itemId === 'string' ? body.itemId.trim() : '';
+    const action = typeof body.action === 'string' ? body.action.trim() : '';
+    const rawVisitorId = typeof body.visitorId === 'string' ? body.visitorId.trim().slice(0, 80) : '';
+
+    if (!itemId || itemId.length > 120) {
+      return res.status(400).json({ error: 'معرّف المادة غير صالح' });
+    }
+    if (action !== 'save' && action !== 'unsave') {
+      return res.status(400).json({ error: 'إجراء غير صالح' });
+    }
+
+    const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown').split(',')[0].trim();
+    const actorKey = rawVisitorId || ip;
+    const saveFingerprint = crypto.createHmac('sha256', SESSION_SECRET).update(`${actorKey}:${itemId}`).digest('hex');
+
+    const [stats, savesData] = await Promise.all([
+      readStatsDataAsync(),
+      readItemSavesDataAsync()
+    ]);
+
+    stats.itemSaves = stats.itemSaves || {};
+    const saversList = Array.isArray(savesData[itemId]) ? savesData[itemId] : [];
+    const existingIdx = saversList.indexOf(saveFingerprint);
+    let currentSaves = Math.max(0, Number(stats.itemSaves[itemId]) || 0);
+
+    if (action === 'save') {
+      if (existingIdx === -1) {
+        saversList.push(saveFingerprint);
+        currentSaves += 1;
+      }
+    } else if (action === 'unsave') {
+      if (existingIdx !== -1) {
+        saversList.splice(existingIdx, 1);
+        currentSaves = Math.max(0, currentSaves - 1);
+      }
+    }
+
+    stats.itemSaves[itemId] = currentSaves;
+    savesData[itemId] = saversList;
+
+    await Promise.all([
+      writeStatsDataAsync(stats),
+      writeItemSavesDataAsync(savesData)
+    ]);
+
+    res.json({ itemId, saves: currentSaves });
+  } catch (err) {
+    console.error('POST /api/stats/item-save error:', err);
+    res.status(500).json({ error: 'تعذر تحديث عدّاد الحفظ' });
+  }
+});
+
+/**
+ * GET /api/stats/saves
+ * جلب أعداد الحفظ لجميع المواد
+ */
+app.get('/api/stats/saves', async (req, res) => {
+  try {
+    const stats = await readStatsDataAsync();
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    res.json({ saves: stats.itemSaves || {} });
+  } catch (err) {
+    res.status(500).json({ error: 'تعذر جلب أعداد الحفظ' });
+  }
+});
+
+/**
  * GET /api/stats/admin
  * جلب تفاصيل إحصائية الزوار الشاملة للوحة التحكم
  */
 app.get('/api/stats/admin', requireAdmin, async (req, res) => {
   try {
     const stats = await readStatsDataAsync();
+    const itemSaves = stats.itemSaves || {};
+    const itemDownloads = stats.itemDownloads || {};
 
     const topMaterials = Object.keys(stats.materialsReadCount || {}).map((id) => ({
       id,
       title: stats.materialsReadCount[id].title,
-      views: stats.materialsReadCount[id].views
+      views: stats.materialsReadCount[id].views,
+      saves: Math.max(0, Number(itemSaves[id]) || 0),
+      downloads: Math.max(0, Number(itemDownloads[id]) || 0)
     })).sort((a, b) => b.views - a.views).slice(0, 10);
 
+    const totalSaves = Object.values(itemSaves).reduce((sum, val) => sum + Math.max(0, Number(val) || 0), 0);
     const avgMinutesPerVisitor = stats.totalVisitors > 0
       ? (stats.totalReadingSeconds / stats.totalVisitors / 60).toFixed(1)
       : '0';
@@ -2029,6 +2692,10 @@ app.get('/api/stats/admin', requireAdmin, async (req, res) => {
       totalReadingHours: (stats.totalReadingSeconds / 3600).toFixed(1),
       avgMinutesPerVisitor,
       pageViews: stats.pageViews || 0,
+      totalSaves,
+      itemSaves,
+      totalDownloads: stats.totalDownloads || 0,
+      itemDownloads,
       topMaterials,
       recentSessions: (stats.recentSessions || []).slice(0, 20),
       dailyVisits: stats.dailyVisits || {}
@@ -3009,7 +3676,7 @@ app.post('/api/auth/google', checkAuthRateLimit, (req, res) => {
   https.get(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(credential)}`, (gRes) => {
     let data = '';
     gRes.on('data', chunk => data += chunk);
-    gRes.on('end', () => {
+    gRes.on('end', async () => {
       try {
         if (gRes.statusCode !== 200) {
           recordFailedAuth(req);
@@ -3027,6 +3694,19 @@ app.post('/api/auth/google', checkAuthRateLimit, (req, res) => {
         const cleanEmail = info.email.toLowerCase().trim();
         const adminEmail = getEffectiveAdminEmail(cfg);
         const isAdmin = Boolean(adminEmail && cleanEmail === adminEmail);
+
+        try {
+          const emailHash = crypto.createHmac('sha256', SESSION_SECRET).update(cleanEmail).digest('hex');
+          const stats = await readStatsDataAsync();
+          stats.knownRegisteredUsers = Array.isArray(stats.knownRegisteredUsers) ? stats.knownRegisteredUsers : [];
+          if (!stats.knownRegisteredUsers.includes(emailHash)) {
+            stats.knownRegisteredUsers.push(emailHash);
+            stats.registeredUsers = (stats.registeredUsers || 0) + 1;
+            await writeStatsDataAsync(stats);
+          }
+        } catch (statsErr) {
+          console.warn('Google auth stats update warning:', statsErr.message);
+        }
 
         res.json({
           success: true,
