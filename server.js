@@ -3217,6 +3217,8 @@ app.get('/api/proxy-pdf/:id', async (req, res) => {
           res.setHeader('Content-Type', 'application/pdf');
           res.setHeader('Content-Disposition', 'inline');
           res.setHeader('Access-Control-Allow-Origin', '*');
+          res.setHeader('Accept-Ranges', 'bytes');
+          res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400');
           return res.sendFile(localPath);
         }
       }
@@ -3231,9 +3233,15 @@ app.get('/api/proxy-pdf/:id', async (req, res) => {
       }
     }
 
+    const fetchHeaders = { 'User-Agent': 'Mudhakkir-PDF-Reader/1.0' };
+    const clientRange = typeof req.headers.range === 'string' ? req.headers.range.trim() : '';
+    if (clientRange) {
+      fetchHeaders.Range = clientRange;
+    }
+
     const response = await fetch(targetUrl, {
       redirect: 'follow',
-      headers: { 'User-Agent': 'Mudhakkir-PDF-Reader/1.0' }
+      headers: fetchHeaders
     });
     if (!response.ok) {
       return res.status(response.status).json({ error: 'تعذر جلب ملف PDF' });
@@ -3242,7 +3250,20 @@ app.get('/api/proxy-pdf/:id', async (req, res) => {
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', 'inline');
     res.setHeader('Access-Control-Allow-Origin', '*');
-    res.send(buf);
+    res.setHeader('Access-Control-Expose-Headers', 'Accept-Ranges, Content-Range, Content-Length');
+    res.setHeader('Accept-Ranges', response.headers.get('accept-ranges') || 'bytes');
+    res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400');
+
+    if (response.status === 206) {
+      const contentRange = response.headers.get('content-range');
+      if (contentRange) {
+        res.setHeader('Content-Range', contentRange);
+      }
+      res.setHeader('Content-Length', String(buf.length));
+      return res.status(206).send(buf);
+    }
+
+    res.status(200).send(buf);
   } catch (err) {
     console.error('PDF proxy error:', err);
     res.status(500).json({ error: 'تعذر تحميل ملف PDF' });
