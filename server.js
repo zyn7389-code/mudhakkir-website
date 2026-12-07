@@ -547,9 +547,36 @@ app.get(['/updates', '/updates.html'], async (req, res, next) => {
   }
 });
 
-// تقديم الملفات الثابتة
-app.use(express.static(PUBLIC_DIR));
-app.use('/uploads', express.static(UPLOADS_DIR));
+// مسار سريع لأيقونة الموقع لمنع طلبات 404 المتكررة عبر الخادم
+app.get('/favicon.ico', (req, res) => {
+  const logoPath = path.join(PUBLIC_DIR, 'assets', 'logo.jpg');
+  res.setHeader('Cache-Control', 'public, max-age=31536000, s-maxage=31536000, immutable');
+  if (fs.existsSync(logoPath)) {
+    res.setHeader('Content-Type', 'image/jpeg');
+    return res.sendFile(logoPath);
+  }
+  return res.status(204).end();
+});
+
+// تقديم الملفات الثابتة مع ترويسات كاش مخصصة لتقليل استهلاك Fast Origin Transfer
+app.use(express.static(PUBLIC_DIR, {
+  setHeaders: (res, filePath) => {
+    const normalized = String(filePath || '').replace(/\\/g, '/').toLowerCase();
+    const baseName = path.basename(normalized);
+    if (baseName === 'service-worker.js' || normalized.endsWith('.html')) {
+      res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+    } else if (/\.(?:otf|woff2?|jpg|jpeg|png|webp|svg|ico)$/i.test(normalized)) {
+      res.setHeader('Cache-Control', 'public, max-age=31536000, s-maxage=31536000, immutable');
+    } else if (/\.(?:css|js)$/i.test(normalized)) {
+      res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400');
+    }
+  }
+}));
+app.use('/uploads', express.static(UPLOADS_DIR, {
+  setHeaders: (res) => {
+    res.setHeader('Cache-Control', 'public, max-age=31536000, s-maxage=31536000, immutable');
+  }
+}));
 
 // ──────────────────────────────────────────────
 // دوال إدارة البيانات المحلية (files.json)
@@ -2456,6 +2483,7 @@ app.get('/api/home', async (req, res) => {
 
     const totalHours = Math.max(1, Math.round((stats.totalReadingSeconds || 0) / 3600));
 
+    res.set('Cache-Control', 'public, max-age=60, s-maxage=180, stale-while-revalidate=600');
     res.json({
       stats: {
         totalItems: files.length,
@@ -2760,6 +2788,7 @@ app.get('/api/files', async (req, res) => {
     } else {
       files.sort((a, b) => new Date(b.uploadDate) - new Date(a.uploadDate));
     }
+    res.set('Cache-Control', 'public, max-age=60, s-maxage=180, stale-while-revalidate=600');
     res.json(files);
   } catch (err) {
     console.error('Files API error:', err);
@@ -3147,6 +3176,7 @@ app.get('/api/files/:id', async (req, res) => {
     }
     const stats = await readStatsDataAsync();
     const [enriched] = attachReadCounts([file], stats);
+    res.set('Cache-Control', 'public, max-age=60, s-maxage=180, stale-while-revalidate=600');
     res.json(enriched);
   } catch (err) {
     res.status(500).json({ error: 'تعذر جلب المادة المطلوبة' });

@@ -4,7 +4,7 @@
  * مع استبعاد مسارات الإدارة وطلبات التعديل تماماً للأمان.
  */
 
-const CACHE_NAME = 'mudhakkir-pwa-v45';
+const CACHE_NAME = 'mudhakkir-pwa-v46';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
