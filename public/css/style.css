@@ -1273,36 +1273,63 @@ img {
 }
 
 .item-actions {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
+    display: flex;
+    align-items: stretch;
     gap: 10px;
     border-top: 1px solid var(--border);
-    padding-top: 16px;
+    padding-top: 14px;
 }
 
 .btn-item {
+    flex: 1 1 0;
+    min-width: 0;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     gap: 6px;
-    padding: 8px 12px;
+    padding: 9px 12px;
     border-radius: var(--radius-btn);
     font-size: 0.85rem;
     font-weight: 700;
+    line-height: 1.25;
     text-align: center;
+    white-space: nowrap;
     cursor: pointer;
     transition: all var(--transition);
+}
+
+.btn-item .ui-svg-icon,
+.btn-fav-toggle .ui-svg-icon,
+.btn-card-action .ui-svg-icon {
+    flex-shrink: 0;
 }
 
 .btn-item-interactive {
     background-color: var(--primary);
     color: #fff;
     border: 1.5px solid var(--gold);
+    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.16);
 }
 
 .btn-item-interactive:hover {
     background-color: var(--gold);
     color: var(--primary);
+}
+
+.btn-item-download {
+    background: rgba(24, 9, 15, 0.58);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    color: var(--gold);
+    border: 1.5px solid rgba(247, 186, 7, 0.45);
+    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.btn-item-download:hover {
+    background: rgba(247, 186, 7, 0.14);
+    border-color: rgba(247, 186, 7, 0.85);
+    color: #fff;
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.24);
 }
 
 .btn-item-pdf {
@@ -1610,7 +1637,19 @@ img {
         grid-template-columns: 1fr;
     }
     .item-actions {
-        grid-template-columns: 1fr;
+        gap: 8px;
+    }
+    .btn-item {
+        padding: 8px 10px;
+        font-size: 0.82rem;
+    }
+    .item-card-footer-actions {
+        gap: 8px;
+    }
+    .item-card-footer-actions .btn-fav-toggle,
+    .item-card-footer-actions .btn-card-action {
+        padding: 7px 8px;
+        font-size: 0.8rem;
     }
 }
 
@@ -3105,14 +3144,39 @@ img {
 
 /* شريط الإجراءات السريع أسفل بطاقات المواد */
 .item-card-footer-actions {
-    margin-top: 12px;
+    margin-top: 10px;
     padding-top: 10px;
     border-top: 1px solid rgba(255, 255, 255, 0.07);
     display: flex;
+    align-items: stretch;
+    gap: 10px;
+}
+
+.item-card-footer-actions .btn-fav-toggle {
+    flex: 1.35 1 0;
+    min-width: 0;
+    display: inline-flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    flex-wrap: wrap;
+    justify-content: center;
+    gap: 6px;
+    padding: 8px 10px;
+    border-radius: var(--radius-btn);
+    font-size: 0.82rem;
+    font-weight: 600;
+    line-height: 1.25;
+    white-space: nowrap;
+}
+
+.item-card-footer-actions .btn-card-action {
+    flex: 1 1 0;
+    min-width: 0;
+    justify-content: center;
+    padding: 8px 10px;
+    border-radius: var(--radius-btn);
+    font-size: 0.82rem;
+    font-weight: 600;
+    line-height: 1.25;
+    white-space: nowrap;
 }
 
 .item-card-quick-tools {
@@ -3124,14 +3188,17 @@ img {
 .btn-card-action {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
-    background: rgba(255, 255, 255, 0.05);
+    gap: 5px;
+    background: rgba(24, 9, 15, 0.58);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
     color: var(--text-muted);
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    border-radius: 6px;
-    padding: 4px 10px;
+    border: 1.5px solid rgba(247, 186, 7, 0.42);
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+    border-radius: var(--radius-btn);
+    padding: 6px 10px;
     font-family: var(--font);
-    font-size: 0.78rem;
+    font-size: 0.8rem;
     cursor: pointer;
     text-decoration: none;
     transition: all 0.2s;
@@ -3139,8 +3206,9 @@ img {
 
 .btn-card-action:hover {
     color: var(--gold);
-    border-color: rgba(247, 186, 7, 0.5);
-    background: rgba(247, 186, 7, 0.1);
+    border-color: rgba(247, 186, 7, 0.78);
+    background: rgba(247, 186, 7, 0.12);
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.24);
 }
 
 /* شريط التحديد بأربعة إجراءات */

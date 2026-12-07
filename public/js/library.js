@@ -176,21 +176,19 @@ function createLibraryCard(item) {
                     ${getUiSvgIcon('book')} صفحة المادة
                 </a>
             `}
+            ${hasPdf ? `
+                <a href="${escapeHtml(sanitizeUrl(getMaterialFileUrl(hasPdf, 'download'), '#'))}" download target="_blank" rel="noopener noreferrer" class="btn-item btn-item-download js-pdf-download" title="تحميل ملف PDF">
+                    ${getUiSvgIcon('download')} تحميل PDF
+                </a>
+            ` : ''}
         </div>
         <div class="item-card-footer-actions">
             <button type="button" class="btn-fav-toggle">
                 ${isSaved ? `${getUiSvgIcon('bookmarkFilled')} محفوظة في مكتبتي` : `${getUiSvgIcon('bookmark')} حفظ في مكتبتي`}
             </button>
-            <div class="item-card-quick-tools">
-                ${hasPdf ? `
-                    <a href="${escapeHtml(sanitizeUrl(getMaterialFileUrl(hasPdf, 'download'), '#'))}" download target="_blank" rel="noopener noreferrer" class="btn-card-action js-pdf-download" title="تحميل ملف PDF">
-                        ${getUiSvgIcon('download')} تحميل PDF
-                    </a>
-                ` : ''}
-                <button type="button" class="btn-card-action js-share-btn" title="مشاركة رابط المادة">
-                    ${getUiSvgIcon('share')} مشاركة
-                </button>
-            </div>
+            <button type="button" class="btn-card-action js-share-btn" title="مشاركة رابط المادة">
+                ${getUiSvgIcon('share')} مشاركة
+            </button>
         </div>
     `;
 

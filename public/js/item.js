@@ -1321,21 +1321,19 @@ function createRelatedItemCard(item) {
                     ${getUiSvgIcon('book')} صفحة المادة
                 </a>
             `}
+            ${hasPdf ? `
+                <a href="${getMaterialFileUrl(hasPdf, 'download')}" download target="_blank" rel="noopener noreferrer" class="btn-item btn-item-download" title="تحميل ملف PDF" onclick="event.stopPropagation();">
+                    ${getUiSvgIcon('download')} تحميل PDF
+                </a>
+            ` : ''}
         </div>
         <div class="item-card-footer-actions">
             <button type="button" class="btn-fav-toggle" onclick="event.stopPropagation(); toggleSaveItem('${safeIdAttr}', '${safeTitleAttr}', this)">
                 ${isSaved ? `${getUiSvgIcon('bookmarkFilled')} محفوظة في مكتبتي` : `${getUiSvgIcon('bookmark')} حفظ في مكتبتي`}
             </button>
-            <div class="item-card-quick-tools">
-                ${hasPdf ? `
-                    <a href="${getMaterialFileUrl(hasPdf, 'download')}" download target="_blank" rel="noopener noreferrer" class="btn-card-action" title="تحميل ملف PDF" onclick="event.stopPropagation();">
-                        ${getUiSvgIcon('download')} تحميل PDF
-                    </a>
-                ` : ''}
-                <button type="button" class="btn-card-action" title="مشاركة رابط المادة" onclick="shareMaterialCard(event, '${safeIdAttr}', '${safeTitleAttr}')">
-                    ${getUiSvgIcon('share')} مشاركة
-                </button>
-            </div>
+            <button type="button" class="btn-card-action" title="مشاركة رابط المادة" onclick="shareMaterialCard(event, '${safeIdAttr}', '${safeTitleAttr}')">
+                ${getUiSvgIcon('share')} مشاركة
+            </button>
         </div>
     `;
 
