@@ -415,19 +415,41 @@ function completeGoogleLogin(userData) {
     if (authModal) authModal.classList.add('hidden');
 }
 
+const ADMIN_CONFIG_CACHE_KEY = 'mudhakkir_admin_config_cache';
+const ADMIN_CONFIG_CACHE_TTL_MS = 15 * 60 * 1000;
+
+async function fetchAdminConfigCached() {
+    try {
+        const raw = sessionStorage.getItem(ADMIN_CONFIG_CACHE_KEY);
+        if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed && typeof parsed.ts === 'number' && (Date.now() - parsed.ts) < ADMIN_CONFIG_CACHE_TTL_MS && parsed.data && typeof parsed.data === 'object') {
+                return parsed.data;
+            }
+        }
+    } catch {}
+    try {
+        const res = await fetch('/api/admin-config');
+        if (!res.ok) return null;
+        const data = await res.json();
+        if (data && typeof data === 'object') {
+            try {
+                sessionStorage.setItem(ADMIN_CONFIG_CACHE_KEY, JSON.stringify({ ts: Date.now(), data }));
+            } catch {}
+            return data;
+        }
+    } catch {}
+    return null;
+}
+
 async function getConfiguredGoogleClientId() {
     let configuredClientId = (localStorage.getItem('mudhakkir_google_client_id') || '').trim();
     if (!configuredClientId) {
-        try {
-            const res = await fetch('/api/admin-config');
-            if (res.ok) {
-                const cfg = await res.json();
-                if (cfg && cfg.googleClientId) {
-                    configuredClientId = cfg.googleClientId.trim();
-                    localStorage.setItem('mudhakkir_google_client_id', configuredClientId);
-                }
-            }
-        } catch {}
+        const cfg = await fetchAdminConfigCached();
+        if (cfg && cfg.googleClientId) {
+            configuredClientId = cfg.googleClientId.trim();
+            localStorage.setItem('mudhakkir_google_client_id', configuredClientId);
+        }
     }
     return configuredClientId;
 }
@@ -1014,12 +1036,12 @@ function initStudyTimeTracker() {
         }).catch(() => {});
     }
 
-    // 5. إرسال تحديث وقت القراءة الفعلي كل 30 ثانية وعند مغادرة الصفحة عبر sendBeacon
+    // 5. إرسال تحديث وقت القراءة الفعلي كل 60 ثانية وعند مغادرة الصفحة عبر sendBeacon
     setInterval(() => {
         if (!document.hidden && unsentReadingSeconds > 0) {
             flushReadingTime(false);
         }
-    }, 30000);
+    }, 60000);
 
     document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'hidden') {
@@ -1239,9 +1261,8 @@ document.addEventListener('DOMContentLoaded', () => {
         navigator.serviceWorker.register('/service-worker.js').catch(() => {});
     }
 
-    // جلب بريد المدير المعتمد ومعرّف Google Client ID وخيار الإخفاء تلقائياً من الخادم
-    fetch('/api/admin-config')
-        .then(r => r.json())
+    // جلب بريد المدير المعتمد ومعرّف Google Client ID وخيار الإخفاء تلقائياً من الخادم (مع كاش 15 دقيقة في sessionStorage)
+    fetchAdminConfigCached()
         .then(d => {
             if (d) {
                 if (d.adminEmail) {

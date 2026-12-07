@@ -4,7 +4,7 @@
  * مع استبعاد مسارات الإدارة وطلبات التعديل تماماً للأمان.
  */
 
-const CACHE_NAME = 'mudhakkir-pwa-v49';
+const CACHE_NAME = 'mudhakkir-pwa-v50';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -22,7 +22,6 @@ const STATIC_ASSETS = [
   '/js/item.js',
   '/js/reader.js',
   '/js/reader-tools.js',
-  '/js/pdf-reader.js',
   '/js/speaker.js',
   '/assets/icon-192.png',
   '/assets/icon-512.png',
@@ -101,6 +100,28 @@ self.addEventListener('fetch', (event) => {
   // Cache-First with background revalidation للمحاضرات التفاعلية (/api/render-html/ والملفات المحلية)
   const lowerPath = url.pathname.toLowerCase();
   if (isRenderHtmlRequest(lowerPath) || isLocalInteractiveHtmlRequest(lowerPath)) {
+    event.respondWith(
+      caches.open(CACHE_NAME).then((cache) =>
+        cache.match(event.request).then((cached) => {
+          const networkPromise = fetch(event.request).then((res) => {
+            if (res && res.ok) {
+              cache.put(event.request, res.clone());
+            }
+            return res;
+          }).catch(() => cached);
+          if (cached) {
+            event.waitUntil(networkPromise);
+            return cached;
+          }
+          return networkPromise;
+        })
+      )
+    );
+    return;
+  }
+
+  // Stale-While-Revalidate لملفات CSS و JS (باستثناء service-worker.js)
+  if ((lowerPath.endsWith('.css') || lowerPath.endsWith('.js')) && lowerPath !== '/service-worker.js') {
     event.respondWith(
       caches.open(CACHE_NAME).then((cache) =>
         cache.match(event.request).then((cached) => {
