@@ -4,7 +4,7 @@
  * مع استبعاد مسارات الإدارة وطلبات التعديل تماماً للأمان.
  */
 
-const CACHE_NAME = 'mudhakkir-pwa-v47';
+const CACHE_NAME = 'mudhakkir-pwa-v48';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -12,7 +12,6 @@ const STATIC_ASSETS = [
   '/about.html',
   '/item.html',
   '/reader.html',
-  '/pdf-reader.html',
   '/speaker.html',
   '/404.html',
   '/manifest.json',
@@ -55,7 +54,6 @@ const APP_SHELL_PAGES = new Set([
   '/about.html',
   '/item.html',
   '/reader.html',
-  '/pdf-reader.html',
   '/speaker.html',
   '/404.html'
 ]);

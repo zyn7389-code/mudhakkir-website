@@ -213,7 +213,6 @@ function renderItem(item) {
     // الروابط وأزرار الإجراءات
     const interactiveBtn = document.getElementById('btn-open-interactive');
     const pdfBtn = document.getElementById('btn-download-pdf');
-    const openPdfWindowBtn = document.getElementById('btn-open-pdf-window');
     const fullscreenBtn = document.getElementById('btn-fullscreen');
     const readerIframe = document.getElementById('reader-iframe');
     const readerSection = document.getElementById('reader-section');
@@ -309,41 +308,12 @@ function renderItem(item) {
             readerSection.style.display = 'none';
         }
         recordReadHistory(item.id, item.title);
-    } else if (hasPdf) {
-        interactiveBtn.style.display = 'none';
-        const trimmedPdf = String(hasPdf).trim();
-        const proxyPdfUrl = `/api/proxy-pdf/${encodeURIComponent(item.id)}`;
-        const directPdfUrl = (trimmedPdf.startsWith('/pdfs/') || trimmedPdf.startsWith('/library-pdfs/'))
-            ? sanitizeUrl(trimmedPdf, proxyPdfUrl)
-            : (trimmedPdf.startsWith(window.location.origin + '/pdfs/') || trimmedPdf.startsWith(window.location.origin + '/library-pdfs/'))
-                ? sanitizeUrl(trimmedPdf.slice(window.location.origin.length), proxyPdfUrl)
-                : proxyPdfUrl;
-        const safePdfSrc = sanitizeUrl(buildPdfPreviewUrl(hasPdf), '');
-        if (safePdfSrc) {
-            readerIframe.src = safePdfSrc;
-            if (readerTitle) readerTitle.textContent = 'معاينة وقراءة ملف الـ PDF داخل الموقع';
-            readerSection.style.display = 'block';
-        } else {
-            readerSection.style.display = 'none';
-        }
-        fullscreenBtn.href = directPdfUrl;
-        fullscreenBtn.removeAttribute('target');
-        fullscreenBtn.removeAttribute('rel');
-        fullscreenBtn.onclick = () => recordReadHistory(item.id, item.title);
-        recordReadHistory(item.id, item.title);
     } else {
         interactiveBtn.style.display = 'none';
         readerSection.style.display = 'none';
     }
 
     if (hasPdf && sanitizeUrl(pdfDownloadUrl, '')) {
-        const trimmedPdf = String(hasPdf).trim();
-        const proxyPdfUrl = `/api/proxy-pdf/${encodeURIComponent(item.id)}`;
-        const directPdfUrl = (trimmedPdf.startsWith('/pdfs/') || trimmedPdf.startsWith('/library-pdfs/'))
-            ? sanitizeUrl(trimmedPdf, proxyPdfUrl)
-            : (trimmedPdf.startsWith(window.location.origin + '/pdfs/') || trimmedPdf.startsWith(window.location.origin + '/library-pdfs/'))
-                ? sanitizeUrl(trimmedPdf.slice(window.location.origin.length), proxyPdfUrl)
-                : proxyPdfUrl;
         pdfBtn.href = sanitizeUrl(pdfDownloadUrl, '#');
         pdfBtn.setAttribute('download', '');
         pdfBtn.removeAttribute('target');
@@ -353,16 +323,8 @@ function renderItem(item) {
             }
         };
         pdfBtn.style.display = 'inline-flex';
-        if (openPdfWindowBtn) {
-            openPdfWindowBtn.href = directPdfUrl;
-            openPdfWindowBtn.removeAttribute('target');
-            openPdfWindowBtn.removeAttribute('rel');
-            openPdfWindowBtn.onclick = () => recordReadHistory(item.id, item.title);
-            openPdfWindowBtn.style.display = 'inline-flex';
-        }
     } else {
         pdfBtn.style.display = 'none';
-        if (openPdfWindowBtn) openPdfWindowBtn.style.display = 'none';
     }
 
     // زر المفضلة
@@ -1325,16 +1287,6 @@ function createRelatedItemCard(item) {
     const hasPdf = rawPdf || (isHtmlPdf ? rawHtml : null);
 
     const openHtmlTarget = hasHtml ? sanitizeUrl(getMaterialFileUrl(hasHtml, 'html', true), `item.html?id=${encodeURIComponent(item.id)}`) : `item.html?id=${encodeURIComponent(item.id)}`;
-    let openPdfTarget = null;
-    if (hasPdf) {
-        const trimmedPdf = String(hasPdf).trim();
-        const proxyPdfUrl = `/api/proxy-pdf/${encodeURIComponent(item.id)}`;
-        openPdfTarget = (trimmedPdf.startsWith('/pdfs/') || trimmedPdf.startsWith('/library-pdfs/'))
-            ? sanitizeUrl(trimmedPdf, proxyPdfUrl)
-            : (trimmedPdf.startsWith(window.location.origin + '/pdfs/') || trimmedPdf.startsWith(window.location.origin + '/library-pdfs/'))
-                ? sanitizeUrl(trimmedPdf.slice(window.location.origin.length), proxyPdfUrl)
-                : proxyPdfUrl;
-    }
     const isSaved = isItemSaved(item.id);
     const safeTitleAttr = escapeHtml(item.title || '').replace(/'/g, '&#39;');
     const safeIdAttr = escapeHtml(String(item.id || '')).replace(/'/g, '&#39;');
@@ -1369,11 +1321,6 @@ function createRelatedItemCard(item) {
                     ${getUiSvgIcon('book')} صفحة المادة
                 </a>
             `}
-            ${hasPdf ? `
-                <a href="${escapeHtml(openPdfTarget)}" class="btn-item btn-item-pdf" onclick="event.stopPropagation(); recordReadHistory('${safeIdAttr}', '${safeTitleAttr}')">
-                    ${getUiSvgIcon('pdf')} PDF
-                </a>
-            ` : ''}
         </div>
         <div class="item-card-footer-actions">
             <button type="button" class="btn-fav-toggle" onclick="event.stopPropagation(); toggleSaveItem('${safeIdAttr}', '${safeTitleAttr}', this)">

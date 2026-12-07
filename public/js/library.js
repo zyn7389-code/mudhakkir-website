@@ -144,16 +144,6 @@ function createLibraryCard(item) {
     const hasPdf = rawPdf || (isHtmlPdf ? rawHtml : null);
 
     const openHtmlTarget = hasHtml ? sanitizeUrl(getMaterialFileUrl(hasHtml, 'html', true), `item.html?id=${encodeURIComponent(item.id)}`) : `item.html?id=${encodeURIComponent(item.id)}`;
-    let openPdfTarget = null;
-    if (hasPdf) {
-        const trimmedPdf = String(hasPdf).trim();
-        const proxyPdfUrl = `/api/proxy-pdf/${encodeURIComponent(item.id)}`;
-        openPdfTarget = (trimmedPdf.startsWith('/pdfs/') || trimmedPdf.startsWith('/library-pdfs/'))
-            ? sanitizeUrl(trimmedPdf, proxyPdfUrl)
-            : (trimmedPdf.startsWith(window.location.origin + '/pdfs/') || trimmedPdf.startsWith(window.location.origin + '/library-pdfs/'))
-                ? sanitizeUrl(trimmedPdf.slice(window.location.origin.length), proxyPdfUrl)
-                : proxyPdfUrl;
-    }
     const isSaved = isItemSaved(item.id);
 
     card.innerHTML = `
@@ -186,11 +176,6 @@ function createLibraryCard(item) {
                     ${getUiSvgIcon('book')} صفحة المادة
                 </a>
             `}
-            ${hasPdf ? `
-                <a href="${escapeHtml(openPdfTarget)}" class="btn-item btn-item-pdf">
-                    ${getUiSvgIcon('pdf')} PDF
-                </a>
-            ` : ''}
         </div>
         <div class="item-card-footer-actions">
             <button type="button" class="btn-fav-toggle">
@@ -214,13 +199,6 @@ function createLibraryCard(item) {
         if (interactiveLink) {
             interactiveLink.addEventListener('click', () => recordReadHistory(item.id, item.title));
         }
-    }
-    const pdfLink = card.querySelector('.btn-item-pdf');
-    if (pdfLink) {
-        pdfLink.addEventListener('click', (e) => {
-            e.stopPropagation();
-            recordReadHistory(item.id, item.title);
-        });
     }
     const favBtn = card.querySelector('.btn-fav-toggle');
     if (favBtn) {
