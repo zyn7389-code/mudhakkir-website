@@ -2316,8 +2316,13 @@ const uploadMiddleware = (req, res, next) => {
  * معلومات الإعدادات والتخزين
  */
 app.get('/api/config', (req, res) => {
+  const githubConfig = readGitHubConfig();
+  const githubSyncConfigured = Boolean(githubConfig.token && githubConfig.owner && githubConfig.repo);
+
   res.json({
-    storageProvider: 'google-drive',
+    metadataProvider: githubSyncConfigured ? 'github-sync' : 'local-or-ephemeral',
+    mediaProvider: 'google-drive-links',
+    githubSyncConfigured,
     version: '1.0.0',
     adminConfigured: Boolean(ADMIN_PASSWORD),
   });
@@ -2331,7 +2336,6 @@ app.get('/api/health', (req, res) => {
   res.json({
     status: 'ok',
     app: 'mudhakkir',
-    storageMode: 'google-drive',
     uptimeSeconds: Math.floor(process.uptime()),
     timestamp: new Date().toISOString(),
   });
