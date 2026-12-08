@@ -52,7 +52,7 @@ jobs:
             "https://mudhakkir-website-o58u.vercel.app/api/automated-backup" \
             --output "$plain"
 
-          printf '%s\\n' "$BACKUP_ENCRYPTION_PASSPHRASE" | \
+          printf '%s\n' "$BACKUP_ENCRYPTION_PASSPHRASE" | \
             gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 \
               --symmetric --cipher-algo AES256 --output "$encrypted" "$plain"
           rm -f "$plain"
