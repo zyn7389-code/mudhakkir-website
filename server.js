@@ -5,6 +5,7 @@ const path = require('path');
 const fs = require('fs');
 const https = require('https');
 const crypto = require('crypto');
+const zlib = require('zlib');
 
 // ──────────────────────────────────────────────
 // قراءة متغيرات البيئة من ملف .env إن وجد
@@ -2346,36 +2347,30 @@ app.get('/api/health', (req, res) => {
 
 /**
  * GET /api/admin/backup
- * تصدير نسخة احتياطية شاملة ومحمية للمدير بصيغة JSON منسّق
+ * تنزيل حزمة بيانات الموقع بصيغة ZIP، محمية بصلاحية المدير.
  */
 app.get('/api/admin/backup', requireAdmin, async (req, res) => {
   try {
     let files = readFilesData();
     const ghCreds = extractGitHubCreds(req);
 
-    // جلب أحدث نسخة من data/files.json من GitHub إن توفرت بيانات الربط
+    // جلب أحدث قائمة مواد من GitHub عند توفر الربط.
     if (ghCreds.token && ghCreds.owner && ghCreds.repo) {
       try {
         const branchQuery = ghCreds.branch ? `?ref=${encodeURIComponent(ghCreds.branch)}` : '';
         const ghRes = await fetch(
           `https://api.github.com/repos/${encodeURIComponent(ghCreds.owner)}/${encodeURIComponent(ghCreds.repo)}/contents/data/files.json${branchQuery}`,
-          {
-            method: 'GET',
-            headers: {
-              'User-Agent': 'Mudhakkir-Website-Backup',
-              'Authorization': `Bearer ${ghCreds.token}`,
-              'Accept': 'application/vnd.github+json',
-            },
-          }
+          { method: 'GET', headers: {
+            'User-Agent': 'Mudhakkir-Website-Backup',
+            'Authorization': `Bearer ${ghCreds.token}`,
+            'Accept': 'application/vnd.github+json'
+          }}
         );
         if (ghRes.ok) {
           const ghData = await ghRes.json().catch(() => null);
           if (ghData && ghData.content) {
-            const decoded = Buffer.from(ghData.content, 'base64').toString('utf-8');
-            const parsed = JSON.parse(decoded);
-            if (Array.isArray(parsed)) {
-              files = parsed;
-            }
+            const parsed = JSON.parse(Buffer.from(ghData.content, 'base64').toString('utf-8'));
+            if (Array.isArray(parsed)) files = parsed;
           }
         }
       } catch (e) {
@@ -2383,59 +2378,104 @@ app.get('/api/admin/backup', requireAdmin, async (req, res) => {
       }
     }
 
-    const stats = await readStatsDataAsync();
-    const adminConfig = readAdminConfig();
-    const comments = await readCommentsDataAsync();
-    const ghCfg = readGitHubConfig();
-
-    const categoriesMap = {};
-    const speakersMap = {};
-    files.forEach((f) => {
-      const cat = (f.category || 'عام').trim();
-      categoriesMap[cat] = (categoriesMap[cat] || 0) + 1;
-      const spk = (f.speaker || '').trim();
-      if (spk) {
-        if (!speakersMap[spk]) {
-          speakersMap[spk] = {
-            name: spk,
-            itemsCount: 0,
-            speakerImage: f.speakerPhoto || f.speakerImage || '',
-            speakerBio: f.speakerBio || '',
-          };
-        }
-        speakersMap[spk].itemsCount += 1;
-      }
-    });
-
-    const today = new Date().toISOString().slice(0, 10);
-    const backupPayload = {
+    const [stats, comments, posts, votes, likes, itemSaves] = await Promise.all([
+      readStatsDataAsync(),
+      readCommentsDataAsync(),
+      readPostsDataAsync(),
+      readPostVotesDataAsync(),
+      readPostLikesDataAsync(),
+      readItemSavesDataAsync()
+    ]);
+    const exportedAt = new Date().toISOString();
+    const backupData = {
       app: 'mudhakkir',
-      exportedAt: new Date().toISOString(),
-      totalMaterials: files.length,
-      categories: Object.keys(categoriesMap).map((name) => ({ name, count: categoriesMap[name] })),
-      speakers: Object.values(speakersMap),
+      formatVersion: 2,
+      exportedAt,
       materials: files,
       analytics: stats,
-      settings: {
-        adminConfig,
-        github: {
-          configured: Boolean(ghCfg.owner && ghCfg.repo && ghCfg.token),
-          source: ghCfg.source || 'file',
-          owner: ghCfg.owner || '',
-          repo: ghCfg.repo || '',
-          branch: ghCfg.branch || 'main',
-        },
-      },
       comments,
+      updates: { posts, votes, likes },
+      itemSaves,
+      storage: {
+        metadataSource: ghCreds.owner && ghCreds.repo ? 'github' : 'application',
+        repository: ghCreds.owner && ghCreds.repo ? ghCreds.owner + '/' + ghCreds.repo : null,
+        branch: ghCreds.branch || 'main',
+        mediaNote: 'الملفات المشار إليها بروابط خارجية (مثل Google Drive) لا تُضمَّن داخل هذه الحزمة.'
+      }
     };
 
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.setHeader('Content-Disposition', `attachment; filename="mudhakkir-backup-${today}.json"`);
+    const crc32 = (buffer) => {
+      let crc = 0xffffffff;
+      for (const byte of buffer) {
+        crc ^= byte;
+        for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
+      }
+      return (crc ^ 0xffffffff) >>> 0;
+    };
+    const makeZip = (entries) => {
+      const localParts = [];
+      const centralParts = [];
+      let offset = 0;
+      const now = new Date();
+      const dosTime = (now.getHours() << 11) | (now.getMinutes() << 5) | Math.floor(now.getSeconds() / 2);
+      const dosDate = ((Math.max(1980, now.getFullYear()) - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
+      for (const entry of entries) {
+        const name = Buffer.from(entry.name, 'utf8');
+        const raw = Buffer.from(entry.content, 'utf8');
+        const compressed = zlib.deflateRawSync(raw);
+        const crc = crc32(raw);
+        const local = Buffer.alloc(30);
+        local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4);
+        local.writeUInt16LE(0x0800, 6); local.writeUInt16LE(8, 8);
+        local.writeUInt16LE(dosTime, 10); local.writeUInt16LE(dosDate, 12);
+        local.writeUInt32LE(crc, 14); local.writeUInt32LE(compressed.length, 18);
+        local.writeUInt32LE(raw.length, 22); local.writeUInt16LE(name.length, 26);
+        local.writeUInt16LE(0, 28);
+        localParts.push(local, name, compressed);
+        const central = Buffer.alloc(46);
+        central.writeUInt32LE(0x02014b50, 0); central.writeUInt16LE(20, 4);
+        central.writeUInt16LE(20, 6); central.writeUInt16LE(0x0800, 8);
+        central.writeUInt16LE(8, 10); central.writeUInt16LE(dosTime, 12);
+        central.writeUInt16LE(dosDate, 14); central.writeUInt32LE(crc, 16);
+        central.writeUInt32LE(compressed.length, 20); central.writeUInt32LE(raw.length, 24);
+        central.writeUInt16LE(name.length, 28); central.writeUInt16LE(0, 30);
+        central.writeUInt16LE(0, 32); central.writeUInt16LE(0, 34);
+        central.writeUInt16LE(0, 36); central.writeUInt32LE(0, 38);
+        central.writeUInt32LE(offset, 42);
+        centralParts.push(central, name);
+        offset += local.length + name.length + compressed.length;
+      }
+      const centralSize = centralParts.reduce((sum, part) => sum + part.length, 0);
+      const end = Buffer.alloc(22);
+      end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(0, 4); end.writeUInt16LE(0, 6);
+      end.writeUInt16LE(entries.length, 8); end.writeUInt16LE(entries.length, 10);
+      end.writeUInt32LE(centralSize, 12); end.writeUInt32LE(offset, 16); end.writeUInt16LE(0, 20);
+      return Buffer.concat([...localParts, ...centralParts, end]);
+    };
+
+    const date = exportedAt.slice(0, 10);
+    const readme = [
+      'نسخة بيانات موقع مُذَكِّر',
+      'تاريخ الإنشاء: ' + exportedAt,
+      '',
+      'تحتوي data.json على المواد والإحصاءات والتعليقات والمستجدات والتفاعلات وبيانات الحفظ.',
+      'هذه الحزمة تحفظ بيانات التطبيق ولا تحتوي على برمجيات الموقع أو ملفات الوسائط الخارجية.',
+      'ملفات PDF والصور المشار إليها بروابط Google Drive تبقى في Google Drive.',
+      'كود الموقع محفوظ في مستودع GitHub الموضح داخل data.json.',
+      'احتفظ بهذا الملف في مكان خاص وآمن؛ قد تتضمن بيانات الإحصاءات معرفات مستخدمين.',
+      ''
+    ].join('\n');
+    const archive = makeZip([
+      { name: 'README-ar.txt', content: readme },
+      { name: 'data.json', content: JSON.stringify(backupData, null, 2) }
+    ]);
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename="mudhakkir-data-backup-${date}.zip"`);
     res.setHeader('Cache-Control', 'no-store');
-    res.send(JSON.stringify(backupPayload, null, 2));
+    return res.send(archive);
   } catch (err) {
     console.error('Admin backup error:', err);
-    res.status(500).json({ error: err.message || 'تعذر إنشاء النسخة الاحتياطية' });
+    return res.status(500).json({ error: 'تعذر إنشاء حزمة بيانات الموقع' });
   }
 });
 
