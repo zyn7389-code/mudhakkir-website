@@ -2345,142 +2345,364 @@ app.get('/api/health', (req, res) => {
   });
 });
 
-/**
- * GET /api/admin/backup
- * تنزيل حزمة بيانات الموقع بصيغة ZIP، محمية بصلاحية المدير.
- */
+
+const DRIVE_BACKUP_TOKEN_KEY = 'mudhakkir:drive_backup:refresh_token';
+const DRIVE_BACKUP_FOLDER_KEY = 'mudhakkir:drive_backup:folder_id';
+const DRIVE_BACKUP_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+
+function getDriveRedirectUri(req) {
+  return (process.env.GOOGLE_DRIVE_REDIRECT_URI || `${getRequestBaseUrl(req)}/api/admin/drive/callback`).trim();
+}
+
+function signDriveOAuthState(payload) {
+  return crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('hex');
+}
+
+function encryptDriveRefreshToken(refreshToken) {
+  if (!process.env.SESSION_SECRET) throw new Error('SESSION_SECRET غير مهيأ لحماية رمز Google Drive');
+  const key = crypto.createHash('sha256').update(SESSION_SECRET).digest();
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const encrypted = Buffer.concat([cipher.update(refreshToken, 'utf8'), cipher.final()]);
+  return JSON.stringify({ iv: iv.toString('base64'), tag: cipher.getAuthTag().toString('base64'), data: encrypted.toString('base64') });
+}
+
+function decryptDriveRefreshToken(value) {
+  if (!process.env.SESSION_SECRET) throw new Error('SESSION_SECRET غير مهيأ لحماية رمز Google Drive');
+  const envelope = JSON.parse(value || '{}');
+  const key = crypto.createHash('sha256').update(SESSION_SECRET).digest();
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(envelope.iv, 'base64'));
+  decipher.setAuthTag(Buffer.from(envelope.tag, 'base64'));
+  return Buffer.concat([decipher.update(Buffer.from(envelope.data, 'base64')), decipher.final()]).toString('utf8');
+}
+
+async function readBackupRedisValue(key) {
+  if (!hasRedisConfig()) throw new Error('ربط Upstash غير متاح لحفظ تفويض Google Drive');
+  const response = await fetch(REDIS_REST_URL, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${REDIS_REST_TOKEN}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(['GET', key])
+  });
+  if (!response.ok) throw new Error('تعذر قراءة إعداد النسخ من قاعدة البيانات');
+  const payload = await response.json();
+  return payload && typeof payload.result === 'string' ? payload.result : '';
+}
+
+async function writeBackupRedisValue(key, value) {
+  if (!hasRedisConfig()) throw new Error('ربط Upstash غير متاح لحفظ تفويض Google Drive');
+  const response = await fetch(REDIS_REST_URL, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${REDIS_REST_TOKEN}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(['SET', key, value])
+  });
+  if (!response.ok) throw new Error('تعذر حفظ إعداد النسخ في قاعدة البيانات');
+}
+
+async function createDataBackupArchive(req) {
+  let files = readFilesData();
+  const ghCreds = extractGitHubCreds(req);
+  if (ghCreds.token && ghCreds.owner && ghCreds.repo) {
+    try {
+      const branchQuery = ghCreds.branch ? `?ref=${encodeURIComponent(ghCreds.branch)}` : '';
+      const ghRes = await fetch(
+        `https://api.github.com/repos/${encodeURIComponent(ghCreds.owner)}/${encodeURIComponent(ghCreds.repo)}/contents/data/files.json${branchQuery}`,
+        { method: 'GET', headers: {
+          'User-Agent': 'Mudhakkir-Website-Backup',
+          'Authorization': `Bearer ${ghCreds.token}`,
+          'Accept': 'application/vnd.github+json'
+        }}
+      );
+      if (ghRes.ok) {
+        const ghData = await ghRes.json().catch(() => null);
+        if (ghData && ghData.content) {
+          const parsed = JSON.parse(Buffer.from(ghData.content, 'base64').toString('utf-8'));
+          if (Array.isArray(parsed)) files = parsed;
+        }
+      }
+    } catch (e) {
+      console.warn('Backup GitHub fetch fallback:', e.message);
+    }
+  }
+
+  const [stats, comments, posts, votes, likes, itemSaves] = await Promise.all([
+    readStatsDataAsync(), readCommentsDataAsync(), readPostsDataAsync(),
+    readPostVotesDataAsync(), readPostLikesDataAsync(), readItemSavesDataAsync()
+  ]);
+  const exportedAt = new Date().toISOString();
+  const branch = ghCreds.branch || 'main';
+  const repositoryArchiveUrl = ghCreds.owner && ghCreds.repo
+    ? `https://github.com/${encodeURIComponent(ghCreds.owner)}/${encodeURIComponent(ghCreds.repo)}/archive/refs/heads/${encodeURIComponent(branch)}.zip`
+    : null;
+  const backupData = {
+    app: 'mudhakkir', formatVersion: 2, exportedAt,
+    materials: files, analytics: stats, comments,
+    updates: { posts, votes, likes }, itemSaves,
+    storage: {
+      metadataSource: ghCreds.owner && ghCreds.repo ? 'github' : 'application',
+      repository: ghCreds.owner && ghCreds.repo ? ghCreds.owner + '/' + ghCreds.repo : null,
+      branch, repositoryArchiveUrl,
+      mediaNote: 'الملفات المشار إليها بروابط خارجية (مثل Google Drive) لا تُضمَّن داخل هذه الحزمة.'
+    }
+  };
+  const crc32 = (buffer) => {
+    let crc = 0xffffffff;
+    for (const byte of buffer) {
+      crc ^= byte;
+      for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
+    }
+    return (crc ^ 0xffffffff) >>> 0;
+  };
+  const makeZip = (entries) => {
+    const localParts = [], centralParts = [];
+    let offset = 0;
+    const now = new Date();
+    const dosTime = (now.getHours() << 11) | (now.getMinutes() << 5) | Math.floor(now.getSeconds() / 2);
+    const dosDate = ((Math.max(1980, now.getFullYear()) - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
+    for (const entry of entries) {
+      const name = Buffer.from(entry.name, 'utf8');
+      const raw = Buffer.from(entry.content, 'utf8');
+      const compressed = zlib.deflateRawSync(raw);
+      const crc = crc32(raw);
+      const local = Buffer.alloc(30);
+      local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4);
+      local.writeUInt16LE(0x0800, 6); local.writeUInt16LE(8, 8);
+      local.writeUInt16LE(dosTime, 10); local.writeUInt16LE(dosDate, 12);
+      local.writeUInt32LE(crc, 14); local.writeUInt32LE(compressed.length, 18);
+      local.writeUInt32LE(raw.length, 22); local.writeUInt16LE(name.length, 26);
+      local.writeUInt16LE(0, 28);
+      localParts.push(local, name, compressed);
+      const central = Buffer.alloc(46);
+      central.writeUInt32LE(0x02014b50, 0); central.writeUInt16LE(20, 4);
+      central.writeUInt16LE(20, 6); central.writeUInt16LE(0x0800, 8);
+      central.writeUInt16LE(8, 10); central.writeUInt16LE(dosTime, 12);
+      central.writeUInt16LE(dosDate, 14); central.writeUInt32LE(crc, 16);
+      central.writeUInt32LE(compressed.length, 20); central.writeUInt32LE(raw.length, 24);
+      central.writeUInt16LE(name.length, 28); central.writeUInt16LE(0, 30);
+      central.writeUInt16LE(0, 32); central.writeUInt16LE(0, 34);
+      central.writeUInt16LE(0, 36); central.writeUInt32LE(0, 38);
+      central.writeUInt32LE(offset, 42);
+      centralParts.push(central, name);
+      offset += local.length + name.length + compressed.length;
+    }
+    const centralSize = centralParts.reduce((sum, part) => sum + part.length, 0);
+    const end = Buffer.alloc(22);
+    end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(0, 4); end.writeUInt16LE(0, 6);
+    end.writeUInt16LE(entries.length, 8); end.writeUInt16LE(entries.length, 10);
+    end.writeUInt32LE(centralSize, 12); end.writeUInt32LE(offset, 16); end.writeUInt16LE(0, 20);
+    return Buffer.concat([...localParts, ...centralParts, end]);
+  };
+  const date = exportedAt.slice(0, 10);
+  const readme = [
+    'نسخة بيانات موقع مُذَكِّر',
+    'تاريخ الإنشاء: ' + exportedAt,
+    '',
+    'تحتوي data.json على المواد والإحصاءات والتعليقات والمستجدات والتفاعلات وبيانات الحفظ.',
+    'أرشيف كود الموقع وملفاته في GitHub: ' + (repositoryArchiveUrl || 'غير متاح لأن ربط GitHub غير مضبوط'),
+    'ملفات PDF والصور الموجودة في مستودع GitHub تدخل ضمن أرشيفه؛ أما الملفات المرتبطة من Google Drive فلا تُنسخ هنا.',
+    'نسخة Upstash بصيغة RDB تُنزّل منفصلة من لوحة Upstash.',
+    'إعدادات Vercel السرية لا تُرفق لحمايتها. عند إعادة تشغيل الموقع ستحتاج إلى إعادة ضبطها في Vercel.',
+    'هذه الحزمة لا تدمج كل الخدمات والملفات الخارجية في ملف واحد.',
+    'احتفظ بهذا الملف ونسخة RDB في مكان خاص وآمن؛ قد تتضمن بيانات الإحصاءات معرفات مستخدمين.',
+    ''
+  ].join('\n');
+  const archive = makeZip([
+    { name: 'README-ar.txt', content: readme },
+    { name: 'data.json', content: JSON.stringify(backupData, null, 2) }
+  ]);
+  return { archive, date, filename: `mudhakkir-data-backup-${date}.zip` };
+}
+
+async function getDriveAccessToken() {
+  const clientId = (process.env.GOOGLE_DRIVE_CLIENT_ID || '').trim();
+  const clientSecret = (process.env.GOOGLE_DRIVE_CLIENT_SECRET || '').trim();
+  if (!clientId || !clientSecret) throw new Error('يلزم إعداد بيانات Google Drive في إعدادات الموقع');
+  const encrypted = await readBackupRedisValue(DRIVE_BACKUP_TOKEN_KEY);
+  if (!encrypted) throw new Error('لم يتم ربط Google Drive بعد');
+  const refreshToken = decryptDriveRefreshToken(encrypted);
+  const body = new URLSearchParams({
+    client_id: clientId, client_secret: clientSecret,
+    refresh_token: refreshToken, grant_type: 'refresh_token'
+  });
+  const response = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok || !payload.access_token) throw new Error('تعذر تجديد إذن Google Drive؛ أعد ربط الحساب من لوحة التحكم');
+  return payload.access_token;
+}
+
+async function ensureDriveBackupFolder(accessToken) {
+  let folderId = await readBackupRedisValue(DRIVE_BACKUP_FOLDER_KEY);
+  if (folderId) {
+    const check = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(folderId)}?fields=id,trashed`, {
+      headers: { Authorization: `Bearer ${accessToken}` }
+    });
+    if (check.ok) {
+      const folder = await check.json().catch(() => ({}));
+      if (folder.id && !folder.trashed) return folder.id;
+    }
+  }
+  const create = await fetch('https://www.googleapis.com/drive/v3/files?fields=id', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'نسخ احتياطية لموقع مُذَكِّر', mimeType: 'application/vnd.google-apps.folder' })
+  });
+  const payload = await create.json().catch(() => ({}));
+  if (!create.ok || !payload.id) throw new Error('تعذر إنشاء مجلد النسخ الاحتياطية في Google Drive');
+  await writeBackupRedisValue(DRIVE_BACKUP_FOLDER_KEY, payload.id);
+  return payload.id;
+}
+
+async function uploadBackupToDrive(archive, filename) {
+  const accessToken = await getDriveAccessToken();
+  const folderId = await ensureDriveBackupFolder(accessToken);
+  const init = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name,createdTime', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json; charset=UTF-8',
+      'X-Upload-Content-Type': 'application/zip',
+      'X-Upload-Content-Length': String(archive.length)
+    },
+    body: JSON.stringify({ name: filename, mimeType: 'application/zip', parents: [folderId] })
+  });
+  const uploadUrl = init.headers.get('location');
+  if (!init.ok || !uploadUrl) throw new Error('تعذر بدء رفع النسخة الاحتياطية إلى Google Drive');
+  const uploaded = await fetch(uploadUrl, {
+    method: 'PUT', headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/zip' }, body: archive
+  });
+  const uploadResult = await uploaded.json().catch(() => ({}));
+  if (!uploaded.ok || !uploadResult.id) throw new Error('فشل رفع النسخة الاحتياطية إلى Google Drive');
+  return { fileId: uploadResult.id, name: uploadResult.name || filename, folderId, accessToken };
+}
+
+async function pruneDriveBackups(accessToken, folderId, retentionDays = 30) {
+  const query = encodeURIComponent(`'${folderId}' in parents and trashed = false`);
+  const response = await fetch(`https://www.googleapis.com/drive/v3/files?q=${query}&pageSize=1000&fields=files(id,name,createdTime)`, {
+    headers: { Authorization: `Bearer ${accessToken}` }
+  });
+  if (!response.ok) return;
+  const payload = await response.json().catch(() => ({}));
+  const cutoff = Date.now() - retentionDays * 24 * 60 * 60 * 1000;
+  const oldBackups = (payload.files || []).filter((file) =>
+    /^mudhakkir-data-backup-\d{4}-\d{2}-\d{2}\.zip$/.test(file.name || '') &&
+    new Date(file.createdTime).getTime() < cutoff
+  );
+  await Promise.all(oldBackups.map((file) => fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(file.id)}`, {
+    method: 'DELETE', headers: { Authorization: `Bearer ${accessToken}` }
+  })));
+}
+
+app.get('/api/admin/drive/status', requireAdmin, async (req, res) => {
+  try {
+    const connected = Boolean(await readBackupRedisValue(DRIVE_BACKUP_TOKEN_KEY));
+    res.json({
+      connected,
+      ready: connected && Boolean(process.env.GOOGLE_DRIVE_CLIENT_ID && process.env.GOOGLE_DRIVE_CLIENT_SECRET && process.env.CRON_SECRET),
+      retentionDays: 30
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'تعذر قراءة حالة النسخ إلى Google Drive' });
+  }
+});
+
+app.get('/api/admin/drive/connect', requireAdmin, (req, res) => {
+  const clientId = (process.env.GOOGLE_DRIVE_CLIENT_ID || '').trim();
+  const clientSecret = (process.env.GOOGLE_DRIVE_CLIENT_SECRET || '').trim();
+  if (!clientId || !clientSecret) {
+    return res.status(503).json({ error: 'يلزم إعداد Google Drive OAuth في Vercel أولاً' });
+  }
+  const issuedAt = Date.now();
+  const nonce = crypto.randomBytes(24).toString('hex');
+  const payload = `${issuedAt}.${nonce}`;
+  const state = `${payload}.${signDriveOAuthState(payload)}`;
+  const query = new URLSearchParams({
+    client_id: clientId,
+    redirect_uri: getDriveRedirectUri(req),
+    response_type: 'code',
+    scope: DRIVE_BACKUP_SCOPE,
+    access_type: 'offline',
+    prompt: 'consent',
+    include_granted_scopes: 'true',
+    state
+  });
+  res.json({ authorizationUrl: `https://accounts.google.com/o/oauth2/v2/auth?${query.toString()}` });
+});
+
+app.get('/api/admin/drive/callback', async (req, res) => {
+  try {
+    const state = typeof req.query.state === 'string' ? req.query.state : '';
+    const [issuedAt, nonce, signature] = state.split('.');
+    const payload = `${issuedAt}.${nonce}`;
+    const expected = signDriveOAuthState(payload);
+    const validSignature = /^[a-f0-9]{64}$/.test(signature || '') &&
+      crypto.timingSafeEqual(Buffer.from(signature, 'hex'), Buffer.from(expected, 'hex'));
+    if (!/^\d+$/.test(issuedAt || '') || !/^[a-f0-9]{48}$/.test(nonce || '') ||
+      !validSignature || Date.now() - Number(issuedAt) > 10 * 60 * 1000 ||
+      Number(issuedAt) > Date.now() + 60 * 1000) {
+      return res.status(400).send('تعذر التحقق من طلب ربط Google Drive. ابدأ الربط من لوحة التحكم مرة أخرى.');
+    }
+    if (req.query.error) return res.status(400).send('لم يكتمل ربط Google Drive. يمكنك العودة إلى لوحة التحكم والمحاولة مجدداً.');
+    const code = typeof req.query.code === 'string' ? req.query.code : '';
+    if (!code) return res.status(400).send('لم يصل رمز التفويض من Google.');
+    const params = new URLSearchParams({
+      code,
+      client_id: (process.env.GOOGLE_DRIVE_CLIENT_ID || '').trim(),
+      client_secret: (process.env.GOOGLE_DRIVE_CLIENT_SECRET || '').trim(),
+      redirect_uri: getDriveRedirectUri(req),
+      grant_type: 'authorization_code'
+    });
+    const exchanged = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: params
+    });
+    const token = await exchanged.json().catch(() => ({}));
+    if (!exchanged.ok) throw new Error('تعذر إكمال تفويض Google Drive');
+    let refreshToken = token.refresh_token;
+    if (!refreshToken) {
+      const existing = await readBackupRedisValue(DRIVE_BACKUP_TOKEN_KEY);
+      if (existing) refreshToken = decryptDriveRefreshToken(existing);
+    }
+    if (!refreshToken) throw new Error('لم يرد رمز تفويض مستمر من Google. أعد الربط واختر الموافقة على الوصول.');
+    await writeBackupRedisValue(DRIVE_BACKUP_TOKEN_KEY, encryptDriveRefreshToken(refreshToken));
+    const accessToken = token.access_token;
+    if (accessToken) await ensureDriveBackupFolder(accessToken);
+    res.setHeader('Cache-Control', 'no-store');
+    res.redirect('/admin.html?driveBackup=connected');
+  } catch (err) {
+    console.error('Google Drive connection error:', err.message);
+    res.status(500).send('تعذر ربط Google Drive. تحقق من إعدادات Google OAuth ثم أعد المحاولة.');
+  }
+});
+
 app.get('/api/admin/backup', requireAdmin, async (req, res) => {
   try {
-    let files = readFilesData();
-    const ghCreds = extractGitHubCreds(req);
-
-    // جلب أحدث قائمة مواد من GitHub عند توفر الربط.
-    if (ghCreds.token && ghCreds.owner && ghCreds.repo) {
-      try {
-        const branchQuery = ghCreds.branch ? `?ref=${encodeURIComponent(ghCreds.branch)}` : '';
-        const ghRes = await fetch(
-          `https://api.github.com/repos/${encodeURIComponent(ghCreds.owner)}/${encodeURIComponent(ghCreds.repo)}/contents/data/files.json${branchQuery}`,
-          { method: 'GET', headers: {
-            'User-Agent': 'Mudhakkir-Website-Backup',
-            'Authorization': `Bearer ${ghCreds.token}`,
-            'Accept': 'application/vnd.github+json'
-          }}
-        );
-        if (ghRes.ok) {
-          const ghData = await ghRes.json().catch(() => null);
-          if (ghData && ghData.content) {
-            const parsed = JSON.parse(Buffer.from(ghData.content, 'base64').toString('utf-8'));
-            if (Array.isArray(parsed)) files = parsed;
-          }
-        }
-      } catch (e) {
-        console.warn('Backup GitHub fetch fallback:', e.message);
-      }
-    }
-
-    const [stats, comments, posts, votes, likes, itemSaves] = await Promise.all([
-      readStatsDataAsync(),
-      readCommentsDataAsync(),
-      readPostsDataAsync(),
-      readPostVotesDataAsync(),
-      readPostLikesDataAsync(),
-      readItemSavesDataAsync()
-    ]);
-    const exportedAt = new Date().toISOString();
-    const backupData = {
-      app: 'mudhakkir',
-      formatVersion: 2,
-      exportedAt,
-      materials: files,
-      analytics: stats,
-      comments,
-      updates: { posts, votes, likes },
-      itemSaves,
-      storage: {
-        metadataSource: ghCreds.owner && ghCreds.repo ? 'github' : 'application',
-        repository: ghCreds.owner && ghCreds.repo ? ghCreds.owner + '/' + ghCreds.repo : null,
-        branch: ghCreds.branch || 'main',
-        repositoryArchiveUrl: ghCreds.owner && ghCreds.repo
-          ? `https://github.com/${encodeURIComponent(ghCreds.owner)}/${encodeURIComponent(ghCreds.repo)}/archive/refs/heads/${encodeURIComponent(ghCreds.branch || 'main')}.zip`
-          : null,
-        mediaNote: 'الملفات المشار إليها بروابط خارجية (مثل Google Drive) لا تُضمَّن داخل هذه الحزمة.'
-      }
-    };
-
-    const crc32 = (buffer) => {
-      let crc = 0xffffffff;
-      for (const byte of buffer) {
-        crc ^= byte;
-        for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
-      }
-      return (crc ^ 0xffffffff) >>> 0;
-    };
-    const makeZip = (entries) => {
-      const localParts = [];
-      const centralParts = [];
-      let offset = 0;
-      const now = new Date();
-      const dosTime = (now.getHours() << 11) | (now.getMinutes() << 5) | Math.floor(now.getSeconds() / 2);
-      const dosDate = ((Math.max(1980, now.getFullYear()) - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
-      for (const entry of entries) {
-        const name = Buffer.from(entry.name, 'utf8');
-        const raw = Buffer.from(entry.content, 'utf8');
-        const compressed = zlib.deflateRawSync(raw);
-        const crc = crc32(raw);
-        const local = Buffer.alloc(30);
-        local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4);
-        local.writeUInt16LE(0x0800, 6); local.writeUInt16LE(8, 8);
-        local.writeUInt16LE(dosTime, 10); local.writeUInt16LE(dosDate, 12);
-        local.writeUInt32LE(crc, 14); local.writeUInt32LE(compressed.length, 18);
-        local.writeUInt32LE(raw.length, 22); local.writeUInt16LE(name.length, 26);
-        local.writeUInt16LE(0, 28);
-        localParts.push(local, name, compressed);
-        const central = Buffer.alloc(46);
-        central.writeUInt32LE(0x02014b50, 0); central.writeUInt16LE(20, 4);
-        central.writeUInt16LE(20, 6); central.writeUInt16LE(0x0800, 8);
-        central.writeUInt16LE(8, 10); central.writeUInt16LE(dosTime, 12);
-        central.writeUInt16LE(dosDate, 14); central.writeUInt32LE(crc, 16);
-        central.writeUInt32LE(compressed.length, 20); central.writeUInt32LE(raw.length, 24);
-        central.writeUInt16LE(name.length, 28); central.writeUInt16LE(0, 30);
-        central.writeUInt16LE(0, 32); central.writeUInt16LE(0, 34);
-        central.writeUInt16LE(0, 36); central.writeUInt32LE(0, 38);
-        central.writeUInt32LE(offset, 42);
-        centralParts.push(central, name);
-        offset += local.length + name.length + compressed.length;
-      }
-      const centralSize = centralParts.reduce((sum, part) => sum + part.length, 0);
-      const end = Buffer.alloc(22);
-      end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(0, 4); end.writeUInt16LE(0, 6);
-      end.writeUInt16LE(entries.length, 8); end.writeUInt16LE(entries.length, 10);
-      end.writeUInt32LE(centralSize, 12); end.writeUInt32LE(offset, 16); end.writeUInt16LE(0, 20);
-      return Buffer.concat([...localParts, ...centralParts, end]);
-    };
-
-    const date = exportedAt.slice(0, 10);
-    const readme = [
-      'نسخة بيانات موقع مُذَكِّر',
-      'تاريخ الإنشاء: ' + exportedAt,
-      '',
-      'تحتوي data.json على المواد والإحصاءات والتعليقات والمستجدات والتفاعلات وبيانات الحفظ.',
-      'أرشيف كود الموقع وملفاته في GitHub (انسخ الرابط وافتحه في المتصفح): ' + (backupData.storage.repositoryArchiveUrl || 'غير متاح لأن ربط GitHub غير مضبوط'),
-      'ملفات PDF والصور الموجودة في مستودع GitHub تدخل ضمن أرشيفه؛ أما الملفات المرتبطة من Google Drive فلا تُنسخ هنا.',
-      'نسخة Upstash بصيغة RDB تُنزّل منفصلة من لوحة Upstash، ولا تدخل في هذا الملف.',
-      'إعدادات Vercel السرية لا تُرفق لحمايتها. عند إعادة تشغيل الموقع ستحتاج لضبط المتغيرات: ADMIN_PASSWORD, SESSION_SECRET, GOOGLE_CLIENT_ID, GITHUB_TOKEN, GITHUB_OWNER, GITHUB_REPO, GITHUB_BRANCH, KV_REST_API_URL, KV_REST_API_TOKEN.',
-      'هذا ملف بيانات الموقع مع دليل الاستعادة، وليس صورة كاملة مدمجة لكل الخدمات.',
-      'احتفظ بهذا الملف ونسخة RDB في مكان خاص وآمن؛ قد تتضمن بيانات الإحصاءات معرفات مستخدمين.',
-      ''
-    ].join('\n');
-    const archive = makeZip([
-      { name: 'README-ar.txt', content: readme },
-      { name: 'data.json', content: JSON.stringify(backupData, null, 2) }
-    ]);
+    const backup = await createDataBackupArchive(req);
     res.setHeader('Content-Type', 'application/zip');
-    res.setHeader('Content-Disposition', `attachment; filename="mudhakkir-data-backup-${date}.zip"`);
+    res.setHeader('Content-Disposition', `attachment; filename="${backup.filename}"`);
     res.setHeader('Cache-Control', 'no-store');
-    return res.send(archive);
+    return res.send(backup.archive);
   } catch (err) {
     console.error('Admin backup error:', err);
     return res.status(500).json({ error: 'تعذر إنشاء حزمة بيانات الموقع' });
+  }
+});
+
+app.get('/api/cron/daily-backup', async (req, res) => {
+  const cronSecret = (process.env.CRON_SECRET || '').trim();
+  if (!cronSecret || req.headers.authorization !== `Bearer ${cronSecret}`) {
+    return res.status(401).json({ error: 'غير مصرح' });
+  }
+  try {
+    if (!process.env.GOOGLE_DRIVE_CLIENT_ID || !process.env.GOOGLE_DRIVE_CLIENT_SECRET) {
+      return res.status(503).json({ error: 'إعداد Google Drive غير مكتمل' });
+    }
+    const backup = await createDataBackupArchive(req);
+    const uploaded = await uploadBackupToDrive(backup.archive, backup.filename);
+    await pruneDriveBackups(uploaded.accessToken, uploaded.folderId, 30);
+    return res.json({ success: true, name: uploaded.name, retentionDays: 30 });
+  } catch (err) {
+    console.error('Scheduled backup error:', err.message);
+    return res.status(500).json({ error: 'فشل النسخ اليومي إلى Google Drive' });
   }
 });
 
