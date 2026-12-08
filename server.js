@@ -42,6 +42,7 @@ const SESSION_SECRET = (process.env.SESSION_SECRET || '').trim() || crypto.rando
 const IS_VERCEL = Boolean(process.env.VERCEL);
 const DATA_FILE = path.join(__dirname, 'data', 'files.json');
 const TMP_DATA_FILE = '/tmp/mudhakkir_files.json';
+const TMP_STATS_FILE = '/tmp/mudhakkir_stats.json';
 const STATS_FILE = path.join(__dirname, 'data', 'stats.json');
 const COMMENTS_FILE = path.join(__dirname, 'data', 'comments.json');
 const ADMIN_CONFIG_FILE = path.join(__dirname, 'data', 'admin_config.json');
@@ -794,11 +795,12 @@ function normalizeStats(parsed) {
 
 /** قراءة بيانات إحصائيات الزوار (من Upstash Redis أو الملف المحلي) */
 function readStatsData() {
+  const sourcePath = (IS_VERCEL && fs.existsSync(TMP_STATS_FILE)) ? TMP_STATS_FILE : STATS_FILE;
   try {
-    if (!fs.existsSync(STATS_FILE)) {
+    if (!fs.existsSync(sourcePath)) {
       return normalizeStats(null);
     }
-    const raw = fs.readFileSync(STATS_FILE, 'utf-8');
+    const raw = fs.readFileSync(sourcePath, 'utf-8');
     return normalizeStats(JSON.parse(raw));
   } catch (err) {
     console.error('Error reading local stats:', err);
@@ -806,10 +808,11 @@ function readStatsData() {
   }
 }
 
-/** حفظ بيانات إحصائيات الزوار محلياً */
+/** حفظ بيانات إحصائيات الزوار في /tmp على Vercel أو في الملف المحلي */
 function writeStatsData(stats) {
+  const targetPath = IS_VERCEL ? TMP_STATS_FILE : STATS_FILE;
   try {
-    fs.writeFileSync(STATS_FILE, JSON.stringify(stats, null, 2), 'utf-8');
+    fs.writeFileSync(targetPath, JSON.stringify(stats, null, 2), 'utf-8');
     return true;
   } catch (err) {
     console.warn('Local stats write error:', err.message);
