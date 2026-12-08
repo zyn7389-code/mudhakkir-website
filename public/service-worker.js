@@ -5,6 +5,8 @@
  */
 
 const CACHE_NAME = 'mudhakkir-pwa-v50';
+const INTERACTIVE_HTML_REVALIDATE_MS = 24 * 60 * 60 * 1000;
+const INTERACTIVE_CACHE_TIME_HEADER = 'X-Mudhakkir-Cached-At';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -97,25 +99,57 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(event.request.url);
 
-  // Cache-First with background revalidation للمحاضرات التفاعلية (/api/render-html/ والملفات المحلية)
   const lowerPath = url.pathname.toLowerCase();
-  if (isRenderHtmlRequest(lowerPath) || isLocalInteractiveHtmlRequest(lowerPath)) {
+
+  // ملفات HTML المحلية ذات أسماء UUID لا تتغير؛ احتفظ بها في كاش المتصفح بعد أول تنزيل.
+  if (isLocalInteractiveHtmlRequest(lowerPath)) {
     event.respondWith(
-      caches.open(CACHE_NAME).then((cache) =>
-        cache.match(event.request).then((cached) => {
-          const networkPromise = fetch(event.request).then((res) => {
-            if (res && res.ok) {
-              cache.put(event.request, res.clone());
-            }
-            return res;
-          }).catch(() => cached);
-          if (cached) {
-            event.waitUntil(networkPromise);
-            return cached;
+      caches.open(CACHE_NAME).then(async (cache) => {
+        const cached = await cache.match(event.request);
+        if (cached) return cached;
+        const response = await fetch(event.request);
+        if (response && response.ok) {
+          try { await cache.put(event.request, response.clone()); } catch {}
+        }
+        return response;
+      }).catch(() => Response.error())
+    );
+    return;
+  }
+
+  // ملفات Google Drive قد تتغير؛ أعد التحقق مرة كل 24 ساعة، لا في كل زيارة.
+  if (isRenderHtmlRequest(lowerPath)) {
+    event.respondWith(
+      caches.open(CACHE_NAME).then(async (cache) => {
+        const cached = await cache.match(event.request);
+        const cachedAt = Number(cached && cached.headers.get(INTERACTIVE_CACHE_TIME_HEADER));
+        if (
+          cached &&
+          Number.isFinite(cachedAt) &&
+          cachedAt > 0 &&
+          Date.now() - cachedAt < INTERACTIVE_HTML_REVALIDATE_MS
+        ) {
+          return cached;
+        }
+
+        try {
+          const response = await fetch(event.request);
+          if (response && response.ok) {
+            const headers = new Headers(response.headers);
+            headers.set(INTERACTIVE_CACHE_TIME_HEADER, String(Date.now()));
+            const cacheableResponse = new Response(response.clone().body, {
+              status: response.status,
+              statusText: response.statusText,
+              headers
+            });
+            try { await cache.put(event.request, cacheableResponse); } catch {}
           }
-          return networkPromise;
-        })
-      )
+          return response;
+        } catch (error) {
+          if (cached) return cached;
+          throw error;
+        }
+      })
     );
     return;
   }
