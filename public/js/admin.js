@@ -1296,7 +1296,7 @@ window.deleteMaterial = async function(id, title) {
 function setupExportButton() {
     if (btnExportJson) {
         btnExportJson.addEventListener('click', () => {
-            showToast('جاري تصدير وتحميل files.json كنسخة احتياطية...', 'info');
+            showToast('جاري تصدير قائمة المواد...', 'info');
         });
     }
 
@@ -1320,7 +1320,7 @@ function setupExportButton() {
                 const cd = res.headers.get('Content-Disposition') || '';
                 const match = cd.match(/filename="?([^";]+)"?/i);
                 const today = new Date().toISOString().slice(0, 10);
-                const filename = (match && match[1]) ? match[1] : `mudhakkir-backup-${today}.json`;
+                const filename = (match && match[1]) ? match[1] : `mudhakkir-data-backup-${today}.zip`;
 
                 const url = URL.createObjectURL(blob);
                 const a = document.createElement('a');
@@ -1330,7 +1330,7 @@ function setupExportButton() {
                 a.click();
                 a.remove();
                 URL.revokeObjectURL(url);
-                showToast('تم تحميل النسخة الاحتياطية بنجاح 💾', 'success');
+                showToast('تم تنزيل حزمة بيانات الموقع بنجاح 💾', 'success');
             } catch (err) {
                 showToast(err && err.message ? err.message : 'تعذر الاتصال بالخادم لتصدير النسخة الاحتياطية', 'error');
             } finally {
@@ -1338,6 +1338,57 @@ function setupExportButton() {
                 btnAdminBackup.textContent = origText;
             }
         });
+    }
+    const driveButton = document.getElementById('btn-drive-backup-connect');
+    const driveStatus = document.getElementById('drive-backup-status');
+    const refreshDriveStatus = async () => {
+        if (!driveStatus) return;
+        try {
+            const response = await fetch('/api/admin/drive/status', {
+                method: 'GET',
+                credentials: 'same-origin',
+                headers: { ...getAdminAuthHeaders() }
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(data.error || 'تعذر قراءة حالة النسخ إلى Drive');
+            if (data.ready) {
+                driveStatus.textContent = 'النسخ اليومي إلى Google Drive مفعّل (آخر 30 يوماً)';
+                if (driveButton) driveButton.textContent = 'إعادة ربط Google Drive';
+            } else if (data.connected) {
+                driveStatus.textContent = 'Drive مرتبط، لكن إعداد النسخ التلقائي غير مكتمل';
+                if (driveButton) driveButton.textContent = 'إعادة ربط Google Drive';
+            } else {
+                driveStatus.textContent = 'النسخ اليومي إلى Drive غير مفعّل';
+            }
+        } catch (err) {
+            driveStatus.textContent = 'تعذر التحقق من حالة Google Drive';
+        }
+    };
+    if (driveButton) {
+        driveButton.addEventListener('click', async () => {
+            driveButton.disabled = true;
+            try {
+                const response = await fetch('/api/admin/drive/connect', {
+                    method: 'GET',
+                    credentials: 'same-origin',
+                    headers: { ...getAdminAuthHeaders() }
+                });
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok || !data.authorizationUrl) {
+                    throw new Error(data.error || 'تعذر بدء ربط Google Drive');
+                }
+                window.location.assign(data.authorizationUrl);
+            } catch (err) {
+                showToast(err && err.message ? err.message : 'تعذر بدء ربط Google Drive', 'error');
+                driveButton.disabled = false;
+            }
+        });
+    }
+    refreshDriveStatus();
+    const driveBackupParam = new URLSearchParams(window.location.search).get('driveBackup');
+    if (driveBackupParam === 'connected') {
+        showToast('تم ربط Google Drive. بعد اكتمال إعداد Vercel سيبدأ النسخ اليومي.', 'success');
+        refreshDriveStatus();
     }
 }
 
