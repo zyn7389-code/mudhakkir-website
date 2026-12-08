@@ -3455,9 +3455,9 @@ app.get('/api/render-html/:fileId', async (req, res) => {
 
     res.removeHeader('Set-Cookie');
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
-    res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800');
-    res.setHeader('CDN-Cache-Control', 'public, s-maxage=86400, stale-while-revalidate=604800');
-    res.setHeader('Vercel-CDN-Cache-Control', 'public, s-maxage=86400, stale-while-revalidate=604800');
+    res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=604800, stale-while-revalidate=604800');
+    res.setHeader('CDN-Cache-Control', 'public, s-maxage=604800, stale-while-revalidate=604800');
+    res.setHeader('Vercel-CDN-Cache-Control', 'public, s-maxage=604800, stale-while-revalidate=604800');
     res.setHeader('Content-Security-Policy', 'sandbox allow-same-origin allow-scripts allow-popups allow-forms');
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     res.setHeader('X-Content-Type-Options', 'nosniff');
