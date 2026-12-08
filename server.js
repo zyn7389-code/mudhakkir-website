@@ -2440,6 +2440,89 @@ app.get('/api/admin/backup', requireAdmin, async (req, res) => {
 });
 
 /**
+ * GET /api/automated-backup
+ * تصدير بيانات Redis لنسخ مجدول. محمي بمفتاح مستقل ولا يعمل دون إعداد Redis.
+ */
+app.get('/api/automated-backup', async (req, res) => {
+  const expectedToken = (process.env.BACKUP_EXPORT_TOKEN || '').trim();
+  const authorization = req.get('authorization') || '';
+  const suppliedToken = authorization.startsWith('Bearer ')
+    ? authorization.slice(7).trim()
+    : '';
+
+  if (!expectedToken) {
+    return res.status(503).json({ error: 'Automated backup is not configured' });
+  }
+
+  const expectedBuffer = Buffer.from(expectedToken);
+  const suppliedBuffer = Buffer.from(suppliedToken);
+  if (
+    expectedBuffer.length !== suppliedBuffer.length ||
+    !crypto.timingSafeEqual(expectedBuffer, suppliedBuffer)
+  ) {
+    return res.status(401).json({ error: 'Unauthorized' });
+  }
+
+  if (!hasRedisConfig()) {
+    return res.status(503).json({ error: 'Redis is not configured' });
+  }
+
+  async function readRedisJsonValue(key) {
+    const response = await fetch(REDIS_REST_URL, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${REDIS_REST_TOKEN}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(['GET', key]),
+    });
+    if (!response.ok) {
+      throw new Error(`Redis backup read failed: ${response.status}`);
+    }
+
+    const payload = await response.json();
+    if (!payload || payload.error) {
+      throw new Error('Redis backup read returned an error');
+    }
+    if (payload.result === null || payload.result === undefined) {
+      return null;
+    }
+    try {
+      return JSON.parse(payload.result);
+    } catch {
+      throw new Error('Redis backup contains invalid JSON');
+    }
+  }
+
+  try {
+    const [analytics, comments, posts, votes, likes, saves] = await Promise.all([
+      readRedisJsonValue(STATS_REDIS_KEY),
+      readRedisJsonValue(COMMENTS_REDIS_KEY),
+      readRedisJsonValue(POSTS_REDIS_KEY),
+      readRedisJsonValue(POST_VOTES_REDIS_KEY),
+      readRedisJsonValue(POST_LIKES_REDIS_KEY),
+      readRedisJsonValue(ITEM_SAVES_REDIS_KEY),
+    ]);
+
+    res.setHeader('Cache-Control', 'no-store, private');
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="mudhakkir-redis-backup-${new Date().toISOString().slice(0, 10)}.json"`
+    );
+    return res.json({
+      app: 'mudhakkir',
+      schemaVersion: 1,
+      exportedAt: new Date().toISOString(),
+      data: { analytics, comments, posts, votes, likes, saves },
+    });
+  } catch (err) {
+    console.error('Automated backup export failed:', err.message);
+    return res.status(502).json({ error: 'Could not create a complete backup' });
+  }
+});
+
+/**
  * GET /api/export-data
  * تصدير ملف files.json للتحميل المباشر
  */
