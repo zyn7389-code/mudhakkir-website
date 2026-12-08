@@ -1339,6 +1339,57 @@ function setupExportButton() {
             }
         });
     }
+    const driveButton = document.getElementById('btn-drive-backup-connect');
+    const driveStatus = document.getElementById('drive-backup-status');
+    const refreshDriveStatus = async () => {
+        if (!driveStatus) return;
+        try {
+            const response = await fetch('/api/admin/drive/status', {
+                method: 'GET',
+                credentials: 'same-origin',
+                headers: { ...getAdminAuthHeaders() }
+            });
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(data.error || 'تعذر قراءة حالة النسخ إلى Drive');
+            if (data.ready) {
+                driveStatus.textContent = 'النسخ اليومي إلى Google Drive مفعّل (آخر 30 يوماً)';
+                if (driveButton) driveButton.textContent = 'إعادة ربط Google Drive';
+            } else if (data.connected) {
+                driveStatus.textContent = 'Drive مرتبط، لكن إعداد النسخ التلقائي غير مكتمل';
+                if (driveButton) driveButton.textContent = 'إعادة ربط Google Drive';
+            } else {
+                driveStatus.textContent = 'النسخ اليومي إلى Drive غير مفعّل';
+            }
+        } catch (err) {
+            driveStatus.textContent = 'تعذر التحقق من حالة Google Drive';
+        }
+    };
+    if (driveButton) {
+        driveButton.addEventListener('click', async () => {
+            driveButton.disabled = true;
+            try {
+                const response = await fetch('/api/admin/drive/connect', {
+                    method: 'GET',
+                    credentials: 'same-origin',
+                    headers: { ...getAdminAuthHeaders() }
+                });
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok || !data.authorizationUrl) {
+                    throw new Error(data.error || 'تعذر بدء ربط Google Drive');
+                }
+                window.location.assign(data.authorizationUrl);
+            } catch (err) {
+                showToast(err && err.message ? err.message : 'تعذر بدء ربط Google Drive', 'error');
+                driveButton.disabled = false;
+            }
+        });
+    }
+    refreshDriveStatus();
+    const driveBackupParam = new URLSearchParams(window.location.search).get('driveBackup');
+    if (driveBackupParam === 'connected') {
+        showToast('تم ربط Google Drive. بعد اكتمال إعداد Vercel سيبدأ النسخ اليومي.', 'success');
+        refreshDriveStatus();
+    }
 }
 
 // === استخراج الصفحة الأولى من ملف PDF كصورة A4 JPEG (< 150KB) ===
