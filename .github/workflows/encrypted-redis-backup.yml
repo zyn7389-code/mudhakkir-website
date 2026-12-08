@@ -1,0 +1,68 @@
+name: Encrypted Redis backup
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: encrypted-redis-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check required secrets
+        shell: bash
+        env:
+          BACKUP_EXPORT_TOKEN: ${{ secrets.BACKUP_EXPORT_TOKEN }}
+          BACKUP_ENCRYPTION_PASSPHRASE: ${{ secrets.BACKUP_ENCRYPTION_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$BACKUP_EXPORT_TOKEN" || -z "$BACKUP_ENCRYPTION_PASSPHRASE" ]]; then
+            echo "::error::Configure BACKUP_EXPORT_TOKEN and BACKUP_ENCRYPTION_PASSPHRASE before enabling scheduled backups."
+            exit 1
+          fi
+          if (( ${#BACKUP_EXPORT_TOKEN} < 32 || ${#BACKUP_ENCRYPTION_PASSPHRASE} < 16 )); then
+            echo "::error::Use a backup token of at least 32 characters and a passphrase of at least 16 characters."
+            exit 1
+          fi
+
+      - name: Export Redis data and encrypt it
+        shell: bash
+        env:
+          BACKUP_EXPORT_TOKEN: ${{ secrets.BACKUP_EXPORT_TOKEN }}
+          BACKUP_ENCRYPTION_PASSPHRASE: ${{ secrets.BACKUP_ENCRYPTION_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          workdir="$(mktemp -d)"
+          trap 'rm -rf "$workdir"' EXIT
+          date_utc="$(date -u +%F)"
+          plain="$workdir/mudhakkir-redis-backup-$date_utc.json"
+          encrypted="$workdir/mudhakkir-redis-backup-$date_utc.json.gpg"
+
+          curl --fail --silent --show-error --retry 3 --connect-timeout 20 --max-time 120 \
+            -H "Authorization: Bearer $BACKUP_EXPORT_TOKEN" \
+            -H "Accept: application/json" \
+            "https://mudhakkir-website-o58u.vercel.app/api/automated-backup" \
+            --output "$plain"
+
+          printf '%s\\n' "$BACKUP_ENCRYPTION_PASSPHRASE" | \
+            gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 \
+              --symmetric --cipher-algo AES256 --output "$encrypted" "$plain"
+          rm -f "$plain"
+          echo "ENCRYPTED_BACKUP=$encrypted" >> "$GITHUB_ENV"
+          echo "BACKUP_ARTIFACT_NAME=mudhakkir-redis-backup-$date_utc" >> "$GITHUB_ENV"
+
+      - name: Store encrypted backup for 30 days
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.BACKUP_ARTIFACT_NAME }}
+          path: ${{ env.ENCRYPTED_BACKUP }}
+          if-no-files-found: error
+          retention-days: 30
