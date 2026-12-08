@@ -2462,7 +2462,7 @@ app.get('/api/admin/backup', requireAdmin, async (req, res) => {
       'تاريخ الإنشاء: ' + exportedAt,
       '',
       'تحتوي data.json على المواد والإحصاءات والتعليقات والمستجدات والتفاعلات وبيانات الحفظ.',
-      'لاستعادة كود الموقع والملفات المحفوظة في GitHub، افتح storage.repositoryArchiveUrl داخل data.json ونزّل أرشيف المستودع.',
+      'أرشيف كود الموقع وملفاته في GitHub (انسخ الرابط وافتحه في المتصفح): ' + (backupData.storage.repositoryArchiveUrl || 'غير متاح لأن ربط GitHub غير مضبوط'),
       'ملفات PDF والصور الموجودة في مستودع GitHub تدخل ضمن أرشيفه؛ أما الملفات المرتبطة من Google Drive فلا تُنسخ هنا.',
       'نسخة Upstash بصيغة RDB تُنزّل منفصلة من لوحة Upstash، ولا تدخل في هذا الملف.',
       'إعدادات Vercel السرية لا تُرفق لحمايتها. عند إعادة تشغيل الموقع ستحتاج لضبط المتغيرات: ADMIN_PASSWORD, SESSION_SECRET, GOOGLE_CLIENT_ID, GITHUB_TOKEN, GITHUB_OWNER, GITHUB_REPO, GITHUB_BRANCH, KV_REST_API_URL, KV_REST_API_TOKEN.',
