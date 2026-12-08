@@ -1296,7 +1296,7 @@ window.deleteMaterial = async function(id, title) {
 function setupExportButton() {
     if (btnExportJson) {
         btnExportJson.addEventListener('click', () => {
-            showToast('جاري تصدير وتحميل files.json كنسخة احتياطية...', 'info');
+            showToast('جاري تصدير قائمة المواد...', 'info');
         });
     }
 
@@ -1320,7 +1320,7 @@ function setupExportButton() {
                 const cd = res.headers.get('Content-Disposition') || '';
                 const match = cd.match(/filename="?([^";]+)"?/i);
                 const today = new Date().toISOString().slice(0, 10);
-                const filename = (match && match[1]) ? match[1] : `mudhakkir-backup-${today}.json`;
+                const filename = (match && match[1]) ? match[1] : `mudhakkir-data-backup-${today}.zip`;
 
                 const url = URL.createObjectURL(blob);
                 const a = document.createElement('a');
@@ -1330,7 +1330,7 @@ function setupExportButton() {
                 a.click();
                 a.remove();
                 URL.revokeObjectURL(url);
-                showToast('تم تحميل النسخة الاحتياطية بنجاح 💾', 'success');
+                showToast('تم تنزيل حزمة بيانات الموقع بنجاح 💾', 'success');
             } catch (err) {
                 showToast(err && err.message ? err.message : 'تعذر الاتصال بالخادم لتصدير النسخة الاحتياطية', 'error');
             } finally {
