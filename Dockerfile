@@ -17,7 +17,7 @@ RUN mkdir -p data uploads public
 # المتغيرات البيئية الافتراضية
 ENV NODE_ENV=production
 ENV PORT=3000
-ENV ADMIN_PASSWORD=mudhakkir2024
+# Set ADMIN_PASSWORD and SESSION_SECRET at container runtime; never bake credentials into the image.
 
 # كشف المنفذ
 EXPOSE 3000

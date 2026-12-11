@@ -37,9 +37,17 @@ if (fs.existsSync(envPath)) {
 const app = express();
 const PORT = process.env.PORT || 3000;
 const ADMIN_PASSWORD = (process.env.ADMIN_PASSWORD || '').trim();
-const SESSION_SECRET = (process.env.SESSION_SECRET || '').trim() || crypto.randomBytes(32).toString('hex');
-
 const IS_VERCEL = Boolean(process.env.VERCEL);
+const configuredSessionSecret = (process.env.SESSION_SECRET || '').trim();
+const isProduction = process.env.NODE_ENV === 'production' || IS_VERCEL;
+if (isProduction && configuredSessionSecret.length < 32) {
+  throw new Error('SESSION_SECRET is required in production and must contain at least 32 characters');
+}
+const SESSION_SECRET = configuredSessionSecret || crypto.randomBytes(32).toString('hex');
+if (!configuredSessionSecret) {
+  console.warn('SESSION_SECRET is not configured; local sessions will expire when this process restarts.');
+}
+
 const DATA_FILE = path.join(__dirname, 'data', 'files.json');
 const TMP_DATA_FILE = '/tmp/mudhakkir_files.json';
 const TMP_STATS_FILE = '/tmp/mudhakkir_stats.json';
