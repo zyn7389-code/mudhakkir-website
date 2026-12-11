@@ -377,6 +377,10 @@ app.use('/pdfs', express.static(path.join(PUBLIC_DIR, 'pdfs'), {
     if (filePath.toLowerCase().endsWith('.pdf')) {
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', 'inline');
+      // PDF uploads receive unique filenames, so cache them at the edge and in
+      // browsers instead of invoking the function for every repeat download.
+      res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400');
+      res.setHeader('Vercel-CDN-Cache-Control', 'public, s-maxage=604800, stale-while-revalidate=86400');
     }
   }
 }));
@@ -4506,19 +4510,39 @@ app.get('/api/posts/:id/image', async (req, res) => {
       const timer = setTimeout(() => controller.abort(), 5000);
       try {
         const imgRes = await fetch(imgUrl, { signal: controller.signal });
-        clearTimeout(timer);
         if (!imgRes.ok) return sendFallbackLogo();
         const contentType = (imgRes.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
-        if (!contentType.startsWith('image/')) return sendFallbackLogo();
-        const arrayBuf = await imgRes.arrayBuffer();
-        const buf = Buffer.from(arrayBuf);
+        if (!['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(contentType)) return sendFallbackLogo();
+
+        const maxImageBytes = 5 * 1024 * 1024;
+        const contentLength = Number(imgRes.headers.get('content-length'));
+        if (Number.isFinite(contentLength) && contentLength > maxImageBytes) return sendFallbackLogo();
+        if (!imgRes.body) return sendFallbackLogo();
+
+        const reader = imgRes.body.getReader();
+        const chunks = [];
+        let totalBytes = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          totalBytes += value.byteLength;
+          if (totalBytes > maxImageBytes) {
+            await reader.cancel();
+            return sendFallbackLogo();
+          }
+          chunks.push(Buffer.from(value));
+        }
+        const buf = Buffer.concat(chunks, totalBytes);
         if (!buf.length) return sendFallbackLogo();
         res.setHeader('Content-Type', contentType);
-        res.setHeader('Cache-Control', 'public, max-age=3600');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400');
+        res.setHeader('Vercel-CDN-Cache-Control', 'public, s-maxage=604800, stale-while-revalidate=86400');
         return res.send(buf);
       } catch {
-        clearTimeout(timer);
         return sendFallbackLogo();
+      } finally {
+        clearTimeout(timer);
       }
     }
 
