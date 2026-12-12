@@ -2936,6 +2936,7 @@ app.post('/api/stats/track', async (req, res) => {
       stats.totalReadingSeconds = (stats.totalReadingSeconds || 0) + Math.round(durationSeconds);
     }
 
+
     if (type === 'read_item' && itemId) {
       stats.materialsReadCount = stats.materialsReadCount || {};
       if (!stats.materialsReadCount[itemId]) {
