@@ -39,7 +39,9 @@ const PORT = process.env.PORT || 3000;
 const ADMIN_PASSWORD = (process.env.ADMIN_PASSWORD || '').trim();
 const IS_VERCEL = Boolean(process.env.VERCEL);
 const configuredSessionSecret = (process.env.SESSION_SECRET || '').trim();
-const isProduction = process.env.NODE_ENV === 'production' || IS_VERCEL;
+const isProduction = IS_VERCEL
+  ? process.env.VERCEL_ENV === 'production'
+  : process.env.NODE_ENV === 'production';
 if (isProduction && configuredSessionSecret.length < 32) {
   throw new Error('SESSION_SECRET is required in production and must contain at least 32 characters');
 }
@@ -5064,3 +5066,4 @@ if (require.main === module) {
 }
 
 module.exports = app;
+
