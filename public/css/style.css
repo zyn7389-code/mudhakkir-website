@@ -175,6 +175,12 @@ img {
     cursor: pointer;
 }
 
+/* إبراز العنصر الذي وصل إليه المستخدم بلوحة المفاتيح */
+:where(a[href], button, input, select, textarea):focus-visible {
+    outline: 2px solid var(--gold);
+    outline-offset: 4px;
+}
+
 /* ==============================
    القسم الرئيسي (Hero)
    ============================== */
