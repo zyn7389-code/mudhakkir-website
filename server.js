@@ -3273,6 +3273,43 @@ app.get('/api/proxy-pdf/:id', async (req, res) => {
     res.setHeader('Accept-Ranges', response.headers.get('accept-ranges') || 'bytes');
     res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400');
 
+    // Some upstreams ignore Range and answer 200 with the entire PDF. Do not
+    // forward that full body for every range request made by an embedded PDF
+    // viewer: honor one byte range locally so Vercel sends only the requested
+    // portion to the browser.
+    if (clientRange && response.status === 200) {
+      const match = clientRange.match(/^bytes=(\d*)-(\d*)$/i);
+      if (match && buf.length > 0) {
+        let start;
+        let end;
+        if (match[1] === '') {
+          const suffixLength = Number(match[2]);
+          if (Number.isSafeInteger(suffixLength) && suffixLength > 0) {
+            start = Math.max(0, buf.length - suffixLength);
+            end = buf.length - 1;
+          }
+        } else {
+          start = Number(match[1]);
+          end = match[2] === '' ? buf.length - 1 : Number(match[2]);
+          if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start > end || start >= buf.length) {
+            start = undefined;
+          } else {
+            end = Math.min(end, buf.length - 1);
+          }
+        }
+
+        if (start === undefined) {
+          res.setHeader('Content-Range', `bytes */${buf.length}`);
+          return res.status(416).end();
+        }
+
+        const partial = buf.subarray(start, end + 1);
+        res.setHeader('Content-Range', `bytes ${start}-${end}/${buf.length}`);
+        res.setHeader('Content-Length', String(partial.length));
+        return res.status(206).send(partial);
+      }
+    }
+
     if (response.status === 206) {
       const contentRange = response.headers.get('content-range');
       if (contentRange) {
