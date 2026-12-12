@@ -608,9 +608,12 @@ function initComments(itemId) {
             }
 
             try {
+                const headers = { 'Content-Type': 'application/json' };
+                if (user.userToken) headers['x-user-token'] = user.userToken;
+
                 const res = await fetch(`/api/comments/${itemId}`, {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers,
                     body: JSON.stringify({
                         userName: user.name || 'طالب العلم',
                         userEmail: user.email || '',
