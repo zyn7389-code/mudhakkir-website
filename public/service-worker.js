@@ -1,6 +1,6 @@
 /**
  * مُذَكِّر - Service Worker للعمل كتطبيق ويب تقدمي (PWA)
- * Cache-First للأصول الثابتة، وNetwork-First للصفحات والمواد التفاعلية
+ * Cache-First للأصول الثابتة والمواد التفاعلية، وNetwork-First للصفحات العامة
  * مع استبعاد مسارات الإدارة وطلبات التعديل تماماً للأمان.
  */
 
@@ -169,7 +169,7 @@ self.addEventListener('fetch', (event) => {
           return stripServiceWorkerCacheMetadata(cached);
         }
 
-        const refresh = fetchAndCacheInteractive(event.request, cache, cached);
+        const refresh = fetchAndCacheInteractive(event.request, cache, cached && cached.clone());
         if (cached) {
           event.waitUntil(refresh.catch(() => {}));
           return stripServiceWorkerCacheMetadata(cached);
