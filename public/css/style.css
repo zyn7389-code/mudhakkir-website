@@ -2511,6 +2511,11 @@ img {
     background: rgba(74, 14, 46, 0.95);
 }
 
+.study-time-widget:focus-visible {
+    outline: 3px solid #fff;
+    outline-offset: 4px;
+}
+
 .tracker-rank-icon {
     font-size: 1.6rem;
     width: 38px;
