@@ -3867,10 +3867,19 @@ app.get('/api/comments/:itemId', async (req, res) => {
     const commentsData = await readCommentsDataAsync();
     const list = Array.isArray(commentsData[itemId]) ? commentsData[itemId] : [];
     const sorted = [...list].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    const publicComments = sorted.map((comment) => ({
+      id: comment.id,
+      itemId: comment.itemId,
+      userName: comment.userName,
+      userAvatar: comment.userAvatar,
+      isGoogle: comment.isGoogle,
+      content: comment.content,
+      createdAt: comment.createdAt,
+    }));
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
     res.setHeader('Pragma', 'no-cache');
     res.setHeader('Expires', '0');
-    res.json(sorted);
+    res.json(publicComments);
   } catch (err) {
     res.status(500).json({ error: 'تعذر جلب التعليقات' });
   }
@@ -3933,11 +3942,14 @@ app.post('/api/comments/:itemId', checkCommentRateLimit, async (req, res) => {
     const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
     const userToken = String(req.headers['x-user-token'] || bearerToken || '').trim();
     const verifiedUser = userToken ? verifyUserToken(userToken) : null;
-    const isVerifiedGoogle = Boolean(verifiedUser && verifiedUser.isGoogle === true);
+    if (!verifiedUser || (rawUserEmail && rawUserEmail.toLowerCase() !== verifiedUser.email)) {
+      return res.status(401).json({ error: 'انتهت جلسة الدخول أو لم يتم التحقق منها، يرجى تسجيل الدخول مجدداً' });
+    }
+    const isVerifiedGoogle = verifiedUser.isGoogle === true;
 
-    const fallbackName = rawUserEmail.includes('@') ? rawUserEmail.split('@')[0] : 'طالب علم';
+    const fallbackName = verifiedUser.email.split('@')[0];
     const safeUserName = (rawUserName || fallbackName || 'طالب علم').slice(0, 80);
-    const safeUserEmail = (isVerifiedGoogle && verifiedUser.email ? verifiedUser.email : rawUserEmail).slice(0, 120);
+    const safeUserEmail = verifiedUser.email.slice(0, 120);
 
     const newComment = {
       id: uuidv4(),
@@ -3963,7 +3975,15 @@ app.post('/api/comments/:itemId', checkCommentRateLimit, async (req, res) => {
     res.status(201).json({
       success: true,
       message: 'تم نشر تعليقك المبارك بنجاح!',
-      comment: newComment
+      comment: {
+        id: newComment.id,
+        itemId: newComment.itemId,
+        userName: newComment.userName,
+        userAvatar: newComment.userAvatar,
+        isGoogle: newComment.isGoogle,
+        content: newComment.content,
+        createdAt: newComment.createdAt,
+      }
     });
   } catch (err) {
     console.error('Error adding comment:', err);
