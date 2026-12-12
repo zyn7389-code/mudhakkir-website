@@ -2069,6 +2069,251 @@ async function writeItemSavesDataAsync(savesData) {
   }
 }
 
+
+/* Hybrid persistence: Supabase is durable storage; Upstash remains cache and rollback copy. */
+const SUPABASE_REST_URL = (process.env.SUPABASE_URL || '').replace(/\/+$/, '');
+const SUPABASE_SERVER_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY || '';
+const SUPABASE_STATE_TABLE = 'mudhakkir_state';
+const HYBRID_CACHE_TTL_SECONDS = 15;
+const HYBRID_CACHE_PREFIX = 'mudhakkir:cache:state:';
+const MUDHAKKIR_STORAGE_MODE = String(process.env.MUDHAKKIR_STORAGE_MODE || 'redis').trim().toLowerCase();
+const STORAGE_MIGRATION_ITEMS = [
+  { id: 'comments', redisKey: COMMENTS_REDIS_KEY },
+  { id: 'posts', redisKey: POSTS_REDIS_KEY },
+  { id: 'post_votes', redisKey: POST_VOTES_REDIS_KEY },
+  { id: 'post_likes', redisKey: POST_LIKES_REDIS_KEY },
+  { id: 'item_saves', redisKey: ITEM_SAVES_REDIS_KEY }
+];
+
+function isHybridStorageEnabled() { return MUDHAKKIR_STORAGE_MODE === 'hybrid'; }
+function hasSupabaseStorageConfig() { return Boolean(SUPABASE_REST_URL && SUPABASE_SERVER_KEY); }
+function getSupabaseRequestHeaders(extra = {}) {
+  const headers = { apikey: SUPABASE_SERVER_KEY, ...extra };
+  // New opaque sb_secret_* keys belong in apikey only; legacy service_role JWTs also accept Bearer.
+  if (!SUPABASE_SERVER_KEY.startsWith('sb_secret_')) {
+    headers.Authorization = `Bearer ${SUPABASE_SERVER_KEY}`;
+  }
+  return headers;
+}
+
+function parseRedisJsonResult(payload) {
+  if (!payload || payload.result === null || payload.result === undefined) return { found: false, value: null };
+  let value = payload.result;
+  if (typeof value === 'string') {
+    try { value = JSON.parse(value); } catch { /* preserve non-JSON values */ }
+  }
+  return { found: true, value };
+}
+
+async function readUpstashJsonValue(redisKey) {
+  if (!hasRedisConfig()) return { found: false, value: null };
+  const res = await fetch(REDIS_REST_URL, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${REDIS_REST_TOKEN}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(['GET', redisKey])
+  });
+  if (!res.ok) throw new Error(`Upstash GET ${redisKey} failed: ${res.status}`);
+  return parseRedisJsonResult(await res.json());
+}
+
+async function writeUpstashJsonValue(redisKey, value, ttlSeconds = 0) {
+  if (!hasRedisConfig()) return false;
+  const command = ['SET', redisKey, JSON.stringify(value)];
+  if (ttlSeconds > 0) command.push('EX', String(ttlSeconds));
+  const res = await fetch(REDIS_REST_URL, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${REDIS_REST_TOKEN}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(command)
+  });
+  if (!res.ok) throw new Error(`Upstash SET ${redisKey} failed: ${res.status}`);
+  return true;
+}
+
+async function readSupabaseState(stateId) {
+  if (!hasSupabaseStorageConfig()) throw new Error('Supabase credentials are not configured');
+  const query = new URLSearchParams({ key: `eq.${stateId}`, select: 'value' });
+  const res = await fetch(`${SUPABASE_REST_URL}/rest/v1/${SUPABASE_STATE_TABLE}?${query}`, {
+    headers: getSupabaseRequestHeaders({ Accept: 'application/json' })
+  });
+  if (!res.ok) throw new Error(`Supabase state read failed: ${res.status}`);
+  const rows = await res.json();
+  return Array.isArray(rows) && rows.length ? { found: true, value: rows[0].value } : { found: false, value: null };
+}
+
+async function writeSupabaseState(stateId, value) {
+  if (!hasSupabaseStorageConfig()) throw new Error('Supabase credentials are not configured');
+  const res = await fetch(`${SUPABASE_REST_URL}/rest/v1/${SUPABASE_STATE_TABLE}?on_conflict=key`, {
+    method: 'POST',
+    headers: {
+      apikey: SUPABASE_SERVER_KEY,
+      Authorization: `Bearer ${SUPABASE_SERVER_KEY}`,
+      'Content-Type': 'application/json',
+      Prefer: 'resolution=merge-duplicates,return=minimal'
+    },
+    body: JSON.stringify({ key: stateId, value, updated_at: new Date().toISOString() })
+  });
+  if (!res.ok) throw new Error(`Supabase state write failed: ${res.status}`);
+}
+
+async function readHybridState(stateId, redisKey, fallback) {
+  if (!hasSupabaseStorageConfig()) throw new Error('Hybrid mode requires Supabase credentials');
+  const cacheKey = HYBRID_CACHE_PREFIX + stateId;
+  if (hasRedisConfig()) {
+    try {
+      const cache = await readUpstashJsonValue(cacheKey);
+      if (cache.found) return cache.value;
+    } catch (err) { console.warn(`Upstash cache read failed for ${stateId}:`, err.message); }
+  }
+
+  try {
+    const durable = await readSupabaseState(stateId);
+    if (durable.found) {
+      if (hasRedisConfig()) {
+        try { await writeUpstashJsonValue(cacheKey, durable.value, HYBRID_CACHE_TTL_SECONDS); }
+        catch (err) { console.warn(`Upstash cache write failed for ${stateId}:`, err.message); }
+      }
+      return durable.value;
+    }
+  } catch (err) {
+    console.error(`Supabase read failed for ${stateId}; trying the Upstash copy:`, err.message);
+    const fallbackCopy = await readUpstashJsonValue(redisKey);
+    if (fallbackCopy.found) return fallbackCopy.value;
+    throw err;
+  }
+
+  // Safe lazy migration for a key that has not yet been copied by the admin action.
+  const legacy = await readUpstashJsonValue(redisKey);
+  if (!legacy.found) return fallback;
+  await writeSupabaseState(stateId, legacy.value);
+  if (hasRedisConfig()) {
+    try { await writeUpstashJsonValue(cacheKey, legacy.value, HYBRID_CACHE_TTL_SECONDS); }
+    catch (err) { console.warn(`Upstash cache write failed for ${stateId}:`, err.message); }
+  }
+  return legacy.value;
+}
+
+async function writeHybridState(stateId, redisKey, value) {
+  // Require the durable write first; a failed DB write must not be reported as successful.
+  await writeSupabaseState(stateId, value);
+  if (hasRedisConfig()) {
+    try {
+      await writeUpstashJsonValue(redisKey, value); // rollback copy
+      await writeUpstashJsonValue(HYBRID_CACHE_PREFIX + stateId, value, HYBRID_CACHE_TTL_SECONDS);
+    } catch (err) {
+      console.warn(`Supabase saved ${stateId}, but Upstash refresh failed:`, err.message);
+    }
+  }
+  return true;
+}
+
+function stableJson(value) {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${stableJson(value[key])}`).join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
+
+/* These final declarations intentionally override legacy helpers above while retaining Redis mode by default. */
+async function readCommentsDataAsync() {
+  if (isHybridStorageEnabled()) {
+    const value = await readHybridState('comments', COMMENTS_REDIS_KEY, readCommentsData());
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  }
+  if (!hasRedisConfig()) return readCommentsData();
+  try {
+    const result = await readUpstashJsonValue(COMMENTS_REDIS_KEY);
+    return result.found && result.value && typeof result.value === 'object' && !Array.isArray(result.value) ? result.value : readCommentsData();
+  } catch (err) { console.error('Redis read comments error:', err.message); return readCommentsData(); }
+}
+async function writeCommentsDataAsync(data) {
+  const safe = data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+  if (isHybridStorageEnabled()) return writeHybridState('comments', COMMENTS_REDIS_KEY, safe);
+  if (!hasRedisConfig()) return writeCommentsData(safe);
+  try { return await writeUpstashJsonValue(COMMENTS_REDIS_KEY, safe); }
+  catch (err) { console.error('Redis write comments error:', err.message); return writeCommentsData(safe); }
+}
+async function readPostsDataAsync() {
+  if (isHybridStorageEnabled()) {
+    const value = await readHybridState('posts', POSTS_REDIS_KEY, Array.isArray(memoryPosts) ? memoryPosts : []);
+    return Array.isArray(value) ? (memoryPosts = value) : [];
+  }
+  if (!hasRedisConfig()) return Array.isArray(memoryPosts) ? memoryPosts : [];
+  try {
+    const result = await readUpstashJsonValue(POSTS_REDIS_KEY);
+    if (result.found && Array.isArray(result.value)) memoryPosts = result.value;
+    return Array.isArray(result.value) ? result.value : (Array.isArray(memoryPosts) ? memoryPosts : []);
+  } catch (err) { console.error('Redis read posts error:', err.message); return Array.isArray(memoryPosts) ? memoryPosts : []; }
+}
+async function writePostsDataAsync(posts) {
+  const safe = Array.isArray(posts) ? posts : [];
+  memoryPosts = safe;
+  if (isHybridStorageEnabled()) return writeHybridState('posts', POSTS_REDIS_KEY, safe);
+  if (!hasRedisConfig()) return true;
+  try { return await writeUpstashJsonValue(POSTS_REDIS_KEY, safe); }
+  catch (err) { console.error('Redis write posts error:', err.message); return false; }
+}
+async function readPostVotesDataAsync() {
+  if (isHybridStorageEnabled()) {
+    const value = await readHybridState('post_votes', POST_VOTES_REDIS_KEY, memoryPostVotes);
+    return value && typeof value === 'object' && !Array.isArray(value) ? (memoryPostVotes = value) : {};
+  }
+  if (!hasRedisConfig()) return memoryPostVotes && typeof memoryPostVotes === 'object' ? memoryPostVotes : {};
+  try {
+    const result = await readUpstashJsonValue(POST_VOTES_REDIS_KEY);
+    if (result.found && result.value && typeof result.value === 'object' && !Array.isArray(result.value)) return (memoryPostVotes = result.value);
+    return memoryPostVotes && typeof memoryPostVotes === 'object' ? memoryPostVotes : {};
+  } catch (err) { console.error('Redis read post_votes error:', err.message); return memoryPostVotes && typeof memoryPostVotes === 'object' ? memoryPostVotes : {}; }
+}
+async function writePostVotesDataAsync(data) {
+  const safe = data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+  memoryPostVotes = safe;
+  if (isHybridStorageEnabled()) return writeHybridState('post_votes', POST_VOTES_REDIS_KEY, safe);
+  if (!hasRedisConfig()) return true;
+  try { return await writeUpstashJsonValue(POST_VOTES_REDIS_KEY, safe); }
+  catch (err) { console.error('Redis write post_votes error:', err.message); return false; }
+}
+async function readPostLikesDataAsync() {
+  if (isHybridStorageEnabled()) {
+    const value = await readHybridState('post_likes', POST_LIKES_REDIS_KEY, memoryPostLikes);
+    return value && typeof value === 'object' && !Array.isArray(value) ? (memoryPostLikes = value) : {};
+  }
+  if (!hasRedisConfig()) return memoryPostLikes && typeof memoryPostLikes === 'object' ? memoryPostLikes : {};
+  try {
+    const result = await readUpstashJsonValue(POST_LIKES_REDIS_KEY);
+    if (result.found && result.value && typeof result.value === 'object' && !Array.isArray(result.value)) return (memoryPostLikes = result.value);
+    return memoryPostLikes && typeof memoryPostLikes === 'object' ? memoryPostLikes : {};
+  } catch (err) { console.error('Redis read post_likes error:', err.message); return memoryPostLikes && typeof memoryPostLikes === 'object' ? memoryPostLikes : {}; }
+}
+async function writePostLikesDataAsync(data) {
+  const safe = data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+  memoryPostLikes = safe;
+  if (isHybridStorageEnabled()) return writeHybridState('post_likes', POST_LIKES_REDIS_KEY, safe);
+  if (!hasRedisConfig()) return true;
+  try { return await writeUpstashJsonValue(POST_LIKES_REDIS_KEY, safe); }
+  catch (err) { console.error('Redis write post_likes error:', err.message); return false; }
+}
+async function readItemSavesDataAsync() {
+  if (isHybridStorageEnabled()) {
+    const value = await readHybridState('item_saves', ITEM_SAVES_REDIS_KEY, memoryItemSaves);
+    return value && typeof value === 'object' && !Array.isArray(value) ? (memoryItemSaves = value) : {};
+  }
+  if (!hasRedisConfig()) return memoryItemSaves && typeof memoryItemSaves === 'object' ? memoryItemSaves : {};
+  try {
+    const result = await readUpstashJsonValue(ITEM_SAVES_REDIS_KEY);
+    if (result.found && result.value && typeof result.value === 'object' && !Array.isArray(result.value)) return (memoryItemSaves = result.value);
+    return memoryItemSaves && typeof memoryItemSaves === 'object' ? memoryItemSaves : {};
+  } catch (err) { console.error('Redis read item_saves error:', err.message); return memoryItemSaves && typeof memoryItemSaves === 'object' ? memoryItemSaves : {}; }
+}
+async function writeItemSavesDataAsync(data) {
+  const safe = data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+  memoryItemSaves = safe;
+  if (isHybridStorageEnabled()) return writeHybridState('item_saves', ITEM_SAVES_REDIS_KEY, safe);
+  if (!hasRedisConfig()) return true;
+  try { return await writeUpstashJsonValue(ITEM_SAVES_REDIS_KEY, safe); }
+  catch (err) { console.error('Redis write item_saves error:', err.message); return false; }
+}
+
 /** إنشاء توكن جلسة موقّع للمستخدم الموثّق عبر Google (صالح 30 يوماً) */
 function createUserToken(email) {
   const payload = Buffer.from(JSON.stringify({
@@ -2398,6 +2643,62 @@ app.get('/api/health', (req, res) => {
  * GET /api/admin/backup
  * تصدير نسخة احتياطية شاملة ومحمية للمدير بصيغة JSON منسّق
  */
+
+/** نسخ بيانات Upstash إلى Supabase دون حذفها أو تفعيل التحويل تلقائيًا. */
+app.post('/api/admin/storage/migrate-to-supabase', requireAdmin, async (req, res) => {
+  if (!hasRedisConfig() || !hasSupabaseStorageConfig()) {
+    return res.status(503).json({ error: 'يلزم اتصال Upstash وSupabase قبل بدء النسخ.' });
+  }
+  const report = [];
+  const conflicts = [];
+  try {
+    for (const item of STORAGE_MIGRATION_ITEMS) {
+      const legacy = await readUpstashJsonValue(item.redisKey);
+      if (!legacy.found) {
+        report.push({ id: item.id, status: 'missing-in-upstash' });
+        continue;
+      }
+      const existing = await readSupabaseState(item.id);
+      if (existing.found) {
+        if (stableJson(existing.value) === stableJson(legacy.value)) {
+          report.push({ id: item.id, status: 'already-matches' });
+        } else {
+          report.push({ id: item.id, status: 'conflict' });
+          conflicts.push(item.id);
+        }
+        continue;
+      }
+      await writeSupabaseState(item.id, legacy.value);
+      const verified = await readSupabaseState(item.id);
+      if (!verified.found || stableJson(verified.value) !== stableJson(legacy.value)) {
+        report.push({ id: item.id, status: 'verification-failed' });
+        conflicts.push(item.id);
+      } else {
+        report.push({ id: item.id, status: 'copied-and-verified', bytes: Buffer.byteLength(JSON.stringify(legacy.value), 'utf8') });
+      }
+    }
+    if (conflicts.length) {
+      return res.status(409).json({
+        success: false,
+        enabled: false,
+        message: 'وجدت بيانات مختلفة في Supabase؛ لم أستبدلها. راجع العناصر المتعارضة قبل التحويل.',
+        conflicts,
+        report
+      });
+    }
+    res.json({
+      success: true,
+      enabled: false,
+      storageMode: MUDHAKKIR_STORAGE_MODE,
+      message: 'اكتمل نسخ البيانات والتحقق منها. بقي التطبيق على Upstash حتى تفعيل الوضع المزدوج بعد المراجعة.',
+      report
+    });
+  } catch (err) {
+    console.error('Supabase migration failed:', err.message);
+    res.status(500).json({ success: false, message: 'تعذر إكمال النسخ. لم تُحذف بيانات Upstash.', report });
+  }
+});
+
 app.get('/api/admin/backup', requireAdmin, async (req, res) => {
   try {
     let files = readFilesData();

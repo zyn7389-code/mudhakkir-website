@@ -1339,6 +1339,37 @@ function setupExportButton() {
             }
         });
     }
+    const btnMigrateToSupabase = document.getElementById('btn-migrate-to-supabase');
+    if (btnMigrateToSupabase) {
+        btnMigrateToSupabase.addEventListener('click', async () => {
+            const confirmed = window.confirm('سيتم نسخ المنشورات والتعليقات والتفاعلات من Upstash إلى Supabase والتحقق منها. لن تُحذف بيانات Upstash ولن يتغير تشغيل الموقع في هذه الخطوة. هل تتابع؟');
+            if (!confirmed) return;
+
+            const originalText = btnMigrateToSupabase.textContent;
+            btnMigrateToSupabase.disabled = true;
+            btnMigrateToSupabase.textContent = '⏳ جارٍ النسخ والتحقق...';
+            try {
+                const response = await fetch('/api/admin/storage/migrate-to-supabase', {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { ...getAdminAuthHeaders() }
+                });
+                const result = await response.json().catch(() => ({}));
+                if (!response.ok || !result.success) {
+                    const conflictText = Array.isArray(result.conflicts) && result.conflicts.length
+                        ? ' العناصر المتعارضة: ' + result.conflicts.join('، ')
+                        : '';
+                    throw new Error((result.message || result.error || 'تعذر نسخ البيانات إلى Supabase') + conflictText);
+                }
+                showToast(result.message || 'تم نسخ البيانات والتحقق منها بنجاح.', 'success');
+            } catch (err) {
+                showToast(err && err.message ? err.message : 'تعذر الاتصال لنسخ البيانات إلى Supabase', 'error');
+            } finally {
+                btnMigrateToSupabase.disabled = false;
+                btnMigrateToSupabase.textContent = originalText;
+            }
+        });
+    }
 }
 
 // === استخراج الصفحة الأولى من ملف PDF كصورة A4 JPEG (< 150KB) ===
