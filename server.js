@@ -386,11 +386,9 @@ app.use('/pdfs', express.static(path.join(PUBLIC_DIR, 'pdfs'), {
   setHeaders: (res, filePath) => {
     if (filePath.toLowerCase().endsWith('.pdf')) {
       res.setHeader('Content-Type', 'application/pdf');
-      res.setHeader('Content-Disposition', 'inline');
-      // PDF uploads receive unique filenames, so cache them at the edge and in
-      // browsers instead of invoking the function for every repeat download.
-      res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400');
-      res.setHeader('Vercel-CDN-Cache-Control', 'public, s-maxage=604800, stale-while-revalidate=86400');
+      res.setHeader('Content-Disposition', 'attachment');
+      res.setHeader('Cache-Control', 'public, max-age=31536000, s-maxage=31536000, immutable');
+      res.setHeader('Vercel-CDN-Cache-Control', 'public, s-maxage=31536000, immutable');
     }
   }
 }));
@@ -580,6 +578,11 @@ app.use(express.static(PUBLIC_DIR, {
     const baseName = path.basename(normalized);
     if (baseName === 'service-worker.js' || normalized.endsWith('.html')) {
       res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+    } else if (normalized.endsWith('.pdf')) {
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', 'attachment');
+      res.setHeader('Cache-Control', 'public, max-age=31536000, s-maxage=31536000, immutable');
+      res.setHeader('Vercel-CDN-Cache-Control', 'public, s-maxage=31536000, immutable');
     } else if (/\.(?:otf|woff2?|jpg|jpeg|png|webp|svg|ico)$/i.test(normalized)) {
       res.setHeader('Cache-Control', 'public, max-age=31536000, s-maxage=31536000, immutable');
     } else if (/\.(?:css|js)$/i.test(normalized)) {
@@ -3543,9 +3546,9 @@ app.get('/api/files/:id', async (req, res) => {
 
 /**
  * GET /api/proxy-pdf/:id
- * تمرير آمن لملفات PDF المرتبطة بمادة منشورة لعرضها داخل قارئ PDF.js بدون مشاكل CORS
+ * تحويل روابط العارض القديم إلى المصدر مباشرةً؛ لا تمرير لملفات PDF عبر Vercel.
  */
-app.get('/api/proxy-pdf/:id', async (req, res) => {
+app.get('/api/proxy-pdf/:id', (req, res) => {
   try {
     const file = getMaterialById(req.params.id);
     if (!file) return res.status(404).json({ error: 'المادة غير موجودة' });
@@ -3555,113 +3558,45 @@ app.get('/api/proxy-pdf/:id', async (req, res) => {
       return res.status(404).json({ error: 'لا يوجد ملف PDF لهذه المادة' });
     }
 
-    res.setHeader('Access-Control-Allow-Origin', '*');
     let targetUrl = rawPdf.trim();
     const driveMatch = targetUrl.match(/(?:file\/d\/|uc\?[^\s]*id=|open\?id=|document\/d\/|[?&]id=)([a-zA-Z0-9_-]+)/);
     if (driveMatch && driveMatch[1]) {
-      targetUrl = `https://drive.google.com/uc?export=download&id=${driveMatch[1]}`;
-    } else if (!/^https?:\/\//i.test(targetUrl)) {
+      targetUrl = \`https://drive.google.com/uc?export=download&id=\${driveMatch[1]}\`;
+    } else if (/^https?:\/\//i.test(targetUrl)) {
+      const parsed = new URL(targetUrl);
+      if (parsed.protocol !== 'https:') {
+        return res.status(400).json({ error: 'رابط PDF يجب أن يستخدم HTTPS' });
+      }
+      targetUrl = parsed.toString();
+    } else {
       const cleanRel = targetUrl.replace(/^\/+/, '').replace(/^public\//i, '');
       const baseName = path.basename(cleanRel);
-      const candidates = [
-        path.join(__dirname, 'public', cleanRel),
-        path.join(__dirname, 'public', 'pdfs', baseName),
-        path.join(__dirname, cleanRel),
-        path.join(__dirname, 'uploads', baseName),
+      const publicCandidates = [
+        path.join(PUBLIC_DIR, cleanRel),
+        path.join(PUBLIC_DIR, 'pdfs', baseName),
       ];
+      const localPublicPath = publicCandidates.find((candidate) =>
+        candidate.startsWith(PUBLIC_DIR + path.sep) &&
+        fs.existsSync(candidate) &&
+        fs.statSync(candidate).isFile()
+      );
 
-      for (const localPath of candidates) {
-        if (fs.existsSync(localPath) && fs.statSync(localPath).isFile()) {
-          res.setHeader('Content-Type', 'application/pdf');
-          res.setHeader('Content-Disposition', 'inline');
-          res.setHeader('Access-Control-Allow-Origin', '*');
-          res.setHeader('Accept-Ranges', 'bytes');
-          res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400');
-          return res.sendFile(localPath);
-        }
-      }
-
-      // على Vercel قد تكون الملفات الثابتة في public/pdfs/ متاحة عبر CDN الدومين نفسه
-      if (req.headers.host) {
-        const proto = req.headers['x-forwarded-proto'] || req.protocol || 'https';
-        const webPath = cleanRel.startsWith('pdfs/') ? cleanRel : `pdfs/${baseName}`;
-        targetUrl = `${proto}://${req.headers.host}/${webPath}`;
-      } else {
+      if (!localPublicPath && !req.headers.host) {
         return res.status(404).json({ error: 'الملف غير موجود' });
       }
+
+      const webPath = localPublicPath
+        ? path.relative(PUBLIC_DIR, localPublicPath).replace(/\\/g, '/')
+        : (cleanRel.startsWith('pdfs/') ? cleanRel : \`pdfs/\${baseName}\`);
+      const proto = req.headers['x-forwarded-proto'] || req.protocol || 'https';
+      targetUrl = \`\${proto}://\${req.headers.host}/\${webPath.split('/').map(encodeURIComponent).join('/')}\`;
     }
 
-    const fetchHeaders = { 'User-Agent': 'Mudhakkir-PDF-Reader/1.0' };
-    const clientRange = typeof req.headers.range === 'string' ? req.headers.range.trim() : '';
-    if (clientRange) {
-      fetchHeaders.Range = clientRange;
-    }
-
-    const response = await fetch(targetUrl, {
-      redirect: 'follow',
-      headers: fetchHeaders
-    });
-    if (!response.ok) {
-      return res.status(response.status).json({ error: 'تعذر جلب ملف PDF' });
-    }
-    const buf = Buffer.from(await response.arrayBuffer());
-    res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', 'inline');
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Expose-Headers', 'Accept-Ranges, Content-Range, Content-Length');
-    res.setHeader('Accept-Ranges', response.headers.get('accept-ranges') || 'bytes');
-    res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400');
-
-    // Some upstreams ignore Range and answer 200 with the entire PDF. Do not
-    // forward that full body for every range request made by an embedded PDF
-    // viewer: honor one byte range locally so Vercel sends only the requested
-    // portion to the browser.
-    if (clientRange && response.status === 200) {
-      const match = clientRange.match(/^bytes=(\d*)-(\d*)$/i);
-      if (match && buf.length > 0) {
-        let start;
-        let end;
-        if (match[1] === '') {
-          const suffixLength = Number(match[2]);
-          if (Number.isSafeInteger(suffixLength) && suffixLength > 0) {
-            start = Math.max(0, buf.length - suffixLength);
-            end = buf.length - 1;
-          }
-        } else {
-          start = Number(match[1]);
-          end = match[2] === '' ? buf.length - 1 : Number(match[2]);
-          if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start > end || start >= buf.length) {
-            start = undefined;
-          } else {
-            end = Math.min(end, buf.length - 1);
-          }
-        }
-
-        if (start === undefined) {
-          res.setHeader('Content-Range', `bytes */${buf.length}`);
-          return res.status(416).end();
-        }
-
-        const partial = buf.subarray(start, end + 1);
-        res.setHeader('Content-Range', `bytes ${start}-${end}/${buf.length}`);
-        res.setHeader('Content-Length', String(partial.length));
-        return res.status(206).send(partial);
-      }
-    }
-
-    if (response.status === 206) {
-      const contentRange = response.headers.get('content-range');
-      if (contentRange) {
-        res.setHeader('Content-Range', contentRange);
-      }
-      res.setHeader('Content-Length', String(buf.length));
-      return res.status(206).send(buf);
-    }
-
-    res.status(200).send(buf);
+    res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=3600');
+    return res.redirect(302, targetUrl);
   } catch (err) {
-    console.error('PDF proxy error:', err);
-    res.status(500).json({ error: 'تعذر تحميل ملف PDF' });
+    console.error('PDF redirect error:', err);
+    return res.status(500).json({ error: 'تعذر إعداد تنزيل ملف PDF' });
   }
 });
 
