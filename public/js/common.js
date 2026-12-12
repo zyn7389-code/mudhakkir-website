@@ -953,6 +953,9 @@ function initStudyTimeTracker() {
         widget.id = 'study-time-widget';
         widget.className = 'study-time-widget';
         widget.title = 'وسامك ووقتك في طلب العلم (انقر للتفاصيل)';
+        widget.setAttribute('role', 'button');
+        widget.setAttribute('aria-label', 'عرض وسامك ووقت المدارسة');
+        widget.tabIndex = 0;
         widget.innerHTML = `
             <div class="tracker-rank-icon" id="tracker-icon">🌿</div>
             <div class="tracker-info-box">
@@ -962,6 +965,12 @@ function initStudyTimeTracker() {
         `;
         document.body.appendChild(widget);
         widget.addEventListener('click', showStudyRankModal);
+        widget.addEventListener('keydown', (event) => {
+            if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                showStudyRankModal();
+            }
+        });
     }
 
     // 3. قراءة الوقت الإجمالي

@@ -1,6 +1,6 @@
 /**
  * مُذَكِّر - Service Worker للعمل كتطبيق ويب تقدمي (PWA)
- * Cache-First للأصول الثابتة، وNetwork-First للصفحات والمواد التفاعلية
+ * Cache-First للأصول الثابتة والمواد التفاعلية، وNetwork-First للصفحات العامة
  * مع استبعاد مسارات الإدارة وطلبات التعديل تماماً للأمان.
  */
 
@@ -65,6 +65,67 @@ function isLocalInteractiveHtmlRequest(pathname) {
   if (pathname.startsWith('/uploads/') && pathname.endsWith('.html')) return true;
   return pathname.endsWith('.html') && !APP_SHELL_PAGES.has(pathname);
 }
+const SERVICE_WORKER_CACHED_AT_HEADER = 'X-Mudhakkir-SW-Cached-At';
+const RENDERED_HTML_CACHE_TTL_MS = 60 * 60 * 1000;
+
+function storedAtForInteractiveResponse(response) {
+  const savedAt = Number(response.headers.get(SERVICE_WORKER_CACHED_AT_HEADER));
+  if (Number.isFinite(savedAt) && savedAt > 0) return savedAt;
+  const responseDate = Date.parse(response.headers.get('Date') || '');
+  return Number.isFinite(responseDate) ? responseDate : 0;
+}
+
+function isInteractiveCacheFresh(pathname, response) {
+  const storedAt = storedAtForInteractiveResponse(response);
+  if (!storedAt) return false;
+  const maxAge = isRenderHtmlRequest(pathname)
+    ? RENDERED_HTML_CACHE_TTL_MS
+    : 365 * 24 * 60 * 60 * 1000;
+  return Date.now() - storedAt < maxAge;
+}
+
+function responseWithServiceWorkerCacheTime(response, savedAt = Date.now()) {
+  const headers = new Headers(response.headers);
+  headers.set(SERVICE_WORKER_CACHED_AT_HEADER, String(savedAt));
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers
+  });
+}
+
+function stripServiceWorkerCacheMetadata(response) {
+  const headers = new Headers(response.headers);
+  headers.delete(SERVICE_WORKER_CACHED_AT_HEADER);
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers
+  });
+}
+
+async function fetchAndCacheInteractive(request, cache, cached) {
+  let refreshRequest = request;
+  const etag = cached && cached.headers.get('ETag');
+  if (etag) {
+    const headers = new Headers(request.headers);
+    headers.set('If-None-Match', etag);
+    refreshRequest = new Request(request, { headers });
+  }
+
+  const response = await fetch(refreshRequest);
+  if (response.status === 304 && cached) {
+    const refreshed = responseWithServiceWorkerCacheTime(cached, Date.now());
+    await cache.put(request, refreshed.clone());
+    return stripServiceWorkerCacheMetadata(refreshed);
+  }
+
+  if (response && response.status === 200) {
+    await cache.put(request, responseWithServiceWorkerCacheTime(response.clone()));
+  }
+  return response;
+}
+
 
 function isAdminOrUnsafeRequest(request) {
   if (request.method !== 'GET') return true;
@@ -97,25 +158,24 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(event.request.url);
 
-  // Cache-First with background revalidation للمحاضرات التفاعلية (/api/render-html/ والملفات المحلية)
+  // Reader files can exceed 1 MB. Reuse fresh cached copies instead of downloading
+  // the whole document again on every visit; refresh only after their cache lifetime.
   const lowerPath = url.pathname.toLowerCase();
   if (isRenderHtmlRequest(lowerPath) || isLocalInteractiveHtmlRequest(lowerPath)) {
     event.respondWith(
-      caches.open(CACHE_NAME).then((cache) =>
-        cache.match(event.request).then((cached) => {
-          const networkPromise = fetch(event.request).then((res) => {
-            if (res && res.ok) {
-              cache.put(event.request, res.clone());
-            }
-            return res;
-          }).catch(() => cached);
-          if (cached) {
-            event.waitUntil(networkPromise);
-            return cached;
-          }
-          return networkPromise;
-        })
-      )
+      caches.open(CACHE_NAME).then(async (cache) => {
+        const cached = await cache.match(event.request);
+        if (cached && isInteractiveCacheFresh(lowerPath, cached)) {
+          return stripServiceWorkerCacheMetadata(cached);
+        }
+
+        const refresh = fetchAndCacheInteractive(event.request, cache, cached && cached.clone());
+        if (cached) {
+          event.waitUntil(refresh.catch(() => {}));
+          return stripServiceWorkerCacheMetadata(cached);
+        }
+        return refresh;
+      })
     );
     return;
   }

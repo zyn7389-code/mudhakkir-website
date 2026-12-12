@@ -2511,6 +2511,11 @@ img {
     background: rgba(74, 14, 46, 0.95);
 }
 
+.study-time-widget:focus-visible {
+    outline: 3px solid #fff;
+    outline-offset: 4px;
+}
+
 .tracker-rank-icon {
     font-size: 1.6rem;
     width: 38px;
@@ -2552,20 +2557,21 @@ img {
 
 @media (max-width: 600px) {
     .study-time-widget {
-        bottom: 15px;
-        left: 15px;
-        padding: 6px 12px 6px 10px;
+        bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+        left: 12px;
+        width: 46px;
+        height: 46px;
+        justify-content: center;
+        padding: 4px;
+        gap: 0;
     }
-    .tracker-rank-icon {
-        width: 32px;
-        height: 32px;
-        font-size: 1.3rem;
+    .study-time-widget .tracker-info-box {
+        display: none;
     }
-    .tracker-rank-name {
-        font-size: 0.76rem;
-    }
-    .tracker-timer {
-        font-size: 0.72rem;
+    .study-time-widget .tracker-rank-icon {
+        width: 36px;
+        height: 36px;
+        font-size: 1.2rem;
     }
 }
 
