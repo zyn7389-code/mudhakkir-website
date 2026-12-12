@@ -2886,16 +2886,37 @@ app.post('/api/stats/track', async (req, res) => {
       return res.json({ success: true, ignored: true });
     }
 
-    const { type, durationSeconds, sessionTotalSeconds, itemId, itemTitle, path: pagePath, visitorId, isNewVisitor } = req.body || {};
+    const {
+      type,
+      durationSeconds,
+      sessionTotalSeconds,
+      itemId: rawItemId,
+      itemTitle: rawItemTitle,
+      path: rawPagePath,
+      visitorId
+    } = req.body || {};
+    const supportedTypes = new Set(['pageview', 'heartbeat', 'session_end', 'read_item', 'download_pdf']);
+    if (!supportedTypes.has(type)) {
+      return res.json({ success: true, ignored: true });
+    }
+
+    const itemId = typeof rawItemId === 'string' ? rawItemId.trim().slice(0, 120) : '';
+    if ((type === 'read_item' || type === 'download_pdf') && (!itemId || !getMaterialById(itemId))) {
+      return res.json({ success: true, ignored: true });
+    }
+    const itemTitle = typeof rawItemTitle === 'string' ? rawItemTitle.trim().slice(0, 200) : '';
+    const pagePath = typeof rawPagePath === 'string' ? rawPagePath.slice(0, 300) : '';
+    const cleanVisitorId = typeof visitorId === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(visitorId.trim())
+      ? visitorId.trim()
+      : '';
     const stats = await readStatsDataAsync();
 
-    if (type === 'pageview' || type === 'visit') {
+    if (type === 'pageview') {
       stats.pageViews = (stats.pageViews || 0) + 1;
 
-      const cleanVisitorId = typeof visitorId === 'string' ? visitorId.trim().slice(0, 80) : '';
-      const isUniqueNew = Boolean(isNewVisitor) || (cleanVisitorId && !stats.knownVisitors[cleanVisitorId]);
+      const isUniqueNew = Boolean(cleanVisitorId && !stats.knownVisitors[cleanVisitorId]);
 
-      if (type === 'visit' || isUniqueNew) {
+      if (isUniqueNew) {
         stats.totalVisitors = (stats.totalVisitors || 0) + 1;
         const today = new Date().toISOString().slice(0, 10);
         stats.dailyVisits = stats.dailyVisits || {};
@@ -2915,9 +2936,6 @@ app.post('/api/stats/track', async (req, res) => {
       stats.totalReadingSeconds = (stats.totalReadingSeconds || 0) + Math.round(durationSeconds);
     }
 
-    if (type === 'register') {
-      stats.registeredUsers = (stats.registeredUsers || 0) + 1;
-    }
 
     if (type === 'read_item' && itemId) {
       stats.materialsReadCount = stats.materialsReadCount || {};

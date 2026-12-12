@@ -1045,12 +1045,12 @@ function initStudyTimeTracker() {
         }).catch(() => {});
     }
 
-    // 5. إرسال تحديث وقت القراءة الفعلي كل 60 ثانية وعند مغادرة الصفحة عبر sendBeacon
+    // إرسال تحديث وقت القراءة كل 5 دقائق، مع إرسال الوقت المتبقي عند مغادرة الصفحة
     setInterval(() => {
         if (!document.hidden && unsentReadingSeconds > 0) {
             flushReadingTime(false);
         }
-    }, 60000);
+    }, 5 * 60 * 1000);
 
     document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'hidden') {
