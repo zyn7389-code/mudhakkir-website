@@ -2147,12 +2147,10 @@ async function writeSupabaseState(stateId, value) {
   if (!hasSupabaseStorageConfig()) throw new Error('Supabase credentials are not configured');
   const res = await fetch(`${SUPABASE_REST_URL}/rest/v1/${SUPABASE_STATE_TABLE}?on_conflict=key`, {
     method: 'POST',
-    headers: {
-      apikey: SUPABASE_SERVER_KEY,
-      Authorization: `Bearer ${SUPABASE_SERVER_KEY}`,
+    headers: getSupabaseRequestHeaders({
       'Content-Type': 'application/json',
       Prefer: 'resolution=merge-duplicates,return=minimal'
-    },
+    }),
     body: JSON.stringify({ key: stateId, value, updated_at: new Date().toISOString() })
   });
   if (!res.ok) throw new Error(`Supabase state write failed: ${res.status}`);
