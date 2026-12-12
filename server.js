@@ -37,9 +37,19 @@ if (fs.existsSync(envPath)) {
 const app = express();
 const PORT = process.env.PORT || 3000;
 const ADMIN_PASSWORD = (process.env.ADMIN_PASSWORD || '').trim();
-const SESSION_SECRET = (process.env.SESSION_SECRET || '').trim() || crypto.randomBytes(32).toString('hex');
-
 const IS_VERCEL = Boolean(process.env.VERCEL);
+const configuredSessionSecret = (process.env.SESSION_SECRET || '').trim();
+const isProduction = IS_VERCEL
+  ? process.env.VERCEL_ENV === 'production'
+  : process.env.NODE_ENV === 'production';
+if (isProduction && configuredSessionSecret.length < 32) {
+  throw new Error('SESSION_SECRET is required in production and must contain at least 32 characters');
+}
+const SESSION_SECRET = configuredSessionSecret || crypto.randomBytes(32).toString('hex');
+if (!configuredSessionSecret) {
+  console.warn('SESSION_SECRET is not configured; local sessions will expire when this process restarts.');
+}
+
 const DATA_FILE = path.join(__dirname, 'data', 'files.json');
 const TMP_DATA_FILE = '/tmp/mudhakkir_files.json';
 const TMP_STATS_FILE = '/tmp/mudhakkir_stats.json';
@@ -377,6 +387,10 @@ app.use('/pdfs', express.static(path.join(PUBLIC_DIR, 'pdfs'), {
     if (filePath.toLowerCase().endsWith('.pdf')) {
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', 'inline');
+      // PDF uploads receive unique filenames, so cache them at the edge and in
+      // browsers instead of invoking the function for every repeat download.
+      res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400');
+      res.setHeader('Vercel-CDN-Cache-Control', 'public, s-maxage=604800, stale-while-revalidate=86400');
     }
   }
 }));
@@ -573,6 +587,42 @@ app.use(express.static(PUBLIC_DIR, {
     }
   }
 }));
+// Interactive materials sometimes embed the same three OTF font files as
+// base64 data URIs in every HTML document. Reuse the already-served shared
+// font assets instead, keeping the material appearance while avoiding
+// retransmitting ~735 KB of font binaries with each document response.
+const SHARED_FONT_BY_SHA256 = new Map();
+[
+  'thmanyahseriftext-Regular.otf',
+  'thmanyahseriftext-Bold.otf',
+  'thmanyahserifdisplay-Bold.otf'
+].forEach((fontName) => {
+  const fontPath = path.join(PUBLIC_DIR, 'fonts', fontName);
+  if (fs.existsSync(fontPath)) {
+    const digest = crypto.createHash('sha256').update(fs.readFileSync(fontPath)).digest('hex');
+    SHARED_FONT_BY_SHA256.set(digest, fontName);
+  }
+});
+
+app.use('/uploads', (req, res, next) => {
+  if (req.method !== 'GET' || !req.path.toLowerCase().endsWith('.html')) return next();
+  const resolvedPath = path.resolve(UPLOADS_DIR, `.${req.path}`);
+  if (!resolvedPath.startsWith(path.resolve(UPLOADS_DIR) + path.sep)) return next();
+
+  fs.readFile(resolvedPath, 'utf8', (err, html) => {
+    if (err) return next(err.code === 'ENOENT' ? undefined : err);
+    const optimizedHtml = html.replace(/url\((['"]?)data:font\/[^,;]+;base64,([A-Za-z0-9+/=]+)\1\)/gi, (match, quote, encodedFont) => {
+      const digest = crypto.createHash('sha256').update(Buffer.from(encodedFont, 'base64')).digest('hex');
+      const sharedFont = SHARED_FONT_BY_SHA256.get(digest);
+      return sharedFont ? `url('/fonts/${sharedFont}')` : match;
+    });
+
+    res.type('html');
+    res.setHeader('Cache-Control', 'public, max-age=31536000, s-maxage=31536000, immutable');
+    res.setHeader('Vercel-CDN-Cache-Control', 'public, s-maxage=31536000, immutable');
+    res.send(optimizedHtml);
+  });
+});
 app.use('/uploads', express.static(UPLOADS_DIR, {
   setHeaders: (res) => {
     res.setHeader('Cache-Control', 'public, max-age=31536000, s-maxage=31536000, immutable');
@@ -3261,6 +3311,43 @@ app.get('/api/proxy-pdf/:id', async (req, res) => {
     res.setHeader('Accept-Ranges', response.headers.get('accept-ranges') || 'bytes');
     res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400');
 
+    // Some upstreams ignore Range and answer 200 with the entire PDF. Do not
+    // forward that full body for every range request made by an embedded PDF
+    // viewer: honor one byte range locally so Vercel sends only the requested
+    // portion to the browser.
+    if (clientRange && response.status === 200) {
+      const match = clientRange.match(/^bytes=(\d*)-(\d*)$/i);
+      if (match && buf.length > 0) {
+        let start;
+        let end;
+        if (match[1] === '') {
+          const suffixLength = Number(match[2]);
+          if (Number.isSafeInteger(suffixLength) && suffixLength > 0) {
+            start = Math.max(0, buf.length - suffixLength);
+            end = buf.length - 1;
+          }
+        } else {
+          start = Number(match[1]);
+          end = match[2] === '' ? buf.length - 1 : Number(match[2]);
+          if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start > end || start >= buf.length) {
+            start = undefined;
+          } else {
+            end = Math.min(end, buf.length - 1);
+          }
+        }
+
+        if (start === undefined) {
+          res.setHeader('Content-Range', `bytes */${buf.length}`);
+          return res.status(416).end();
+        }
+
+        const partial = buf.subarray(start, end + 1);
+        res.setHeader('Content-Range', `bytes ${start}-${end}/${buf.length}`);
+        res.setHeader('Content-Length', String(partial.length));
+        return res.status(206).send(partial);
+      }
+    }
+
     if (response.status === 206) {
       const contentRange = response.headers.get('content-range');
       if (contentRange) {
@@ -4506,19 +4593,39 @@ app.get('/api/posts/:id/image', async (req, res) => {
       const timer = setTimeout(() => controller.abort(), 5000);
       try {
         const imgRes = await fetch(imgUrl, { signal: controller.signal });
-        clearTimeout(timer);
         if (!imgRes.ok) return sendFallbackLogo();
         const contentType = (imgRes.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
-        if (!contentType.startsWith('image/')) return sendFallbackLogo();
-        const arrayBuf = await imgRes.arrayBuffer();
-        const buf = Buffer.from(arrayBuf);
+        if (!['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(contentType)) return sendFallbackLogo();
+
+        const maxImageBytes = 5 * 1024 * 1024;
+        const contentLength = Number(imgRes.headers.get('content-length'));
+        if (Number.isFinite(contentLength) && contentLength > maxImageBytes) return sendFallbackLogo();
+        if (!imgRes.body) return sendFallbackLogo();
+
+        const reader = imgRes.body.getReader();
+        const chunks = [];
+        let totalBytes = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          totalBytes += value.byteLength;
+          if (totalBytes > maxImageBytes) {
+            await reader.cancel();
+            return sendFallbackLogo();
+          }
+          chunks.push(Buffer.from(value));
+        }
+        const buf = Buffer.concat(chunks, totalBytes);
         if (!buf.length) return sendFallbackLogo();
         res.setHeader('Content-Type', contentType);
-        res.setHeader('Cache-Control', 'public, max-age=3600');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Cache-Control', 'public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400');
+        res.setHeader('Vercel-CDN-Cache-Control', 'public, s-maxage=604800, stale-while-revalidate=86400');
         return res.send(buf);
       } catch {
-        clearTimeout(timer);
         return sendFallbackLogo();
+      } finally {
+        clearTimeout(timer);
       }
     }
 
@@ -4995,3 +5102,4 @@ if (require.main === module) {
 }
 
 module.exports = app;
+

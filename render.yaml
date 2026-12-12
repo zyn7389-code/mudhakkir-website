@@ -12,8 +12,9 @@ services:
       - key: PORT
         value: 10000
       - key: ADMIN_PASSWORD
-        generateValue: false
-        value: mudhakkir2024
+        generateValue: true
+      - key: SESSION_SECRET
+        generateValue: true
     disk:
       name: mudhakkir-data
       mountPath: /usr/src/app/uploads
