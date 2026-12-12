@@ -2737,9 +2737,15 @@ app.get('/api/admin/backup', requireAdmin, async (req, res) => {
       }
     }
 
-    const stats = await readStatsDataAsync();
+    const [stats, comments, posts, postVotes, postLikes, itemSaves] = await Promise.all([
+      readStatsDataAsync(),
+      readCommentsDataAsync(),
+      readPostsDataAsync(),
+      readPostVotesDataAsync(),
+      readPostLikesDataAsync(),
+      readItemSavesDataAsync(),
+    ]);
     const adminConfig = readAdminConfig();
-    const comments = await readCommentsDataAsync();
     const ghCfg = readGitHubConfig();
 
     const categoriesMap = {};
@@ -2764,6 +2770,8 @@ app.get('/api/admin/backup', requireAdmin, async (req, res) => {
     const today = new Date().toISOString().slice(0, 10);
     const backupPayload = {
       app: 'mudhakkir',
+      schemaVersion: 2,
+      storageMode: MUDHAKKIR_STORAGE_MODE,
       exportedAt: new Date().toISOString(),
       totalMaterials: files.length,
       categories: Object.keys(categoriesMap).map((name) => ({ name, count: categoriesMap[name] })),
@@ -2781,6 +2789,10 @@ app.get('/api/admin/backup', requireAdmin, async (req, res) => {
         },
       },
       comments,
+      posts,
+      postVotes,
+      postLikes,
+      itemSaves,
     };
 
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
