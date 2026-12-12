@@ -344,7 +344,7 @@ app.get('/sitemap.xml', (req, res) => {
     { loc: `${baseUrl}/`, changefreq: 'daily', priority: '1.0' },
     { loc: `${baseUrl}/library.html`, changefreq: 'daily', priority: '0.9' },
     { loc: `${baseUrl}/about.html`, changefreq: 'monthly', priority: '0.8' },
-    { loc: `${baseUrl}/speaker.html`, changefreq: 'weekly', priority: '0.7' }
+    { loc: `${baseUrl}/updates.html`, changefreq: 'weekly', priority: '0.7' }
   ];
   let materialUrls = [];
   try {
@@ -433,7 +433,7 @@ function buildAbsoluteOgImageUrl(item, origin) {
 // حقن وسوم Open Graph و Twitter Cards ديناميكياً لصفحة المادة عند المشاركة في تيليجرام وواتساب
 app.get(['/item.html', '/item'], (req, res, next) => {
   try {
-    const itemId = (req.query.id || '').trim();
+    const itemId = typeof req.query.id === 'string' ? req.query.id.trim() : '';
     const viewsHtmlPath = path.join(__dirname, 'views', 'item.html');
     const fallbackHtmlPath = path.join(PUBLIC_DIR, 'item.html');
     const itemHtmlPath = fs.existsSync(viewsHtmlPath) ? viewsHtmlPath : fallbackHtmlPath;
@@ -443,13 +443,10 @@ app.get(['/item.html', '/item'], (req, res, next) => {
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
 
-    if (!itemId) {
-      return res.send(html);
-    }
-
-    const item = getMaterialById(itemId);
+    const item = itemId ? getMaterialById(itemId) : null;
     if (!item) {
-      return res.send(html);
+      res.setHeader('X-Robots-Tag', 'noindex');
+      return res.status(404).send(html);
     }
 
     const proto = req.headers['x-forwarded-proto'] || req.protocol || 'https';
@@ -3140,6 +3137,16 @@ app.post('/api/stats/reset', requireAdmin, async (req, res) => {
  * GET /api/files
  * جلب قائمة جميع الملفات مع دعم البحث والفلترة
  */
+// ابحث في العربية دون اشتراط التشكيل أو التطويل أو أشكال الألف المختلفة.
+function normalizeLibrarySearch(value) {
+  return String(value || '').normalize('NFKC').toLowerCase()
+    .replace(/\p{M}|\u0640/gu, '')
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+}
+
 app.get('/api/files', async (req, res) => {
   try {
     let files = getAllMaterials();
@@ -3158,15 +3165,15 @@ app.get('/api/files', async (req, res) => {
       if (format === 'pdf') files = files.filter((f) => f.type === 'pdf' || f.pdfFile || f.pdfUrl);
       if (format === 'html') files = files.filter((f) => f.type === 'html' || f.htmlFile || f.htmlUrl);
     }
+    if (q !== undefined && typeof q !== 'string') {
+      return res.status(400).json({ error: 'صيغة البحث غير صالحة' });
+    }
     if (q) {
-      const query = q.toLowerCase().trim();
-      files = files.filter(
-        (f) =>
-          (f.title && f.title.toLowerCase().includes(query)) ||
-          (f.description && f.description.toLowerCase().includes(query)) ||
-          (f.speaker && f.speaker.toLowerCase().includes(query)) ||
-          (f.category && f.category.toLowerCase().includes(query))
-      );
+      const terms = normalizeLibrarySearch(q.slice(0, 200)).split(' ').filter(Boolean);
+      files = files.filter((f) => {
+        const searchable = normalizeLibrarySearch([f.title, f.description, f.speaker, f.category].filter(Boolean).join(' '));
+        return terms.every((term) => searchable.includes(term));
+      });
     }
 
     const stats = await readStatsDataAsync();
