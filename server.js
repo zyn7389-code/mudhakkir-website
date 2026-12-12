@@ -587,6 +587,42 @@ app.use(express.static(PUBLIC_DIR, {
     }
   }
 }));
+// Interactive materials sometimes embed the same three OTF font files as
+// base64 data URIs in every HTML document. Reuse the already-served shared
+// font assets instead, keeping the material appearance while avoiding
+// retransmitting ~735 KB of font binaries with each document response.
+const SHARED_FONT_BY_SHA256 = new Map();
+[
+  'thmanyahseriftext-Regular.otf',
+  'thmanyahseriftext-Bold.otf',
+  'thmanyahserifdisplay-Bold.otf'
+].forEach((fontName) => {
+  const fontPath = path.join(PUBLIC_DIR, 'fonts', fontName);
+  if (fs.existsSync(fontPath)) {
+    const digest = crypto.createHash('sha256').update(fs.readFileSync(fontPath)).digest('hex');
+    SHARED_FONT_BY_SHA256.set(digest, fontName);
+  }
+});
+
+app.use('/uploads', (req, res, next) => {
+  if (req.method !== 'GET' || !req.path.toLowerCase().endsWith('.html')) return next();
+  const resolvedPath = path.resolve(UPLOADS_DIR, `.${req.path}`);
+  if (!resolvedPath.startsWith(path.resolve(UPLOADS_DIR) + path.sep)) return next();
+
+  fs.readFile(resolvedPath, 'utf8', (err, html) => {
+    if (err) return next(err.code === 'ENOENT' ? undefined : err);
+    const optimizedHtml = html.replace(/url\((['"]?)data:font\/[^,;]+;base64,([A-Za-z0-9+/=]+)\1\)/gi, (match, quote, encodedFont) => {
+      const digest = crypto.createHash('sha256').update(Buffer.from(encodedFont, 'base64')).digest('hex');
+      const sharedFont = SHARED_FONT_BY_SHA256.get(digest);
+      return sharedFont ? `url('/fonts/${sharedFont}')` : match;
+    });
+
+    res.type('html');
+    res.setHeader('Cache-Control', 'public, max-age=31536000, s-maxage=31536000, immutable');
+    res.setHeader('Vercel-CDN-Cache-Control', 'public, s-maxage=31536000, immutable');
+    res.send(optimizedHtml);
+  });
+});
 app.use('/uploads', express.static(UPLOADS_DIR, {
   setHeaders: (res) => {
     res.setHeader('Cache-Control', 'public, max-age=31536000, s-maxage=31536000, immutable');
