@@ -678,11 +678,41 @@ function initAuthUI() {
 function setupMobileMenu() {
     const mobileBtn = document.querySelector('.mobile-menu-btn');
     const mainNav = document.querySelector('.main-nav');
-    if (mobileBtn && mainNav) {
-        mobileBtn.addEventListener('click', () => {
-            mainNav.classList.toggle('active');
-        });
-    }
+    if (!mobileBtn || !mainNav) return;
+
+    mainNav.id = mainNav.id || 'main-navigation';
+    if (!mainNav.hasAttribute('aria-label')) mainNav.setAttribute('aria-label', 'القائمة الرئيسية');
+    mainNav.querySelectorAll('.nav-link.active').forEach(link => link.setAttribute('aria-current', 'page'));
+    mobileBtn.setAttribute('aria-controls', mainNav.id);
+
+    const setOpen = (open) => {
+        mainNav.classList.toggle('open', open);
+        mobileBtn.setAttribute('aria-expanded', String(open));
+        mobileBtn.setAttribute('aria-label', open ? 'إغلاق القائمة' : 'فتح القائمة');
+    };
+
+    setOpen(false);
+    mobileBtn.addEventListener('click', () => setOpen(!mainNav.classList.contains('open')));
+    document.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && mainNav.classList.contains('open')) {
+            setOpen(false);
+            mobileBtn.focus();
+        }
+    });
+    document.addEventListener('click', event => {
+        if (mainNav.classList.contains('open') && !mainNav.contains(event.target) && !mobileBtn.contains(event.target)) {
+            setOpen(false);
+        }
+    });
+    mainNav.addEventListener('click', event => {
+        if (event.target.closest('a')) setOpen(false);
+    });
+    const desktop = window.matchMedia('(min-width: 769px)');
+    const onDesktop = event => {
+        if (event.matches) setOpen(false);
+    };
+    if (desktop.addEventListener) desktop.addEventListener('change', onDesktop);
+    else if (desktop.addListener) desktop.addListener(onDesktop);
 }
 
 // ==============================
