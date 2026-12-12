@@ -3561,7 +3561,7 @@ app.get('/api/proxy-pdf/:id', (req, res) => {
     let targetUrl = rawPdf.trim();
     const driveMatch = targetUrl.match(/(?:file\/d\/|uc\?[^\s]*id=|open\?id=|document\/d\/|[?&]id=)([a-zA-Z0-9_-]+)/);
     if (driveMatch && driveMatch[1]) {
-      targetUrl = `https://drive.google.com/uc?export=download&id=\${driveMatch[1]}`;
+      targetUrl = `https://drive.google.com/uc?export=download&id=${driveMatch[1]}`;
     } else if (/^https?:\/\//i.test(targetUrl)) {
       const parsed = new URL(targetUrl);
       if (parsed.protocol !== 'https:') {
@@ -3587,9 +3587,9 @@ app.get('/api/proxy-pdf/:id', (req, res) => {
 
       const webPath = localPublicPath
         ? path.relative(PUBLIC_DIR, localPublicPath).replace(/\\/g, '/')
-        : (cleanRel.startsWith('pdfs/') ? cleanRel : `pdfs/\${baseName}`);
+        : (cleanRel.startsWith('pdfs/') ? cleanRel : `pdfs/${baseName}`);
       const proto = req.headers['x-forwarded-proto'] || req.protocol || 'https';
-      targetUrl = `\${proto}://\${req.headers.host}/\${webPath.split('/').map(encodeURIComponent).join('/')}`;
+      targetUrl = `${proto}://${req.headers.host}/${webPath.split('/').map(encodeURIComponent).join('/')}`;
     }
 
     res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=3600');
