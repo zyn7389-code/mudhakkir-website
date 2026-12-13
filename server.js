@@ -117,7 +117,8 @@ function isRestrictedCorsRoute(req) {
     p.startsWith('/api/github-') ||
     p === '/api/stats/admin' ||
     p === '/api/stats/reset' ||
-    p === '/api/speakers/sync-photos'
+    p === '/api/speakers/sync-photos' ||
+    p === '/api/speaker-photo'
   ) {
     return true;
   }
@@ -3484,11 +3485,14 @@ async function findSpeakerPhoto({ name, bio, files }) {
  * GET /api/speaker-photo?name=...&bio=...
  * جلب صورة المقدّم تلقائياً بالاسم والنبذة
  */
-app.get('/api/speaker-photo', async (req, res) => {
+app.get('/api/speaker-photo', requireAdmin, async (req, res) => {
   try {
+    const name = typeof req.query.name === 'string' ? req.query.name.trim() : '';
+    const bio = typeof req.query.bio === 'string' ? req.query.bio.trim().slice(0, 500) : '';
+    if (name.length < 2 || name.length > 180) return res.status(400).json({ found: false, error: 'اسم المقدّم غير صالح' });
     const result = await findSpeakerPhoto({
-      name: req.query.name,
-      bio: req.query.bio,
+      name,
+      bio,
       files: getAllMaterials(),
     });
     res.json(result);
@@ -4078,6 +4082,7 @@ function getEffectiveAdminEmail(cfg) {
  * جلب معرّف Google Client ID وإعدادات الظهور فقط للعامة (ولا يكشف بريد المدير إلا للمدير الموثق)
  */
 app.get('/api/admin-config', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   const cfg = readAdminConfig();
   const response = {
     googleClientId: getEffectiveGoogleClientId(cfg),
@@ -4112,6 +4117,7 @@ app.post('/api/admin-config', requireAdmin, (req, res) => {
  * جلب حالة إعدادات النشر التلقائي عبر GitHub (لا يكشف أي بيانات حساسة لغير المدير الموثق)
  */
 app.get('/api/github-config', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   const cfg = readGitHubConfig();
   const isConfigured = Boolean(cfg.owner && cfg.repo && cfg.token);
   const isAdmin = isRequestAdmin(req);
@@ -4168,6 +4174,7 @@ app.post('/api/verify-admin', checkAuthRateLimit, requireAdmin, (req, res) => {
 
 /** POST /api/auth/google — التحقق من توكن Google Identity رسمياً عبر خادم Google */
 app.post('/api/auth/google', checkAuthRateLimit, (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   const { credential } = req.body || {};
   if (!credential || typeof credential !== 'string') {
     return res.status(400).json({ error: 'رمز التحقق من Google غير متوفر' });
