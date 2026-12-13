@@ -116,6 +116,7 @@ function isRestrictedCorsRoute(req) {
     p === '/api/verify-admin' ||
     p === '/api/admin-config' ||
     p === '/api/auth/session' ||
+    p === '/api/account/library' ||
     p === '/api/auth/google' ||
     p.startsWith('/api/github-') ||
     p === '/api/stats/admin' ||
@@ -2360,7 +2361,11 @@ async function readItemSavesSnapshot() {
 }
 
 async function commitSupabaseItemSaves(snapshot, value) {
-  const key = scopedStateId('item_saves');
+  return commitVersionedSupabaseState('item_saves', snapshot, value);
+}
+
+async function commitVersionedSupabaseState(stateId, snapshot, value) {
+  const key = scopedStateId(stateId);
   const previous = snapshot.version ? Date.parse(snapshot.version) : 0;
   const updated_at = new Date(Math.max(Date.now(), previous + 1)).toISOString();
   const query = snapshot.version
@@ -2374,11 +2379,11 @@ async function commitSupabaseItemSaves(snapshot, value) {
     }),
     body: JSON.stringify(snapshot.version ? { value, updated_at } : { key, value, updated_at })
   });
-  if (!res.ok) throw new Error(`Supabase item saves write failed: ${res.status}`);
+  if (!res.ok) throw new Error(`Supabase versioned state write failed: ${res.status}`);
   const rows = await res.json();
-  if (!Array.isArray(rows) || rows.length > 1) throw new Error('Invalid Supabase item saves write result');
+  if (!Array.isArray(rows) || rows.length > 1) throw new Error('Invalid Supabase versioned state write result');
   if (!rows.length) return null;
-  if (!Number.isFinite(Date.parse(rows[0].updated_at))) throw new Error('Invalid committed item saves version');
+  if (!Number.isFinite(Date.parse(rows[0].updated_at))) throw new Error('Invalid committed state version');
   return rows[0].updated_at;
 }
 
@@ -2486,6 +2491,163 @@ function verifyUserToken(token) {
     return null;
   }
 }
+
+// Private account library. Each account has a separate durable row; the
+// account identifier is derived only from the verified session on the server.
+const ACCOUNT_LIBRARY_HISTORY_LIMIT = 50;
+const ACCOUNT_LIBRARY_BATCH_LIMIT = 100;
+const accountLibraryRate = new Map();
+
+function emptyAccountLibrary() {
+  return { revision: 0, favorites: {}, history: [] };
+}
+
+function validAccountLibrary(value) {
+  if (!value || !Number.isSafeInteger(value.revision) || value.revision < 0 ||
+      !value.favorites || typeof value.favorites !== 'object' || Array.isArray(value.favorites) ||
+      !Array.isArray(value.history)) throw new Error('Invalid account library snapshot');
+  return value;
+}
+
+function accountLibraryId(email) {
+  return 'library:' + crypto.createHmac('sha256', SESSION_SECRET).update('account-library:' + email).digest('hex');
+}
+
+async function readAccountLibrary(stateId) {
+  if (isHybridStorageEnabled()) {
+    if (!hasSupabaseStorageConfig()) throw new Error('Account library storage unavailable');
+    const query = new URLSearchParams({ key: `eq.${scopedStateId(stateId)}`, select: 'value,updated_at' });
+    const response = await fetch(`${SUPABASE_REST_URL}/rest/v1/${SUPABASE_STATE_TABLE}?${query}`, {
+      headers: getSupabaseRequestHeaders({ Accept: 'application/json' })
+    });
+    if (!response.ok) throw new Error(`Account library read failed: ${response.status}`);
+    const rows = await response.json();
+    if (!Array.isArray(rows) || rows.length > 1) throw new Error('Invalid account library read result');
+    if (!rows.length) return { value: emptyAccountLibrary(), version: null };
+    if (!Number.isFinite(Date.parse(rows[0].updated_at))) throw new Error('Invalid account library version');
+    return { value: validAccountLibrary(rows[0].value), version: rows[0].updated_at };
+  }
+  if (!hasRedisConfig()) throw new Error('Account library storage unavailable');
+  const raw = await analyticsCommand(['GET', `${REDIS_KEY_PREFIX}:${stateId}`]);
+  return { value: raw === null ? emptyAccountLibrary() : validAccountLibrary(JSON.parse(raw)), raw };
+}
+
+function compareLibraryOperations(a, b) {
+  return a.at - b.at || a.id.localeCompare(b.id);
+}
+
+function applyAccountLibraryOperations(previous, operations) {
+  const next = { revision: previous.revision, favorites: { ...previous.favorites }, history: [...previous.history] };
+  let changed = false;
+  for (const op of operations) {
+    if (op.type === 'read') {
+      const existing = next.history.find(entry => entry.itemId === op.itemId);
+      if (existing && existing.at >= op.at) continue;
+      next.history = next.history.filter(entry => entry.itemId !== op.itemId);
+      next.history.push({ itemId: op.itemId, at: op.at });
+      changed = true;
+      continue;
+    }
+    const existing = Object.hasOwn(next.favorites, op.itemId) ? next.favorites[op.itemId] : null;
+    // Import only adds a previously unknown item; it never resurrects an
+    // account bookmark that was explicitly removed on another device.
+    if (op.type === 'import_save' && existing) continue;
+    if (existing && compareLibraryOperations(op, existing) <= 0) continue;
+    next.favorites[op.itemId] = { saved: op.type !== 'unsave', at: op.at, id: op.id };
+    changed = true;
+  }
+  next.history = next.history.sort((a, b) => b.at - a.at || a.itemId.localeCompare(b.itemId)).slice(0, ACCOUNT_LIBRARY_HISTORY_LIMIT);
+  if (!changed) return previous;
+  next.revision += 1;
+  return next;
+}
+
+function formatAccountLibrary(value) {
+  return {
+    revision: value.revision,
+    savedIds: Object.entries(value.favorites).filter(([id, entry]) => entry.saved && getMaterialById(id)).map(([id]) => id),
+    history: value.history.flatMap(entry => {
+      const material = getMaterialById(entry.itemId);
+      return material ? [{ id: entry.itemId, title: material.title || '', timestamp: new Date(entry.at).toISOString() }] : [];
+    })
+  };
+}
+
+async function mutateAccountLibrary(stateId, operations) {
+  let snapshot = await readAccountLibrary(stateId);
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const next = applyAccountLibraryOperations(snapshot.value, operations);
+    if (next === snapshot.value) return next;
+    if (isHybridStorageEnabled()) {
+      if (await commitVersionedSupabaseState(stateId, snapshot, next)) return next;
+      snapshot = await readAccountLibrary(stateId);
+    } else {
+      const key = `${REDIS_KEY_PREFIX}:${stateId}`;
+      const version = snapshot.raw === null ? 'missing' : crypto.createHash('sha1').update(snapshot.raw).digest('hex');
+      const reply = await analyticsCommand(['EVAL', COMMIT_STATS, 1, key, version, JSON.stringify(next)]);
+      if (Array.isArray(reply) && reply[0] === 1) return next;
+      if (!Array.isArray(reply) || reply[0] !== 0 || reply.length !== 2) throw new Error('Invalid account library commit response');
+      snapshot = { raw: reply[1], value: reply[1] === null ? emptyAccountLibrary() : validAccountLibrary(JSON.parse(reply[1])) };
+    }
+  }
+  throw new Error('Too many concurrent account library updates');
+}
+
+function accountLibraryAuth(req, res, next) {
+  res.set('Cache-Control', 'private, no-store');
+  const user = verifyUserToken(String(req.headers['x-user-token'] || ''));
+  if (!user || typeof user.email !== 'string' || !user.email || !configuredSessionSecret) {
+    return res.status(401).json({ error: 'يرجى تسجيل الدخول مجددًا لمزامنة مكتبتك' });
+  }
+  req.accountLibraryId = accountLibraryId(user.email);
+  // Bound repeated requests from one account without a paid rate-limit service.
+  const now = Date.now();
+  let entry = accountLibraryRate.get(req.accountLibraryId);
+  if (!entry || entry.resetAt <= now) {
+    if (accountLibraryRate.size >= 5000) {
+      for (const [key, record] of accountLibraryRate) if (record.resetAt <= now) accountLibraryRate.delete(key);
+      if (accountLibraryRate.size >= 5000) accountLibraryRate.delete(accountLibraryRate.keys().next().value);
+    }
+    entry = { count: 0, resetAt: now + 60000 };
+    accountLibraryRate.set(req.accountLibraryId, entry);
+  }
+  if (++entry.count > 60) return res.status(429).json({ error: 'طلبات مزامنة كثيرة، حاول بعد قليل' });
+  next();
+}
+
+app.get('/api/account/library', accountLibraryAuth, async (req, res) => {
+  try {
+    const snapshot = await readAccountLibrary(req.accountLibraryId);
+    res.json(formatAccountLibrary(snapshot.value));
+  } catch (err) {
+    console.warn('Account library read failed:', err.message);
+    res.status(503).json({ error: 'تعذر الاتصال بمكتبتك، حاول مرة أخرى' });
+  }
+});
+
+app.post('/api/account/library', accountLibraryAuth, async (req, res) => {
+  const operations = req.body?.operations;
+  if (!Array.isArray(operations) || operations.length === 0 || operations.length > ACCOUNT_LIBRARY_BATCH_LIMIT) {
+    return res.status(400).json({ error: 'طلبات المزامنة غير صالحة' });
+  }
+  const now = Date.now();
+  if (operations.some(op => !op || !['save', 'unsave', 'import_save', 'read'].includes(op.type) ||
+      typeof op.itemId !== 'string' || op.itemId.length > 120 ||
+      typeof op.id !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(op.id) ||
+      !Number.isSafeInteger(op.at) || op.at < 0 || op.at > now + 5 * 60 * 1000)) {
+    return res.status(400).json({ error: 'بيانات المزامنة غير صالحة' });
+  }
+  // A deleted material may still be in a device's offline queue. Acknowledge
+  // the batch without resurrecting deleted records or blocking other items.
+  const valid = operations.filter(op => getMaterialById(op.itemId));
+  try {
+    const value = await mutateAccountLibrary(req.accountLibraryId, valid);
+    res.json(formatAccountLibrary(value));
+  } catch (err) {
+    console.warn('Account library write failed:', err.message);
+    res.status(503).json({ error: 'تعذر مزامنة المكتبة، حاول مرة أخرى' });
+  }
+});
 
 /** فحص ما إذا كان الطلب يحمل صلاحية مدير موثقة (عبر التوكن الموقع أو كلمة المرور الرسمية) */
 function isRequestAdmin(req) {
