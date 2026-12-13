@@ -42,6 +42,10 @@ const configuredSessionSecret = (process.env.SESSION_SECRET || '').trim();
 const isProduction = IS_VERCEL
   ? process.env.VERCEL_ENV === 'production'
   : process.env.NODE_ENV === 'production';
+// Production retains its existing keys. Preview and development cannot accidentally update them.
+const DATA_SCOPE = isProduction ? 'production' : IS_VERCEL ? 'preview' : 'development';
+const REDIS_KEY_PREFIX = DATA_SCOPE === 'production' ? 'mudhakkir' : `mudhakkir:${DATA_SCOPE}`;
+const scopedStateId = id => DATA_SCOPE === 'production' ? id : `${DATA_SCOPE}:${id}`;
 if (isProduction && configuredSessionSecret.length < 32) {
   throw new Error('SESSION_SECRET is required in production and must contain at least 32 characters');
 }
@@ -814,13 +818,13 @@ function getMaterialById(id) {
 /** إعدادات Upstash Redis REST API للإحصائيات الدائمة على Vercel */
 const REDIS_REST_URL = (process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL || '').replace(/\/+$/, '');
 const REDIS_REST_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN || '';
-const STATS_REDIS_KEY = 'mudhakkir:analytics';
-const COMMENTS_REDIS_KEY = 'mudhakkir:comments';
+const STATS_REDIS_KEY = `${REDIS_KEY_PREFIX}:analytics`;
+const COMMENTS_REDIS_KEY = `${REDIS_KEY_PREFIX}:comments`;
 const TMP_COMMENTS_FILE = '/tmp/mudhakkir_comments.json';
-const POSTS_REDIS_KEY = 'mudhakkir:posts';
-const POST_VOTES_REDIS_KEY = 'mudhakkir:post_votes';
-const POST_LIKES_REDIS_KEY = 'mudhakkir:post_likes';
-const ITEM_SAVES_REDIS_KEY = 'mudhakkir:item_saves';
+const POSTS_REDIS_KEY = `${REDIS_KEY_PREFIX}:posts`;
+const POST_VOTES_REDIS_KEY = `${REDIS_KEY_PREFIX}:post_votes`;
+const POST_LIKES_REDIS_KEY = `${REDIS_KEY_PREFIX}:post_likes`;
+const ITEM_SAVES_REDIS_KEY = `${REDIS_KEY_PREFIX}:item_saves`;
 let memoryPosts = [];
 let memoryPostVotes = {};
 let memoryPostLikes = {};
@@ -2084,7 +2088,7 @@ const SUPABASE_REST_URL = (process.env.SUPABASE_URL || '').replace(/\/+$/, '');
 const SUPABASE_SERVER_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY || '';
 const SUPABASE_STATE_TABLE = 'mudhakkir_state';
 const HYBRID_CACHE_TTL_SECONDS = 15;
-const HYBRID_CACHE_PREFIX = 'mudhakkir:cache:state:';
+const HYBRID_CACHE_PREFIX = `${REDIS_KEY_PREFIX}:cache:state:`;
 const MUDHAKKIR_STORAGE_MODE = String(process.env.MUDHAKKIR_STORAGE_MODE || 'redis').trim().toLowerCase();
 const STORAGE_MIGRATION_ITEMS = [
   { id: 'comments', redisKey: COMMENTS_REDIS_KEY },
@@ -2140,7 +2144,7 @@ async function writeUpstashJsonValue(redisKey, value, ttlSeconds = 0) {
 
 async function readSupabaseState(stateId) {
   if (!hasSupabaseStorageConfig()) throw new Error('Supabase credentials are not configured');
-  const query = new URLSearchParams({ key: `eq.${stateId}`, select: 'value' });
+  const query = new URLSearchParams({ key: `eq.${scopedStateId(stateId)}`, select: 'value' });
   const res = await fetch(`${SUPABASE_REST_URL}/rest/v1/${SUPABASE_STATE_TABLE}?${query}`, {
     headers: getSupabaseRequestHeaders({ Accept: 'application/json' })
   });
@@ -2157,7 +2161,7 @@ async function writeSupabaseState(stateId, value) {
       'Content-Type': 'application/json',
       Prefer: 'resolution=merge-duplicates,return=minimal'
     }),
-    body: JSON.stringify({ key: stateId, value, updated_at: new Date().toISOString() })
+    body: JSON.stringify({ key: scopedStateId(stateId), value, updated_at: new Date().toISOString() })
   });
   if (!res.ok) throw new Error(`Supabase state write failed: ${res.status}`);
 }
@@ -2646,6 +2650,7 @@ app.get('/api/health', (req, res) => {
   res.json({
     status: 'ok',
     app: 'mudhakkir',
+    dataScope: DATA_SCOPE,
     uptimeSeconds: Math.floor(process.uptime()),
     timestamp: new Date().toISOString(),
   });
