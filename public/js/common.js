@@ -907,7 +907,10 @@ async function sendAccountLibrary(account, refresh) {
                 cache: 'no-store',
                 keepalive: Boolean(pending.length),
                 signal: controller.signal,
-                ...(pending.length ? { body: JSON.stringify({ operations: pending.map(({ value: { type, itemId, at, id } }) => ({ type, itemId, at, id })) }) } : {})
+                ...(pending.length ? { body: JSON.stringify({
+                    visitorId: getMudhakkirVisitorMeta().visitorId,
+                    operations: pending.map(({ value: { type, itemId, at, id } }) => ({ type, itemId, at, id }))
+                }) } : {})
             });
             if (response.status === 401) {
                 setAccountLibraryStatus(account, 'انتهت جلسة المزامنة. سجّل الدخول مجددًا.');
@@ -918,11 +921,14 @@ async function sendAccountLibrary(account, refresh) {
             if (!Number.isSafeInteger(data.revision) || !Array.isArray(data.savedIds) || !Array.isArray(data.history)) throw new Error('Invalid library response');
             if (libraryAccount()?.prefix !== account.prefix) return;
             if (data.revision >= accountLibraryCache(account).revision) {
-                localStorage.setItem(account.prefix + 'cache', JSON.stringify(data));
+                localStorage.setItem(account.prefix + 'cache', JSON.stringify({ revision: data.revision, savedIds: data.savedIds, history: data.history }));
             }
             for (const entry of pending) localStorage.removeItem(entry.key);
             refresh = false;
             notifyAccountLibraryChanged();
+            for (const [id, count] of Object.entries(data.saveCounts || {})) {
+                if (typeof count === 'number') updateSaveCountBadges(id, count);
+            }
         } catch {
             setAccountLibraryStatus(account, 'تعذرت المزامنة مؤقتًا. ستُعاد المحاولة عند الاتصال.');
             return;
@@ -1071,16 +1077,19 @@ function toggleSaveItem(id, title, btn) {
     }
     showToast(alreadySaved ? 'تمت إزالة المادة من مكتبتك المحفوظة' : 'تم حفظ المادة في «مكتبتي» بنجاح', alreadySaved ? 'info' : 'success');
 
-    try {
-        localStorage.setItem(PENDING_SAVE_PREFIX + id, JSON.stringify({
-            action,
-            revision: Date.now() + '-' + Math.random().toString(36).slice(2)
-        }));
-        flushPendingSaves();
-    } catch {
-        showToast('تم تحديث مكتبتك، وتعذر إرسال عدّاد الحفظ', 'info');
+    if (account) {
+        syncAccountLibrary();
+    } else {
+        try {
+            localStorage.setItem(PENDING_SAVE_PREFIX + id, JSON.stringify({
+                action,
+                revision: Date.now() + '-' + Math.random().toString(36).slice(2)
+            }));
+            flushPendingSaves();
+        } catch {
+            showToast('تم تحديث مكتبتك، وتعذر إرسال عدّاد الحفظ', 'info');
+        }
     }
-    if (account) syncAccountLibrary();
     notifyAccountLibraryChanged();
 }
 
