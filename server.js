@@ -117,6 +117,7 @@ function isRestrictedCorsRoute(req) {
     p === '/api/admin-config' ||
     p === '/api/auth/session' ||
     p === '/api/account/library' ||
+    p.startsWith('/api/account/annotations/') ||
     p === '/api/auth/google' ||
     p.startsWith('/api/github-') ||
     p === '/api/stats/admin' ||
@@ -613,6 +614,33 @@ const SHARED_FONT_BY_SHA256 = new Map();
   }
 });
 
+// All currently published interactive files use the same reader template.
+// Patch its known lifecycle points so the original selection, colors,
+// paragraph offsets and rendering logic remain intact.
+function attachReaderAnnotationBridge(html, documentRef) {
+  if (!isRegisteredAnnotationDocument(documentRef)) return html;
+  const start = '<script>var SITE=';
+  const storage = 'function ls(k,v){try{if(v===undefined)return JSON.parse(localStorage.getItem(k));localStorage.setItem(k,JSON.stringify(v))}catch(e){return null}}';
+  const initial = 'st.hl=st.hl||[];';
+  const save = 'function save(){ls(KEY,st);cnt()}';
+  const end = /route\(\);\s*\}\)\(\);\s*<\/script>/;
+  if (![start, storage, initial, save].every(anchor => html.includes(anchor)) || !end.test(html)) return html;
+
+  return html
+    .replace(start, '<script src="/js/annotation-sync.js?v=20261214-1"></script>' + start)
+    .replace(storage, 'var mdAnnotations=null;function ls(k,v){try{if(v===undefined)return JSON.parse(localStorage.getItem(k));if(k===KEY&&mdAnnotations&&v===st)v=mdAnnotations.legacyStorageValue(v);localStorage.setItem(k,JSON.stringify(v))}catch(e){return null}}')
+    .replace(initial, initial + 'if(window.MudhakkirAnnotations){mdAnnotations=window.MudhakkirAnnotations.connect(' +
+      JSON.stringify(documentRef) + ',st.hl);st.hl=mdAnnotations.initialHighlights()}')
+    .replace(save, 'function save(){if(mdAnnotations)mdAnnotations.capture(st.hl);ls(KEY,st);cnt()}')
+    .replace(end, `route();
+if(mdAnnotations)mdAnnotations.start(function(next){
+  var touched={};st.hl.forEach(function(h){touched[h.p]=1});st.hl=next;relink();st.hl.forEach(function(h){touched[h.p]=1});
+  Object.keys(touched).forEach(function(id){var p=pel(id);if(p)renderP(p)});cnt();if(cur=="saved")renderSaved();
+});
+})();
+</script>`);
+}
+
 app.use('/uploads', (req, res, next) => {
   if (req.method !== 'GET' || !req.path.toLowerCase().endsWith('.html')) return next();
   const resolvedPath = path.resolve(UPLOADS_DIR, `.${req.path}`);
@@ -629,7 +657,7 @@ app.use('/uploads', (req, res, next) => {
     res.type('html');
     res.setHeader('Cache-Control', 'public, max-age=31536000, s-maxage=31536000, immutable');
     res.setHeader('Vercel-CDN-Cache-Control', 'public, s-maxage=31536000, immutable');
-    res.send(optimizedHtml);
+    res.send(attachReaderAnnotationBridge(optimizedHtml, 'upload:' + path.basename(resolvedPath)));
   });
 });
 app.use('/uploads', express.static(UPLOADS_DIR, {
@@ -2575,7 +2603,7 @@ function sealAccountLibrary(stateId, value) {
   };
 }
 
-function openAccountLibrary(stateId, stored) {
+function openPrivateAccountState(stateId, stored, validate) {
   if (stored && stored.encryptionVersion === 1) {
     const iv = Buffer.from(stored.iv, 'base64url');
     const tag = Buffer.from(stored.tag, 'base64url');
@@ -2584,18 +2612,18 @@ function openAccountLibrary(stateId, stored) {
     decipher.setAAD(Buffer.from(scopedStateId(stateId), 'utf8'));
     decipher.setAuthTag(tag);
     const plain = Buffer.concat([decipher.update(Buffer.from(stored.ciphertext, 'base64url')), decipher.final()]);
-    return { value: validAccountLibrary(JSON.parse(plain.toString('utf8'))), needsEncryption: false };
+    return { value: validate(JSON.parse(plain.toString('utf8'))), needsEncryption: false };
   }
   // Existing rows created by the initial library release are migrated using
   // the same compare-and-set guard, without changing their logical revision.
-  return { value: validAccountLibrary(stored), needsEncryption: true };
+  return { value: validate(stored), needsEncryption: true };
 }
 
 function accountLibraryId(email) {
   return 'library:' + crypto.createHmac('sha256', SESSION_SECRET).update('account-library:' + email).digest('hex');
 }
 
-async function readAccountLibrary(stateId) {
+async function readPrivateAccountState(stateId, empty, open) {
   if (isHybridStorageEnabled()) {
     if (!hasSupabaseStorageConfig()) throw new Error('Account library storage unavailable');
     const query = new URLSearchParams({ key: `eq.${scopedStateId(stateId)}`, select: 'value,updated_at' });
@@ -2605,13 +2633,13 @@ async function readAccountLibrary(stateId) {
     if (!response.ok) throw new Error(`Account library read failed: ${response.status}`);
     const rows = await response.json();
     if (!Array.isArray(rows) || rows.length > 1) throw new Error('Invalid account library read result');
-    if (!rows.length) return { value: emptyAccountLibrary(), version: null };
+    if (!rows.length) return { value: empty(), version: null };
     if (!Number.isFinite(Date.parse(rows[0].updated_at))) throw new Error('Invalid account library version');
-    return { ...openAccountLibrary(stateId, rows[0].value), version: rows[0].updated_at };
+    return { ...open(stateId, rows[0].value), version: rows[0].updated_at };
   }
   if (!hasRedisConfig()) throw new Error('Account library storage unavailable');
   const raw = await analyticsCommand(['GET', `${REDIS_KEY_PREFIX}:${stateId}`]);
-  return raw === null ? { value: emptyAccountLibrary(), raw } : { ...openAccountLibrary(stateId, JSON.parse(raw)), raw };
+  return raw === null ? { value: empty(), raw } : { ...open(stateId, JSON.parse(raw)), raw };
 }
 
 function compareLibraryOperations(a, b) {
@@ -2655,25 +2683,30 @@ function formatAccountLibrary(value) {
   };
 }
 
-async function mutateAccountLibrary(stateId, operations) {
-  let snapshot = await readAccountLibrary(stateId);
+async function mutatePrivateAccountState(stateId, operations, empty, open, apply) {
+  let snapshot = await readPrivateAccountState(stateId, empty, open);
   for (let attempt = 0; attempt < 8; attempt++) {
-    const next = applyAccountLibraryOperations(snapshot.value, operations);
+    const next = apply(snapshot.value, operations);
     if (next === snapshot.value && !snapshot.needsEncryption) return next;
     const sealed = sealAccountLibrary(stateId, next);
     if (isHybridStorageEnabled()) {
       if (await commitVersionedSupabaseState(stateId, snapshot, sealed)) return next;
-      snapshot = await readAccountLibrary(stateId);
+      snapshot = await readPrivateAccountState(stateId, empty, open);
     } else {
       const key = `${REDIS_KEY_PREFIX}:${stateId}`;
       const version = snapshot.raw === null ? 'missing' : crypto.createHash('sha1').update(snapshot.raw).digest('hex');
       const reply = await analyticsCommand(['EVAL', COMMIT_STATS, 1, key, version, JSON.stringify(sealed)]);
       if (Array.isArray(reply) && reply[0] === 1) return next;
       if (!Array.isArray(reply) || reply[0] !== 0 || reply.length !== 2) throw new Error('Invalid account library commit response');
-      snapshot = reply[1] === null ? { raw: null, value: emptyAccountLibrary() } : { raw: reply[1], ...openAccountLibrary(stateId, JSON.parse(reply[1])) };
+      snapshot = reply[1] === null ? { raw: null, value: empty() } : { raw: reply[1], ...open(stateId, JSON.parse(reply[1])) };
     }
   }
   throw new Error('Too many concurrent account library updates');
+}
+
+function mutateAccountLibrary(stateId, operations) {
+  return mutatePrivateAccountState(stateId, operations, emptyAccountLibrary,
+    (id, stored) => openPrivateAccountState(id, stored, validAccountLibrary), applyAccountLibraryOperations);
 }
 
 function accountLibraryAuth(req, res, next) {
@@ -2733,6 +2766,124 @@ app.post('/api/account/library', accountLibraryAuth, async (req, res) => {
   } catch (err) {
     console.warn('Account library write failed:', err.message);
     res.status(503).json({ error: 'تعذر مزامنة المكتبة، حاول مرة أخرى' });
+  }
+});
+
+// User highlighting is scoped per registered interactive document. It
+// shares the account encryption and optimistic concurrency implementation,
+// but never overwrites the user's separate bookmarks or reading history.
+const MAX_DOCUMENT_ANNOTATIONS = 4000;
+const MAX_ANNOTATION_OPERATIONS = 20;
+
+function emptyDocumentAnnotations() {
+  return { revision: 0, entries: {} };
+}
+
+function validDocumentAnnotations(value) {
+  if (!value || !Number.isSafeInteger(value.revision) || value.revision < 0 ||
+      !value.entries || typeof value.entries !== 'object' || Array.isArray(value.entries)) {
+    throw new Error('Invalid document annotation snapshot');
+  }
+  return value;
+}
+
+function isRegisteredAnnotationDocument(ref) {
+  if (typeof ref !== 'string') return false;
+  if (ref.startsWith('drive:')) return isRegisteredHtmlFileId(ref.slice(6));
+  if (!/^upload:[A-Za-z0-9_-]+\.html$/i.test(ref)) return false;
+  const filename = ref.slice(7);
+  const matches = value => typeof value === 'string' && [filename, '/uploads/' + filename, 'uploads/' + filename].includes(value.trim());
+  return getAllMaterials().some(material => [material, ...(Array.isArray(material.episodes) ? material.episodes : [])]
+    .some(entry => entry && (matches(entry.htmlUrl) || matches(entry.htmlFile) ||
+      (!entry.htmlUrl && !entry.htmlFile && entry.type === 'html' && matches(entry.filename)))));
+}
+
+function cleanDocumentHighlight(raw, id) {
+  if (!raw || raw.id !== id || !Number.isSafeInteger(raw.c) || raw.c < 0 || raw.c > 10000 ||
+      typeof raw.p !== 'string' || !/^p\d{1,8}$/.test(raw.p) ||
+      !Number.isSafeInteger(raw.s) || !Number.isSafeInteger(raw.e) || raw.s < 0 || raw.e <= raw.s || raw.e > 1000000 ||
+      typeof raw.t !== 'string' || !raw.t.length || raw.t.length > 20000 ||
+      !Number.isInteger(raw.k) || raw.k < 1 || raw.k > 4 ||
+      !Number.isSafeInteger(raw.ts) || raw.ts < 0 ||
+      (raw.n !== undefined && (typeof raw.n !== 'string' || raw.n.length > 8000))) return null;
+  return { id, c: raw.c, p: raw.p, s: raw.s, e: raw.e, t: raw.t, k: raw.k, ts: raw.ts, ...(raw.n ? { n: raw.n } : {}) };
+}
+
+function normalizeAnnotationOperations(operations) {
+  if (!Array.isArray(operations) || !operations.length || operations.length > MAX_ANNOTATION_OPERATIONS) return null;
+  const now = Date.now();
+  const cleaned = [];
+  for (const op of operations) {
+    if (!op || !['put', 'remove', 'import'].includes(op.type) ||
+        typeof op.id !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(op.id) ||
+        typeof op.highlightId !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(op.highlightId) || op.highlightId === '__proto__' ||
+        !Number.isSafeInteger(op.at) || op.at < 0 || op.at > now + 5 * 60 * 1000) return null;
+    const value = op.type === 'remove' ? null : cleanDocumentHighlight(op.highlight, op.highlightId);
+    if (op.type !== 'remove' && !value) return null;
+    cleaned.push({ type: op.type, id: op.id, highlightId: op.highlightId, at: op.at, value });
+  }
+  return cleaned;
+}
+
+function applyDocumentAnnotations(previous, operations) {
+  const entries = { ...previous.entries };
+  let changed = false;
+  for (const op of operations) {
+    const existing = Object.hasOwn(entries, op.highlightId) ? entries[op.highlightId] : null;
+    // Import does not resurrect a highlight explicitly removed on another device.
+    if (op.type === 'import' && existing) continue;
+    if (existing && (existing.id === op.id || compareLibraryOperations(op, existing) <= 0)) continue;
+    if (!existing && Object.keys(entries).length >= MAX_DOCUMENT_ANNOTATIONS) {
+      const error = new Error('Document annotation limit reached');
+      error.statusCode = 413;
+      throw error;
+    }
+    entries[op.highlightId] = { id: op.id, at: op.at, value: op.value };
+    changed = true;
+  }
+  return changed ? { revision: previous.revision + 1, entries } : previous;
+}
+
+function mutateDocumentAnnotations(stateId, operations) {
+  const open = (id, stored) => {
+    if (stored?.encryptionVersion !== 1) throw new Error('Unencrypted document annotation snapshot');
+    return openPrivateAccountState(id, stored, validDocumentAnnotations);
+  };
+  return mutatePrivateAccountState(stateId, operations, emptyDocumentAnnotations, open, applyDocumentAnnotations);
+}
+
+function annotationDocumentAuth(req, res, next) {
+  if (!isRegisteredAnnotationDocument(req.params.documentRef)) {
+    return res.status(404).json({ error: 'الملف التفاعلي غير مسجل' });
+  }
+  req.annotationStateId = req.accountLibraryId + ':annotations:' + crypto.createHash('sha256').update(req.params.documentRef).digest('hex');
+  next();
+}
+
+function formatDocumentAnnotations(value) {
+  return {
+    revision: value.revision,
+    highlights: Object.values(value.entries).flatMap(entry => entry.value ? [entry.value] : []),
+  };
+}
+
+app.get('/api/account/annotations/:documentRef', accountLibraryAuth, annotationDocumentAuth, async (req, res) => {
+  try {
+    res.json(formatDocumentAnnotations(await mutateDocumentAnnotations(req.annotationStateId, [])));
+  } catch (err) {
+    console.warn('Document annotation read failed:', err.message);
+    res.status(503).json({ error: 'تعذر تحميل التظليلات من حسابك' });
+  }
+});
+
+app.post('/api/account/annotations/:documentRef', accountLibraryAuth, annotationDocumentAuth, async (req, res) => {
+  const operations = normalizeAnnotationOperations(req.body?.operations);
+  if (!operations) return res.status(400).json({ error: 'بيانات التظليل غير صالحة' });
+  try {
+    res.json(formatDocumentAnnotations(await mutateDocumentAnnotations(req.annotationStateId, operations)));
+  } catch (err) {
+    console.warn('Document annotation write failed:', err.message);
+    res.status(err.statusCode === 413 ? 413 : 503).json({ error: 'تعذر مزامنة التظليلات' });
   }
 });
 
@@ -4246,7 +4397,7 @@ app.get('/api/render-html/:fileId', async (req, res) => {
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
-    res.send(htmlContent);
+    res.send(attachReaderAnnotationBridge(htmlContent, 'drive:' + fileId));
   } catch (err) {
     console.error('Error rendering Drive HTML:', err.message);
     if (err.name === 'TimeoutError' || err.name === 'AbortError') return res.status(504).send('انتهت مهلة جلب الملف، يرجى المحاولة لاحقًا');
