@@ -240,3 +240,18 @@ test('Redis executes the analytics script for missing, matching and conflicting 
   assert.deepEqual(commit(version, next), [1]);
   assert.equal(command('GET', key), next);
 });
+
+test('a stale save decision cannot overwrite a newer count for the same material', async () => {
+  const key = 'mudhakkir:preview:analytics';
+  const item = catalog.find(x => x.id);
+  const actual = values.get(key);
+  const stale = JSON.parse(actual);
+  stale.itemSaves[item.id] = (Number(stale.itemSaves[item.id]) || 0) + 1;
+  sharedSnapshot = JSON.stringify(stale);
+  sharedSnapshotReads = 1;
+  const priorWrites = calls.filter(c => c.command === 'SET').length;
+  const response = await post('/api/stats/item-save', { itemId: item.id, action: 'save', visitorId: 'stale-test-saver' });
+  assert.equal(response.status, 409);
+  assert.equal(values.get(key), actual);
+  assert.equal(calls.filter(c => c.command === 'SET').length, priorWrites);
+});
