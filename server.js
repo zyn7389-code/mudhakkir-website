@@ -1044,14 +1044,14 @@ return {1}
 `;
 
 // apply() is synchronous and may be replayed. Return false to skip a write.
-async function updateStatsDataAsync(apply) {
+async function updateStatsDataAsync(apply, snapshot) {
   if (!hasRedisConfig()) {
     if (IS_VERCEL) throw new Error('Persistent analytics storage is not configured');
     const stats = readStatsData(true);
     if (apply(stats) !== false && !writeStatsData(stats)) throw new Error('Local analytics write failed');
     return stats;
   }
-  let raw = await analyticsCommand(['GET', STATS_REDIS_KEY]);
+  let raw = snapshot === undefined ? await analyticsCommand(['GET', STATS_REDIS_KEY]) : snapshot;
   for (let attempt = 0; attempt < 8; attempt++) {
     const stats = statsFromSnapshot(raw);
     if (apply(stats) === false) return stats;
@@ -3076,12 +3076,13 @@ app.post('/api/stats/item-save', checkVoteRateLimit, async (req, res) => {
     const actorKey = cleanVisitorId || ip;
     const saveFingerprint = crypto.createHmac('sha256', SESSION_SECRET).update(`${actorKey}:${itemId}`).digest('hex');
 
-    const [before, savesData] = await Promise.all([
-      readStatsDataAsync({ strict: true }),
+    const [snapshot, savesData] = await Promise.all([
+      hasRedisConfig() ? analyticsCommand(['GET', STATS_REDIS_KEY]) : undefined,
       readItemSavesDataAsync()
     ]);
     const saversList = Array.isArray(savesData[itemId]) ? savesData[itemId] : [];
     const existingIdx = saversList.indexOf(saveFingerprint);
+    const before = snapshot === undefined ? await readStatsDataAsync({ strict: true }) : statsFromSnapshot(snapshot);
     const previous = Math.max(0, Number(before.itemSaves[itemId]) || 0);
     if ((action === 'save' && existingIdx !== -1) || (action === 'unsave' && existingIdx === -1)) {
       return res.json({ itemId, saves: previous });
@@ -3097,7 +3098,7 @@ app.post('/api/stats/item-save', checkVoteRateLimit, async (req, res) => {
         return false;
       }
       current.itemSaves[itemId] = currentSaves;
-    });
+    }, snapshot);
     if (conflict) return res.status(409).json({ error: 'تغيّرت حالة الحفظ، أعد المحاولة' });
     if (action === 'save') saversList.push(saveFingerprint);
     else saversList.splice(existingIdx, 1);
