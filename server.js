@@ -2509,6 +2509,40 @@ function validAccountLibrary(value) {
   return value;
 }
 
+// The account key was already tied to the stable session secret. Derive a
+// separate encryption key and authenticate the scoped account ID with each row.
+const ACCOUNT_LIBRARY_CIPHER_KEY = crypto.createHmac('sha256', SESSION_SECRET)
+  .update('mudhakkir:account-library:encryption:v1').digest();
+
+function sealAccountLibrary(stateId, value) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', ACCOUNT_LIBRARY_CIPHER_KEY, iv);
+  cipher.setAAD(Buffer.from(scopedStateId(stateId), 'utf8'));
+  const ciphertext = Buffer.concat([cipher.update(JSON.stringify(value), 'utf8'), cipher.final()]);
+  return {
+    encryptionVersion: 1,
+    iv: iv.toString('base64url'),
+    ciphertext: ciphertext.toString('base64url'),
+    tag: cipher.getAuthTag().toString('base64url')
+  };
+}
+
+function openAccountLibrary(stateId, stored) {
+  if (stored && stored.encryptionVersion === 1) {
+    const iv = Buffer.from(stored.iv, 'base64url');
+    const tag = Buffer.from(stored.tag, 'base64url');
+    if (iv.length !== 12 || tag.length !== 16) throw new Error('Invalid encrypted account library');
+    const decipher = crypto.createDecipheriv('aes-256-gcm', ACCOUNT_LIBRARY_CIPHER_KEY, iv);
+    decipher.setAAD(Buffer.from(scopedStateId(stateId), 'utf8'));
+    decipher.setAuthTag(tag);
+    const plain = Buffer.concat([decipher.update(Buffer.from(stored.ciphertext, 'base64url')), decipher.final()]);
+    return { value: validAccountLibrary(JSON.parse(plain.toString('utf8'))), needsEncryption: false };
+  }
+  // Existing rows created by the initial library release are migrated using
+  // the same compare-and-set guard, without changing their logical revision.
+  return { value: validAccountLibrary(stored), needsEncryption: true };
+}
+
 function accountLibraryId(email) {
   return 'library:' + crypto.createHmac('sha256', SESSION_SECRET).update('account-library:' + email).digest('hex');
 }
@@ -2525,11 +2559,11 @@ async function readAccountLibrary(stateId) {
     if (!Array.isArray(rows) || rows.length > 1) throw new Error('Invalid account library read result');
     if (!rows.length) return { value: emptyAccountLibrary(), version: null };
     if (!Number.isFinite(Date.parse(rows[0].updated_at))) throw new Error('Invalid account library version');
-    return { value: validAccountLibrary(rows[0].value), version: rows[0].updated_at };
+    return { ...openAccountLibrary(stateId, rows[0].value), version: rows[0].updated_at };
   }
   if (!hasRedisConfig()) throw new Error('Account library storage unavailable');
   const raw = await analyticsCommand(['GET', `${REDIS_KEY_PREFIX}:${stateId}`]);
-  return { value: raw === null ? emptyAccountLibrary() : validAccountLibrary(JSON.parse(raw)), raw };
+  return raw === null ? { value: emptyAccountLibrary(), raw } : { ...openAccountLibrary(stateId, JSON.parse(raw)), raw };
 }
 
 function compareLibraryOperations(a, b) {
@@ -2577,17 +2611,18 @@ async function mutateAccountLibrary(stateId, operations) {
   let snapshot = await readAccountLibrary(stateId);
   for (let attempt = 0; attempt < 8; attempt++) {
     const next = applyAccountLibraryOperations(snapshot.value, operations);
-    if (next === snapshot.value) return next;
+    if (next === snapshot.value && !snapshot.needsEncryption) return next;
+    const sealed = sealAccountLibrary(stateId, next);
     if (isHybridStorageEnabled()) {
-      if (await commitVersionedSupabaseState(stateId, snapshot, next)) return next;
+      if (await commitVersionedSupabaseState(stateId, snapshot, sealed)) return next;
       snapshot = await readAccountLibrary(stateId);
     } else {
       const key = `${REDIS_KEY_PREFIX}:${stateId}`;
       const version = snapshot.raw === null ? 'missing' : crypto.createHash('sha1').update(snapshot.raw).digest('hex');
-      const reply = await analyticsCommand(['EVAL', COMMIT_STATS, 1, key, version, JSON.stringify(next)]);
+      const reply = await analyticsCommand(['EVAL', COMMIT_STATS, 1, key, version, JSON.stringify(sealed)]);
       if (Array.isArray(reply) && reply[0] === 1) return next;
       if (!Array.isArray(reply) || reply[0] !== 0 || reply.length !== 2) throw new Error('Invalid account library commit response');
-      snapshot = { raw: reply[1], value: reply[1] === null ? emptyAccountLibrary() : validAccountLibrary(JSON.parse(reply[1])) };
+      snapshot = reply[1] === null ? { raw: null, value: emptyAccountLibrary() } : { raw: reply[1], ...openAccountLibrary(stateId, JSON.parse(reply[1])) };
     }
   }
   throw new Error('Too many concurrent account library updates');
@@ -2617,8 +2652,8 @@ function accountLibraryAuth(req, res, next) {
 
 app.get('/api/account/library', accountLibraryAuth, async (req, res) => {
   try {
-    const snapshot = await readAccountLibrary(req.accountLibraryId);
-    res.json(formatAccountLibrary(snapshot.value));
+    const value = await mutateAccountLibrary(req.accountLibraryId, []);
+    res.json(formatAccountLibrary(value));
   } catch (err) {
     console.warn('Account library read failed:', err.message);
     res.status(503).json({ error: 'تعذر الاتصال بمكتبتك، حاول مرة أخرى' });
