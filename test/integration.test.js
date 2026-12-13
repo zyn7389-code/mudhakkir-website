@@ -529,3 +529,64 @@ test('account library browser queues offline actions independently of guest and 
   assert.deepEqual(Array.from(context.getSavedItemIds()), []);
   assert.equal(context.getReadingHistory().length, 0);
 });
+
+function accountStorageKey(email) {
+  const id = 'library:' + crypto.createHmac('sha256', process.env.SESSION_SECRET).update('account-library:' + email).digest('hex');
+  return hybrid ? 'preview:' + id : 'mudhakkir:preview:' + id;
+}
+function storedAccountValue(email) {
+  const key = accountStorageKey(email);
+  return hybrid ? durableRows.get(key)?.value : JSON.parse(values.get(key) || 'null');
+}
+function setStoredAccountValue(email, value) {
+  const key = accountStorageKey(email);
+  if (hybrid) durableRows.set(key, { value, updated_at: new Date().toISOString() });
+  else values.set(key, JSON.stringify(value));
+}
+
+test('private account snapshots are encrypted and an invalid or swapped ciphertext is rejected', async () => {
+  const item = catalog.find(x => x.id);
+  const email = 'encrypted-library@example.invalid';
+  const token = testUserToken(email);
+  const response = await libraryPost(token, [
+    { type: 'save', itemId: item.id, at: Date.now(), id: 'encrypted-save' },
+    { type: 'read', itemId: item.id, at: Date.now(), id: 'encrypted-read' },
+  ]);
+  assert.equal(response.status, 200);
+  const stored = storedAccountValue(email);
+  assert.equal(stored.encryptionVersion, 1);
+  assert.ok(stored.iv && stored.tag && stored.ciphertext);
+  assert.equal(JSON.stringify(stored).includes(item.id), false);
+  assert.equal(stored.favorites, undefined);
+  assert.equal(stored.history, undefined);
+  const data = await (await libraryGet(token)).json();
+  assert.deepEqual(data.savedIds, [item.id]);
+  assert.equal(data.history[0].id, item.id);
+
+  const stranger = 'encrypted-stranger@example.invalid';
+  setStoredAccountValue(stranger, stored);
+  assert.equal((await libraryGet(testUserToken(stranger))).status, 503);
+  const corrupted = { ...stored, tag: Buffer.alloc(16, 3).toString('base64url') };
+  setStoredAccountValue(email, corrupted);
+  assert.equal((await libraryGet(token)).status, 503);
+  assert.equal((await libraryPost(token, [{ type: 'unsave', itemId: item.id, at: Date.now(), id: 'bad-tag-write' }])).status, 503);
+  assert.deepEqual(storedAccountValue(email), corrupted);
+  setStoredAccountValue(email, stored);
+});
+
+test('a previously stored plaintext library is migrated without changing its contents or revision', async () => {
+  const item = catalog.find(x => x.id);
+  const email = 'legacy-library@example.invalid';
+  const at = Date.now() - 1000;
+  setStoredAccountValue(email, { revision: 4, favorites: { [item.id]: { saved: true, at, id: 'legacy-save' } }, history: [{ itemId: item.id, at }] });
+  const response = await libraryGet(testUserToken(email));
+  assert.equal(response.status, 200);
+  const data = await response.json();
+  assert.equal(data.revision, 4);
+  assert.deepEqual(data.savedIds, [item.id]);
+  assert.equal(data.history[0].timestamp, new Date(at).toISOString());
+  assert.equal(storedAccountValue(email).encryptionVersion, 1);
+  assert.equal(storedAccountValue(email).history, undefined);
+  const subsequent = await (await libraryGet(testUserToken(email))).json();
+  assert.deepEqual(subsequent, data);
+});
