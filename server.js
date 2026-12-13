@@ -852,15 +852,16 @@ function normalizeStats(parsed) {
 }
 
 /** قراءة بيانات إحصائيات الزوار (من Upstash Redis أو الملف المحلي) */
-function readStatsData() {
+function readStatsData(strict = false) {
   const sourcePath = (IS_VERCEL && fs.existsSync(TMP_STATS_FILE)) ? TMP_STATS_FILE : STATS_FILE;
   try {
     if (!fs.existsSync(sourcePath)) {
       return normalizeStats(null);
     }
     const raw = fs.readFileSync(sourcePath, 'utf-8');
-    return normalizeStats(JSON.parse(raw));
+    return statsFromSnapshot(raw);
   } catch (err) {
+    if (strict) throw err;
     console.error('Error reading local stats:', err);
     return normalizeStats(null);
   }
@@ -996,29 +997,35 @@ async function writeItemSavesDataAsync(savesData) {
   }
 }
 
+async function analyticsCommand(command) {
+  const res = await fetch(REDIS_REST_URL, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${REDIS_REST_TOKEN}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(command)
+  });
+  if (!res.ok) throw new Error(`Redis analytics ${command[0]} failed: ${res.status}`);
+  const payload = await res.json();
+  if (!payload || payload.error || !Object.hasOwn(payload, 'result')) {
+    throw new Error('Unexpected Redis analytics response');
+  }
+  return payload.result;
+}
+
+function statsFromSnapshot(raw) {
+  if (raw === null) return normalizeStats(null);
+  if (typeof raw !== 'string') throw new Error('Unexpected analytics snapshot type');
+  const data = JSON.parse(raw);
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Invalid analytics snapshot');
+  return normalizeStats(data);
+}
+
 async function readStatsDataAsync({ strict = false } = {}) {
   if (!hasRedisConfig()) {
     if (strict && IS_VERCEL) throw new Error('Persistent analytics storage is not configured');
-    return readStatsData();
+    return readStatsData(strict);
   }
   try {
-    const res = await fetch(REDIS_REST_URL, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${REDIS_REST_TOKEN}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify(['GET', STATS_REDIS_KEY])
-    });
-    if (!res.ok) {
-      throw new Error(`Redis GET failed: ${res.status}`);
-    }
-    const payload = await res.json();
-    if (!payload || payload.result === null || payload.result === undefined) {
-      return normalizeStats(null);
-    }
-    const parsed = typeof payload.result === 'string' ? JSON.parse(payload.result) : payload.result;
-    return normalizeStats(parsed);
+    return statsFromSnapshot(await analyticsCommand(['GET', STATS_REDIS_KEY]));
   } catch (err) {
     console.error('Redis read stats error:', err.message);
     if (strict) throw err;
@@ -1026,30 +1033,35 @@ async function readStatsDataAsync({ strict = false } = {}) {
   }
 }
 
-async function writeStatsDataAsync(stats) {
-  const normalized = normalizeStats(stats);
+// Compare at the primary, and return the current bytes on conflict so that a
+// retry never reloads an older replica. A digest avoids resending the old JSON.
+const COMMIT_STATS = `
+local current = redis.call('GET', KEYS[1])
+local version = current and redis.sha1hex(current) or 'missing'
+if version ~= ARGV[1] then return {0, current or false} end
+redis.call('SET', KEYS[1], ARGV[2])
+return {1}
+`;
+
+// apply() is synchronous and may be replayed. Return false to skip a write.
+async function updateStatsDataAsync(apply) {
   if (!hasRedisConfig()) {
     if (IS_VERCEL) throw new Error('Persistent analytics storage is not configured');
-    if (!writeStatsData(normalized)) throw new Error('Local analytics write failed');
-    return true;
+    const stats = readStatsData(true);
+    if (apply(stats) !== false && !writeStatsData(stats)) throw new Error('Local analytics write failed');
+    return stats;
   }
-  try {
-    const res = await fetch(REDIS_REST_URL, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${REDIS_REST_TOKEN}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify(['SET', STATS_REDIS_KEY, JSON.stringify(normalized)])
-    });
-    if (!res.ok) {
-      throw new Error(`Redis SET failed: ${res.status}`);
-    }
-    return true;
-  } catch (err) {
-    console.error('Redis write stats error:', err.message);
-    throw err;
+  let raw = await analyticsCommand(['GET', STATS_REDIS_KEY]);
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const stats = statsFromSnapshot(raw);
+    if (apply(stats) === false) return stats;
+    const version = raw === null ? 'missing' : crypto.createHash('sha1').update(raw).digest('hex');
+    const reply = await analyticsCommand(['EVAL', COMMIT_STATS, 1, STATS_REDIS_KEY, version, JSON.stringify(stats)]);
+    if (Array.isArray(reply) && reply[0] === 1) return stats;
+    if (!Array.isArray(reply) || reply[0] !== 0 || reply.length !== 2) throw new Error('Invalid analytics commit response');
+    raw = reply[1];
   }
+  throw new Error('Too many concurrent analytics updates');
 }
 
 /** قراءة بيانات التعليقات محلياً أو من /tmp على Vercel */
@@ -2955,85 +2967,83 @@ app.post('/api/stats/track', async (req, res) => {
     const cleanVisitorId = typeof visitorId === 'string' && visitorId.trim() !== '__proto__' && /^[A-Za-z0-9_-]{1,80}$/.test(visitorId.trim())
       ? visitorId.trim()
       : '';
-    const stats = await readStatsDataAsync({ strict: true });
+    const stats = await updateStatsDataAsync(stats => {
+      if (type === 'pageview') {
+        stats.pageViews = (stats.pageViews || 0) + 1;
 
-    if (type === 'pageview') {
-      stats.pageViews = (stats.pageViews || 0) + 1;
+        const isUniqueNew = Boolean(cleanVisitorId && !Object.prototype.hasOwnProperty.call(stats.knownVisitors, cleanVisitorId));
 
-      const isUniqueNew = Boolean(cleanVisitorId && !Object.prototype.hasOwnProperty.call(stats.knownVisitors, cleanVisitorId));
-
-      if (isUniqueNew) {
-        stats.totalVisitors = (stats.totalVisitors || 0) + 1;
-        const today = new Date().toISOString().slice(0, 10);
-        stats.dailyVisits = stats.dailyVisits || {};
-        stats.dailyVisits[today] = (stats.dailyVisits[today] || 0) + 1;
-      }
-
-      if (cleanVisitorId) {
-        const keys = Object.keys(stats.knownVisitors);
-        if (keys.length > 5000) {
-          delete stats.knownVisitors[keys[0]];
+        if (isUniqueNew) {
+          stats.totalVisitors = (stats.totalVisitors || 0) + 1;
+          const today = new Date().toISOString().slice(0, 10);
+          stats.dailyVisits = stats.dailyVisits || {};
+          stats.dailyVisits[today] = (stats.dailyVisits[today] || 0) + 1;
         }
-        stats.knownVisitors[cleanVisitorId] = true;
+
+        if (cleanVisitorId) {
+          const keys = Object.keys(stats.knownVisitors);
+          if (keys.length > 5000) {
+            delete stats.knownVisitors[keys[0]];
+          }
+          stats.knownVisitors[cleanVisitorId] = true;
+        }
       }
-    }
 
-    if ((type === 'heartbeat' || type === 'session_end') && validDuration) {
-      stats.totalReadingSeconds = (stats.totalReadingSeconds || 0) + Math.round(durationSeconds);
-    }
-
-
-    if (type === 'read_item' && itemId) {
-      stats.materialsReadCount = stats.materialsReadCount || {};
-      if (!stats.materialsReadCount[itemId]) {
-        stats.materialsReadCount[itemId] = { title: itemTitle || 'مادة علمية', views: 0 };
+      if ((type === 'heartbeat' || type === 'session_end') && validDuration) {
+        stats.totalReadingSeconds = (stats.totalReadingSeconds || 0) + Math.round(durationSeconds);
       }
-      stats.materialsReadCount[itemId].views += 1;
-      if (itemTitle) stats.materialsReadCount[itemId].title = itemTitle;
-    }
 
-    if (type === 'download_pdf' && itemId) {
-      stats.totalDownloads = (stats.totalDownloads || 0) + 1;
-      stats.itemDownloads = stats.itemDownloads || {};
-      stats.itemDownloads[itemId] = (Number(stats.itemDownloads[itemId]) || 0) + 1;
-    }
 
-    if (type === 'read_item') {
-      stats.recentSessions = stats.recentSessions || [];
-      stats.recentSessions.unshift({
-        date: new Date().toISOString(),
-        durationSeconds: 0,
-        page: itemTitle || pagePath || 'مادة علمية',
-        type: 'read_item'
-      });
-    } else if (type === 'download_pdf') {
-      stats.recentSessions = stats.recentSessions || [];
-      stats.recentSessions.unshift({
-        date: new Date().toISOString(),
-        durationSeconds: 0,
-        page: itemTitle || pagePath || 'ملف PDF',
-        type: 'download_pdf'
-      });
-    } else if (type === 'session_end') {
-      const fullSessionDur = validTotal
-        ? Math.min(Math.round(sessionTotalSeconds), 86400)
-        : validDuration ? Math.round(durationSeconds) : 0;
-      if (fullSessionDur >= 10) {
+      if (type === 'read_item' && itemId) {
+        stats.materialsReadCount = stats.materialsReadCount || {};
+        if (!stats.materialsReadCount[itemId]) {
+          stats.materialsReadCount[itemId] = { title: itemTitle || 'مادة علمية', views: 0 };
+        }
+        stats.materialsReadCount[itemId].views += 1;
+        if (itemTitle) stats.materialsReadCount[itemId].title = itemTitle;
+      }
+
+      if (type === 'download_pdf' && itemId) {
+        stats.totalDownloads = (stats.totalDownloads || 0) + 1;
+        stats.itemDownloads = stats.itemDownloads || {};
+        stats.itemDownloads[itemId] = (Number(stats.itemDownloads[itemId]) || 0) + 1;
+      }
+
+      if (type === 'read_item') {
         stats.recentSessions = stats.recentSessions || [];
         stats.recentSessions.unshift({
           date: new Date().toISOString(),
-          durationSeconds: fullSessionDur,
-          page: itemTitle || pagePath || 'تصفح عام',
-          type: 'session_end'
+          durationSeconds: 0,
+          page: itemTitle || pagePath || 'مادة علمية',
+          type: 'read_item'
         });
+      } else if (type === 'download_pdf') {
+        stats.recentSessions = stats.recentSessions || [];
+        stats.recentSessions.unshift({
+          date: new Date().toISOString(),
+          durationSeconds: 0,
+          page: itemTitle || pagePath || 'ملف PDF',
+          type: 'download_pdf'
+        });
+      } else if (type === 'session_end') {
+        const fullSessionDur = validTotal
+          ? Math.min(Math.round(sessionTotalSeconds), 86400)
+          : validDuration ? Math.round(durationSeconds) : 0;
+        if (fullSessionDur >= 10) {
+          stats.recentSessions = stats.recentSessions || [];
+          stats.recentSessions.unshift({
+            date: new Date().toISOString(),
+            durationSeconds: fullSessionDur,
+            page: itemTitle || pagePath || 'تصفح عام',
+            type: 'session_end'
+          });
+        }
       }
-    }
 
-    if (Array.isArray(stats.recentSessions) && stats.recentSessions.length > 50) {
-      stats.recentSessions = stats.recentSessions.slice(0, 50);
-    }
-
-    await writeStatsDataAsync(stats);
+      if (Array.isArray(stats.recentSessions) && stats.recentSessions.length > 50) {
+        stats.recentSessions = stats.recentSessions.slice(0, 50);
+      }
+    });
     res.json({ success: true, totalVisitors: stats.totalVisitors, pageViews: stats.pageViews });
   } catch (err) {
     res.status(500).json({ error: 'Failed to record tracking' });
@@ -3066,38 +3076,23 @@ app.post('/api/stats/item-save', checkVoteRateLimit, async (req, res) => {
     const actorKey = cleanVisitorId || ip;
     const saveFingerprint = crypto.createHmac('sha256', SESSION_SECRET).update(`${actorKey}:${itemId}`).digest('hex');
 
-    const [stats, savesData] = await Promise.all([
-      readStatsDataAsync({ strict: true }),
-      readItemSavesDataAsync()
-    ]);
-
-    stats.itemSaves = stats.itemSaves || {};
+    const savesData = await readItemSavesDataAsync();
     const saversList = Array.isArray(savesData[itemId]) ? savesData[itemId] : [];
     const existingIdx = saversList.indexOf(saveFingerprint);
-    let currentSaves = Math.max(0, Number(stats.itemSaves[itemId]) || 0);
     if ((action === 'save' && existingIdx !== -1) || (action === 'unsave' && existingIdx === -1)) {
-      return res.json({ itemId, saves: currentSaves });
+      const stats = await readStatsDataAsync({ strict: true });
+      return res.json({ itemId, saves: Math.max(0, Number(stats.itemSaves[itemId]) || 0) });
     }
 
-    if (action === 'save') {
-      if (existingIdx === -1) {
-        saversList.push(saveFingerprint);
-        currentSaves += 1;
-      }
-    } else if (action === 'unsave') {
-      if (existingIdx !== -1) {
-        saversList.splice(existingIdx, 1);
-        currentSaves = Math.max(0, currentSaves - 1);
-      }
-    }
-
-    stats.itemSaves[itemId] = currentSaves;
+    const stats = await updateStatsDataAsync(current => {
+      const previous = Number(current.itemSaves[itemId]) || 0;
+      current.itemSaves[itemId] = Math.max(0, previous + (action === 'save' ? 1 : -1));
+    });
+    const currentSaves = stats.itemSaves[itemId];
+    if (action === 'save') saversList.push(saveFingerprint);
+    else saversList.splice(existingIdx, 1);
     savesData[itemId] = saversList;
-
-    const [, saved] = await Promise.all([
-      writeStatsDataAsync(stats),
-      writeItemSavesDataAsync(savesData)
-    ]);
+    const saved = await writeItemSavesDataAsync(savesData);
     if (!saved) return res.status(503).json({ error: 'تعذر حفظ حالة المادة في قاعدة البيانات' });
 
     res.json({ itemId, saves: currentSaves });
@@ -3172,8 +3167,7 @@ app.get('/api/stats/admin', requireAdmin, async (req, res) => {
  */
 app.post('/api/stats/reset', requireAdmin, async (req, res) => {
   try {
-    const cleanStats = normalizeStats(null);
-    await writeStatsDataAsync(cleanStats);
+    await updateStatsDataAsync(stats => Object.assign(stats, normalizeStats(null)));
     res.json({ success: true, message: 'تم تصفير الإحصائيات بنجاح وبدء العد الفعلي الدقيق' });
   } catch (err) {
     res.status(500).json({ error: 'تعذر تصفير الإحصائيات' });
@@ -4214,13 +4208,11 @@ app.post('/api/auth/google', checkAuthRateLimit, (req, res) => {
 
         try {
           const emailHash = crypto.createHmac('sha256', SESSION_SECRET).update(cleanEmail).digest('hex');
-          const stats = await readStatsDataAsync({ strict: true });
-          stats.knownRegisteredUsers = Array.isArray(stats.knownRegisteredUsers) ? stats.knownRegisteredUsers : [];
-          if (!stats.knownRegisteredUsers.includes(emailHash)) {
+          await updateStatsDataAsync(stats => {
+            if (stats.knownRegisteredUsers.includes(emailHash)) return false;
             stats.knownRegisteredUsers.push(emailHash);
-            stats.registeredUsers = (stats.registeredUsers || 0) + 1;
-            await writeStatsDataAsync(stats);
-          }
+            stats.registeredUsers += 1;
+          });
         } catch (statsErr) {
           console.warn('Google auth stats update warning:', statsErr.message);
         }
