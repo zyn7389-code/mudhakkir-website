@@ -590,3 +590,76 @@ test('a previously stored plaintext library is migrated without changing its con
   const subsequent = await (await libraryGet(testUserToken(email))).json();
   assert.deepEqual(subsequent, data);
 });
+
+test('account save count follows one account across devices and rejects delayed changes', async () => {
+  const item = catalog.find(x => x.id);
+  const token = testUserToken('account-counter@example.invalid');
+  const readCount = async () => (await (await fetch(base + '/api/stats/saves')).json()).saves[item.id] || 0;
+  const before = await readCount();
+  const at = Date.now() - 100;
+  const op = (type, timestamp, id) => ({ type, itemId: item.id, at: timestamp, id });
+  const send = (visitorId, operations) => post(libraryUrl, { visitorId, operations }, { 'x-user-token': token });
+  const first = await send('counter-device-one', [op('save', at + 1, 'save-one')]);
+  assert.equal(first.status, 200);
+  assert.equal((await first.json()).saveCounts[item.id], before + 1);
+  const repeated = await send('counter-device-two', [op('save', at + 2, 'save-two')]);
+  assert.equal((await repeated.json()).saveCounts[item.id], before + 1);
+  const removed = await send('counter-device-two', [op('unsave', at + 3, 'remove-two')]);
+  assert.equal((await removed.json()).saveCounts[item.id], before);
+  const delayed = await send('counter-device-one', [op('save', at + 1, 'save-one')]);
+  const delayedData = await delayed.json();
+  assert.equal(delayedData.saveCounts[item.id], before);
+  assert.deepEqual(delayedData.savedIds, []);
+  assert.equal(await readCount(), before);
+});
+
+test('account import converts the same browser fingerprint without double-counting', async () => {
+  const item = catalog.find(x => x.id);
+  const visitorId = 'guest-import-counter';
+  const token = testUserToken('import-counter@example.invalid');
+  const readCount = async () => (await (await fetch(base + '/api/stats/saves')).json()).saves[item.id] || 0;
+  const before = await readCount();
+  const guest = await post('/api/stats/item-save', { itemId: item.id, action: 'save', visitorId });
+  assert.equal((await guest.json()).saves, before + 1);
+  const imported = await post(libraryUrl, { visitorId, operations: [{ type: 'import_save', itemId: item.id, at: 0, id: 'import-browser-bookmark' }] }, { 'x-user-token': token });
+  assert.equal(imported.status, 200);
+  assert.equal((await imported.json()).saveCounts[item.id], before + 1);
+  const removed = await post(libraryUrl, { visitorId, operations: [{ type: 'unsave', itemId: item.id, at: Date.now(), id: 'remove-browser-bookmark' }] }, { 'x-user-token': token });
+  assert.equal((await removed.json()).saveCounts[item.id], before);
+  assert.equal(await readCount(), before);
+});
+
+test('a failed public count projection does not lose the account bookmark and retry repairs the count', async () => {
+  const item = catalog.find(x => x.id);
+  const visitorId = 'counter-failure-device';
+  const token = testUserToken('counter-failure@example.invalid');
+  const readCount = async () => (await (await fetch(base + '/api/stats/saves')).json()).saves[item.id] || 0;
+  const before = await readCount();
+  const operation = { type: 'save', itemId: item.id, at: Date.now() - 1, id: 'recover-count' };
+  failNextSaveWrite = true;
+  const failed = await post(libraryUrl, { visitorId, operations: [operation] }, { 'x-user-token': token });
+  assert.equal(failed.status, 503);
+  assert.deepEqual((await (await libraryGet(token)).json()).savedIds, [item.id]);
+  assert.equal(await readCount(), before);
+  const retry = await post(libraryUrl, { visitorId, operations: [operation] }, { 'x-user-token': token });
+  assert.equal(retry.status, 200);
+  assert.equal((await retry.json()).saveCounts[item.id], before + 1);
+  const duplicate = await post(libraryUrl, { visitorId, operations: [operation] }, { 'x-user-token': token });
+  assert.equal((await duplicate.json()).saveCounts[item.id], before + 1);
+  assert.equal(await readCount(), before + 1);
+});
+
+test('opposite save actions from overlapping account sessions retain the newer decision and count', async () => {
+  const item = catalog.find(x => x.id);
+  const token = testUserToken('counter-parallel@example.invalid');
+  const before = (await (await fetch(base + '/api/stats/saves')).json()).saves[item.id] || 0;
+  const at = Date.now() - 100;
+  const responses = await Promise.all([
+    post(libraryUrl, { visitorId: 'parallel-account-first', operations: [{ type: 'save', itemId: item.id, at, id: 'first-save' }] }, { 'x-user-token': token }),
+    post(libraryUrl, { visitorId: 'parallel-account-second', operations: [{ type: 'unsave', itemId: item.id, at: at + 1, id: 'second-unsave' }] }, { 'x-user-token': token })
+  ]);
+  assert.deepEqual(responses.map(r => r.status), [200, 200]);
+  assert.deepEqual((await (await libraryGet(token)).json()).savedIds, []);
+  const counts = await (await fetch(base + '/api/stats/saves')).json();
+  assert.equal(counts.saves[item.id], before);
+});
