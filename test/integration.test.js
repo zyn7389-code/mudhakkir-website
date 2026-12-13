@@ -17,7 +17,15 @@ let sharedSnapshotReads = 0;
 let sharedSnapshot;
 let commitScript;
 let conflicts = 0;
-let redisServer, appServer, base;
+let redisServer, supabaseServer, appServer, base;
+const hybrid = process.env.TEST_STORAGE_MODE === 'hybrid';
+const durableRows = new Map();
+let failNextSaveRead = false;
+let failNextSaveWrite = false;
+let failCopyRefresh = false;
+let staleSaveReads = 0;
+let staleSaveSnapshot;
+let copyScript;
 
 function start(server) {
   return new Promise((resolve, reject) => {
@@ -39,7 +47,8 @@ before(async () => {
   redisServer = await start(http.createServer(async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
-    const [command, arg1, value, scriptKey, expected, replacement] = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    const args = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    const [command, arg1, value, scriptKey, expected, replacement] = args;
     const key = command === 'EVAL' ? scriptKey : arg1;
     calls.push({ command, key });
     res.setHeader('Content-Type', 'application/json');
@@ -52,8 +61,32 @@ before(async () => {
       sharedSnapshotReads--;
       return res.end(JSON.stringify({ result: sharedSnapshot }));
     }
+    if (command === 'GET' && key === 'mudhakkir:preview:item_saves' && failNextSaveRead) {
+      failNextSaveRead = false;
+      res.statusCode = 503;
+      return res.end(JSON.stringify({ error: 'simulated unavailable Redis' }));
+    }
+    if (command === 'EVAL' && value === 3) {
+      copyScript = arg1;
+      if (failCopyRefresh) {
+        failCopyRefresh = false;
+        res.statusCode = 503;
+        return res.end(JSON.stringify({ error: 'simulated cache failure' }));
+      }
+      const [, , , versionKey, copyKey, countKey, version, membership, counts] = args;
+      if (Number(values.get(versionKey)) > Number(version)) return res.end(JSON.stringify({ result: 0 }));
+      values.set(versionKey, version);
+      values.set(copyKey, membership);
+      values.set(countKey, counts);
+      return res.end(JSON.stringify({ result: 1 }));
+    }
     if (command === 'EVAL') {
       assert.equal(value, 1);
+      if (key === 'mudhakkir:preview:item_saves' && failNextSaveWrite) {
+        failNextSaveWrite = false;
+        res.statusCode = 503;
+        return res.end(JSON.stringify({ error: 'simulated commit failure' }));
+      }
       commitScript = arg1;
       const current = values.get(key) ?? null;
       const version = current === null ? 'missing' : crypto.createHash('sha1').update(current).digest('hex');
@@ -73,12 +106,56 @@ before(async () => {
     return res.end(JSON.stringify({ error: 'unknown mock command' }));
   }));
 
+  if (hybrid) {
+    // Exercise the exact method, filters and HTTP response contract of the durable store.
+    supabaseServer = await start(http.createServer(async (req, res) => {
+      const url = new URL(req.url, 'http://localhost');
+      assert.equal(url.pathname, '/rest/v1/mudhakkir_state');
+      res.setHeader('Content-Type', 'application/json');
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const body = chunks.length ? JSON.parse(Buffer.concat(chunks)) : {};
+      const key = req.method === 'POST' ? body.key : url.searchParams.get('key').slice(3);
+      assert.ok(key.startsWith('preview:'));
+      const row = durableRows.get(key);
+      if (req.method === 'GET') {
+        if (key === 'preview:item_saves' && failNextSaveRead) {
+          failNextSaveRead = false;
+          res.statusCode = 503;
+          return res.end(JSON.stringify({ error: 'simulated database failure' }));
+        }
+        if (key === 'preview:item_saves' && staleSaveReads > 0) {
+          staleSaveReads--;
+          return res.end(JSON.stringify(staleSaveSnapshot ? [staleSaveSnapshot] : []));
+        }
+        return res.end(JSON.stringify(row ? [row] : []));
+      }
+      if (key === 'preview:item_saves' && failNextSaveWrite) {
+        failNextSaveWrite = false;
+        res.statusCode = 503;
+        return res.end(JSON.stringify({ error: 'simulated database failure' }));
+      }
+      if (req.method === 'PATCH') {
+        assert.equal(req.headers.prefer, 'return=representation');
+        if (!row || url.searchParams.get('updated_at') !== 'eq.' + row.updated_at) {
+          return res.end('[]');
+        }
+      } else if (req.method === 'POST') {
+        assert.ok(req.headers.prefer.includes('ignore-duplicates'));
+        if (row) return res.end('[]');
+      } else {
+        throw new Error('Unexpected Supabase request');
+      }
+      durableRows.set(key, { value: body.value, updated_at: body.updated_at });
+      return res.end(JSON.stringify([{ updated_at: body.updated_at }]));
+    }));
+  }
   process.env.VERCEL = '1';
   process.env.VERCEL_ENV = 'preview';
   process.env.NODE_ENV = 'test';
   process.env.SESSION_SECRET = 'integration-test-only-not-a-real-secret-123456';
   process.env.ADMIN_PASSWORD = 'integration-test-password';
-  process.env.MUDHAKKIR_STORAGE_MODE = 'redis';
+  process.env.MUDHAKKIR_STORAGE_MODE = hybrid ? 'hybrid' : 'redis';
   process.env.UPSTASH_REDIS_REST_URL = 'http://127.0.0.1:' + redisServer.address().port;
   process.env.UPSTASH_REDIS_REST_TOKEN = 'mock-only';
   for (const key of [
@@ -87,6 +164,10 @@ before(async () => {
     'GITHUB_OWNER', 'GITHUB_REPO', 'ALLOWED_ORIGIN'
   ]) delete process.env[key];
 
+  if (hybrid) {
+    process.env.SUPABASE_URL = 'http://127.0.0.1:' + supabaseServer.address().port;
+    process.env.SUPABASE_SECRET_KEY = 'mock-only';
+  }
   const app = require('../server');
   appServer = await start(http.createServer(app));
   base = 'http://127.0.0.1:' + appServer.address().port;
@@ -95,6 +176,7 @@ before(async () => {
 after(async () => {
   await stop(appServer);
   await stop(redisServer);
+  await stop(supabaseServer);
 });
 
 function post(route, body, extraHeaders = {}) {
@@ -191,7 +273,7 @@ test('saving an unknown item does not write and duplicate saves are no-ops', asy
   const duplicate = await post('/api/stats/item-save', payload);
   assert.equal(duplicate.status, 200);
   assert.equal((await duplicate.json()).saves, firstResult.saves);
-  assert.equal(writes(), afterFirst);
+  if (!hybrid) assert.equal(writes(), afterFirst);
   assert.ok(calls.every(call => call.key.startsWith('mudhakkir:preview:')));
 });
 
@@ -226,7 +308,7 @@ test('invalid stored analytics are preserved on error', async () => {
 test('Redis executes the analytics script for missing, matching and conflicting snapshots', {
   skip: !process.env.TEST_REDIS_CONTAINER,
 }, () => {
-  const key = 'test:analytics';
+  const key = hybrid ? 'test:analytics-hybrid' : 'test:analytics-redis';
   const command = (...args) => JSON.parse(execFileSync('docker', [
     'exec', process.env.TEST_REDIS_CONTAINER, 'redis-cli', '--json', ...args,
   ], { encoding: 'utf8' }));
@@ -241,17 +323,60 @@ test('Redis executes the analytics script for missing, matching and conflicting 
   assert.equal(command('GET', key), next);
 });
 
-test('a stale save decision cannot overwrite a newer count for the same material', async () => {
-  const key = 'mudhakkir:preview:analytics';
+
+test('overlapping saves preserve distinct members and never double-count retries', async () => {
   const item = catalog.find(x => x.id);
-  const actual = values.get(key);
-  const stale = JSON.parse(actual);
-  stale.itemSaves[item.id] = (Number(stale.itemSaves[item.id]) || 0) + 1;
-  sharedSnapshot = JSON.stringify(stale);
-  sharedSnapshotReads = 1;
-  const priorWrites = calls.filter(c => c.command === 'SET').length;
-  const response = await post('/api/stats/item-save', { itemId: item.id, action: 'save', visitorId: 'stale-test-saver' });
-  assert.equal(response.status, 409);
-  assert.equal(values.get(key), actual);
-  assert.equal(calls.filter(c => c.command === 'SET').length, priorWrites);
+  const source = () => hybrid ? durableRows.get('preview:item_saves')?.value : JSON.parse(values.get('mudhakkir:preview:item_saves') || '{}');
+  const before = (source()?.[item.id] || []).length;
+  if (hybrid) {
+    staleSaveSnapshot = structuredClone(durableRows.get('preview:item_saves'));
+    staleSaveReads = 3;
+  }
+  const visitors = ['save-parallel-one', 'save-parallel-two', 'save-parallel-one'];
+  const responses = await Promise.all(visitors.map(visitorId => post('/api/stats/item-save', { itemId: item.id, action: 'save', visitorId })));
+  assert.deepEqual(responses.map(r => r.status), [200, 200, 200]);
+  assert.equal(source()[item.id].length, before + 2);
+  const counts = await (await fetch(base + '/api/stats/saves')).json();
+  assert.equal(counts.saves[item.id], before + 2);
+  const removed = await post('/api/stats/item-save', { itemId: item.id, action: 'unsave', visitorId: visitors[0] });
+  assert.equal((await removed.json()).saves, before + 1);
+  const duplicate = await post('/api/stats/item-save', { itemId: item.id, action: 'unsave', visitorId: visitors[0] });
+  assert.equal((await duplicate.json()).saves, before + 1);
+});
+
+test('failed storage reads and writes preserve saved members and analytics', async () => {
+  const item = catalog.find(x => x.id);
+  const originalStats = values.get('mudhakkir:preview:analytics');
+  const getStored = () => hybrid ? JSON.stringify(durableRows.get('preview:item_saves')) : values.get('mudhakkir:preview:item_saves');
+  const originalSaves = getStored();
+  const payload = { itemId: item.id, action: 'save', visitorId: 'failed-save-visitor' };
+  failNextSaveRead = true;
+  assert.equal((await post('/api/stats/item-save', payload)).status, 500);
+  assert.equal(getStored(), originalSaves);
+  failNextSaveWrite = true;
+  assert.equal((await post('/api/stats/item-save', payload)).status, 500);
+  assert.equal(getStored(), originalSaves);
+  assert.equal(values.get('mudhakkir:preview:analytics'), originalStats);
+});
+
+test('durable save survives cache failure and retry heals the copy', { skip: !hybrid }, async () => {
+  const item = catalog.find(x => x.id);
+  const before = durableRows.get('preview:item_saves').value[item.id].length;
+  const payload = { itemId: item.id, action: 'save', visitorId: 'cache-failure-visitor' };
+  failCopyRefresh = true;
+  assert.equal((await (await post('/api/stats/item-save', payload)).json()).saves, before + 1);
+  assert.equal(durableRows.get('preview:item_saves').value[item.id].length, before + 1);
+  assert.equal((await (await post('/api/stats/item-save', payload)).json()).saves, before + 1);
+  const counts = await (await fetch(base + '/api/stats/saves')).json();
+  assert.equal(counts.saves[item.id], before + 1);
+  assert.deepEqual(JSON.parse(values.get('mudhakkir:preview:item_saves')), durableRows.get('preview:item_saves').value);
+});
+
+test('actual Redis refuses an older Supabase copy', { skip: !hybrid || !process.env.TEST_REDIS_CONTAINER }, () => {
+  const command = (...args) => JSON.parse(execFileSync('docker', ['exec', process.env.TEST_REDIS_CONTAINER, 'redis-cli', '--json', ...args], { encoding: 'utf8' }));
+  const refresh = (version, value) => command('EVAL', copyScript, '3', 'test:save-version', 'test:save-list', 'test:save-counts', version, value, value, '15');
+  assert.equal(refresh('200', '{"new":2}'), 1);
+  assert.equal(refresh('100', '{"old":1}'), 0);
+  assert.equal(command('GET', 'test:save-list'), '{"new":2}');
+  assert.equal(command('GET', 'test:save-counts'), '{"new":2}');
 });
