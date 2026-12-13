@@ -1126,7 +1126,8 @@ function isCurrentAdminSession() {
 function updateSaveCountBadges(itemId, savesCount) {
     if (!itemId) return;
     const count = Math.max(0, Number(savesCount) || 0);
-    document.querySelectorAll(`.save-count-badge[data-save-count-id="${CSS.escape(String(itemId))}"]`).forEach(badge => {
+    document.querySelectorAll('.save-count-badge').forEach(badge => {
+        if (badge.getAttribute('data-save-count-id') !== String(itemId)) return;
         badge.textContent = toArabicNumerals(count);
         badge.classList.toggle('hidden', count === 0);
     });
