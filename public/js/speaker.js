@@ -131,6 +131,8 @@ async function loadSpeakerItems(name) {
             }
             const favBtn = card.querySelector('.btn-fav-toggle');
             if (favBtn) {
+                favBtn.dataset.librarySaveId = item.id;
+                favBtn.setAttribute('aria-pressed', String(isSaved));
                 favBtn.addEventListener('click', (e) => {
                     e.stopPropagation();
                     toggleSaveItem(item.id, item.title, favBtn);
