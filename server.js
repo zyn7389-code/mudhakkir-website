@@ -113,6 +113,7 @@ function isRestrictedCorsRoute(req) {
     p === '/api/verify-admin' ||
     p === '/api/admin-config' ||
     p === '/api/auth/session' ||
+    p === '/api/auth/google' ||
     p.startsWith('/api/github-') ||
     p === '/api/stats/admin' ||
     p === '/api/stats/reset' ||
@@ -128,7 +129,8 @@ function isRestrictedCorsRoute(req) {
     p === '/api/comments' ||
     p.startsWith('/api/comments/') ||
     p.startsWith('/api/posts/') ||
-    p === '/api/stats/item-save';
+    p === '/api/stats/item-save' ||
+    p === '/api/stats/track';
 
   if (isMutationPath) {
     const method = (req.method || '').toUpperCase();
@@ -287,6 +289,8 @@ app.use((req, res, next) => {
     const origin = req.headers.origin;
     if (origin && isAllowedCorsOrigin(origin, req)) {
       res.header('Access-Control-Allow-Origin', origin);
+    } else if (origin && ['POST', 'PUT', 'DELETE'].includes(req.method)) {
+      return res.status(403).json({ error: 'مصدر الطلب غير مسموح' });
     }
   } else {
     res.header('Access-Control-Allow-Origin', '*');
@@ -988,8 +992,9 @@ async function writeItemSavesDataAsync(savesData) {
   }
 }
 
-async function readStatsDataAsync() {
+async function readStatsDataAsync({ strict = false } = {}) {
   if (!hasRedisConfig()) {
+    if (strict && IS_VERCEL) throw new Error('Persistent analytics storage is not configured');
     return readStatsData();
   }
   try {
@@ -1012,6 +1017,7 @@ async function readStatsDataAsync() {
     return normalizeStats(parsed);
   } catch (err) {
     console.error('Redis read stats error:', err.message);
+    if (strict) throw err;
     return readStatsData();
   }
 }
@@ -1019,7 +1025,9 @@ async function readStatsDataAsync() {
 async function writeStatsDataAsync(stats) {
   const normalized = normalizeStats(stats);
   if (!hasRedisConfig()) {
-    return writeStatsData(normalized);
+    if (IS_VERCEL) throw new Error('Persistent analytics storage is not configured');
+    if (!writeStatsData(normalized)) throw new Error('Local analytics write failed');
+    return true;
   }
   try {
     const res = await fetch(REDIS_REST_URL, {
@@ -1036,7 +1044,7 @@ async function writeStatsDataAsync(stats) {
     return true;
   } catch (err) {
     console.error('Redis write stats error:', err.message);
-    return writeStatsData(normalized);
+    throw err;
   }
 }
 
@@ -2379,22 +2387,27 @@ function checkAuthRateLimit(req, res, next) {
 function recordFailedAuth(req) {
   if (req._rateEntry) {
     req._rateEntry.entry.count += 1;
+    if (!authAttempts.has(req._rateEntry.ip) && authAttempts.size >= 4096) {
+      authAttempts.delete(authAttempts.keys().next().value);
+    }
     authAttempts.set(req._rateEntry.ip, req._rateEntry.entry);
   }
 }
 
 /** التحقق من صلاحية المدير (بدون أي ثغرة انتحال بريد) */
 function requireAdmin(req, res, next) {
+  res.setHeader('Cache-Control', 'no-store');
   if (!ADMIN_PASSWORD) {
     return res.status(503).json({
       error: 'كلمة مرور المدير (ADMIN_PASSWORD) غير مهيأة في متغيرات البيئة (environment variables)'
     });
   }
-  if (isRequestAdmin(req)) {
-    return next();
-  }
-  recordFailedAuth(req);
-  return res.status(401).json({ error: 'غير مصرح - يلزم صلاحيات المدير الموثقة' });
+  const authorize = () => {
+    if (isRequestAdmin(req)) return next();
+    recordFailedAuth(req);
+    return res.status(401).json({ error: 'غير مصرح - يلزم صلاحيات المدير الموثقة' });
+  };
+  return req._rateEntry ? authorize() : checkAuthRateLimit(req, res, authorize);
 }
 
 /** استخراج بيانات ربط GitHub للتحديث التلقائي (الأولوية القصوى لمتغيرات البيئة) */
@@ -2887,8 +2900,22 @@ function isBotUserAgent(userAgent) {
  * POST /api/stats/track
  * تسجيل حركة الزوار، تصفح الصفحات، وقت القراءة، قراءة المواد، وتحميلات PDF
  */
+const analyticsAttempts = new Map();
+function allowAnalyticsRequest(req) {
+  const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown').split(',')[0].trim();
+  const now = Date.now();
+  const existing = analyticsAttempts.get(ip);
+  const entry = existing && existing.resetAt > now ? existing : { count: 0, resetAt: now + 5 * 60 * 1000 };
+  if (entry.count >= 300) return false;
+  if (!analyticsAttempts.has(ip) && analyticsAttempts.size >= 4096) analyticsAttempts.delete(analyticsAttempts.keys().next().value);
+  entry.count += 1;
+  analyticsAttempts.set(ip, entry);
+  return true;
+}
+
 app.post('/api/stats/track', async (req, res) => {
   try {
+    if (req.headers.origin && !isAllowedCorsOrigin(req.headers.origin, req)) return res.sendStatus(403);
     if (isBotUserAgent(req.headers['user-agent'])) {
       return res.json({ success: true, ignored: true });
     }
@@ -2908,20 +2935,27 @@ app.post('/api/stats/track', async (req, res) => {
     }
 
     const itemId = typeof rawItemId === 'string' ? rawItemId.trim().slice(0, 120) : '';
-    if ((type === 'read_item' || type === 'download_pdf') && (!itemId || !getMaterialById(itemId))) {
+    const material = itemId ? getMaterialById(itemId) : null;
+    if ((type === 'read_item' || type === 'download_pdf') && !material) {
       return res.json({ success: true, ignored: true });
     }
-    const itemTitle = typeof rawItemTitle === 'string' ? rawItemTitle.trim().slice(0, 200) : '';
+    const validDuration = typeof durationSeconds === 'number' && Number.isFinite(durationSeconds) && durationSeconds > 0 && durationSeconds <= 600;
+    const validTotal = typeof sessionTotalSeconds === 'number' && Number.isFinite(sessionTotalSeconds) && sessionTotalSeconds > 0;
+    if ((type === 'heartbeat' && !validDuration) || (type === 'session_end' && !validDuration && !validTotal)) {
+      return res.json({ success: true, ignored: true });
+    }
+    if (!allowAnalyticsRequest(req)) return res.status(429).json({ error: 'Too many tracking requests' });
+    const itemTitle = material ? String(material.title || '').slice(0, 200) : (typeof rawItemTitle === 'string' ? rawItemTitle.trim().slice(0, 200) : '');
     const pagePath = typeof rawPagePath === 'string' ? rawPagePath.slice(0, 300) : '';
-    const cleanVisitorId = typeof visitorId === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(visitorId.trim())
+    const cleanVisitorId = typeof visitorId === 'string' && visitorId.trim() !== '__proto__' && /^[A-Za-z0-9_-]{1,80}$/.test(visitorId.trim())
       ? visitorId.trim()
       : '';
-    const stats = await readStatsDataAsync();
+    const stats = await readStatsDataAsync({ strict: true });
 
     if (type === 'pageview') {
       stats.pageViews = (stats.pageViews || 0) + 1;
 
-      const isUniqueNew = Boolean(cleanVisitorId && !stats.knownVisitors[cleanVisitorId]);
+      const isUniqueNew = Boolean(cleanVisitorId && !Object.prototype.hasOwnProperty.call(stats.knownVisitors, cleanVisitorId));
 
       if (isUniqueNew) {
         stats.totalVisitors = (stats.totalVisitors || 0) + 1;
@@ -2939,7 +2973,7 @@ app.post('/api/stats/track', async (req, res) => {
       }
     }
 
-    if ((type === 'heartbeat' || type === 'session_end') && typeof durationSeconds === 'number' && durationSeconds > 0 && durationSeconds <= 600) {
+    if ((type === 'heartbeat' || type === 'session_end') && validDuration) {
       stats.totalReadingSeconds = (stats.totalReadingSeconds || 0) + Math.round(durationSeconds);
     }
 
@@ -2976,9 +3010,9 @@ app.post('/api/stats/track', async (req, res) => {
         type: 'download_pdf'
       });
     } else if (type === 'session_end') {
-      const fullSessionDur = (typeof sessionTotalSeconds === 'number' && sessionTotalSeconds > 0)
+      const fullSessionDur = validTotal
         ? Math.min(Math.round(sessionTotalSeconds), 86400)
-        : Math.round(durationSeconds || 0);
+        : validDuration ? Math.round(durationSeconds) : 0;
       if (fullSessionDur >= 10) {
         stats.recentSessions = stats.recentSessions || [];
         stats.recentSessions.unshift({
@@ -3015,16 +3049,20 @@ app.post('/api/stats/item-save', checkVoteRateLimit, async (req, res) => {
     if (!itemId || itemId.length > 120) {
       return res.status(400).json({ error: 'معرّف المادة غير صالح' });
     }
+    if (!getMaterialById(itemId)) {
+      return res.status(404).json({ error: 'المادة غير موجودة' });
+    }
     if (action !== 'save' && action !== 'unsave') {
       return res.status(400).json({ error: 'إجراء غير صالح' });
     }
 
     const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown').split(',')[0].trim();
-    const actorKey = rawVisitorId || ip;
+    const cleanVisitorId = /^[A-Za-z0-9_-]{8,80}$/.test(rawVisitorId) ? rawVisitorId : '';
+    const actorKey = cleanVisitorId || ip;
     const saveFingerprint = crypto.createHmac('sha256', SESSION_SECRET).update(`${actorKey}:${itemId}`).digest('hex');
 
     const [stats, savesData] = await Promise.all([
-      readStatsDataAsync(),
+      readStatsDataAsync({ strict: true }),
       readItemSavesDataAsync()
     ]);
 
@@ -3032,6 +3070,9 @@ app.post('/api/stats/item-save', checkVoteRateLimit, async (req, res) => {
     const saversList = Array.isArray(savesData[itemId]) ? savesData[itemId] : [];
     const existingIdx = saversList.indexOf(saveFingerprint);
     let currentSaves = Math.max(0, Number(stats.itemSaves[itemId]) || 0);
+    if ((action === 'save' && existingIdx !== -1) || (action === 'unsave' && existingIdx === -1)) {
+      return res.json({ itemId, saves: currentSaves });
+    }
 
     if (action === 'save') {
       if (existingIdx === -1) {
@@ -3048,10 +3089,11 @@ app.post('/api/stats/item-save', checkVoteRateLimit, async (req, res) => {
     stats.itemSaves[itemId] = currentSaves;
     savesData[itemId] = saversList;
 
-    await Promise.all([
+    const [, saved] = await Promise.all([
       writeStatsDataAsync(stats),
       writeItemSavesDataAsync(savesData)
     ]);
+    if (!saved) return res.status(503).json({ error: 'تعذر حفظ حالة المادة في قاعدة البيانات' });
 
     res.json({ itemId, saves: currentSaves });
   } catch (err) {
@@ -3636,58 +3678,80 @@ app.get('/api/proxy-pdf/:id', (req, res) => {
 });
 
 const HTML_IDS_CACHE_TTL_MS = 5 * 60 * 1000;
-let registeredHtmlCache = {
-  sources: null,
-  verifiedMap: new Map(),
-  expiresAt: 0
-};
+let registeredHtmlCache = { ids: null, expiresAt: 0 };
 
 function invalidateRegisteredHtmlIdsCache() {
-  registeredHtmlCache = {
-    sources: null,
-    verifiedMap: new Map(),
-    expiresAt: 0
-  };
+  registeredHtmlCache = { ids: null, expiresAt: 0 };
 }
 
-/** التحقق من أن معرّف ملف Google Drive مسجّل فعلياً ضمن مواد الموقع (مع كاش 5 دقائق بالذاكرة) */
-function isRegisteredHtmlFileId(fileId) {
-  if (!fileId || typeof fileId !== 'string') return false;
-  const now = Date.now();
-  if (!registeredHtmlCache.sources || now >= registeredHtmlCache.expiresAt) {
-    const materials = getAllMaterials();
-    const sources = [];
-    const pushIfStr = (val) => {
-      if (typeof val === 'string' && val.trim()) sources.push(val);
-    };
-    materials.forEach((m) => {
-      if (!m || typeof m !== 'object') return;
-      pushIfStr(m.htmlUrl);
-      pushIfStr(m.htmlFile);
-      pushIfStr(m.filename);
-      if (Array.isArray(m.episodes)) {
-        m.episodes.forEach((ep) => {
-          if (!ep) return;
-          pushIfStr(ep.htmlUrl);
-          pushIfStr(ep.htmlFile);
-          pushIfStr(ep.filename);
-          pushIfStr(ep.url);
-        });
-      }
-    });
-    registeredHtmlCache = {
-      sources,
-      verifiedMap: new Map(),
-      expiresAt: now + HTML_IDS_CACHE_TTL_MS
-    };
+function extractGoogleDriveFileId(value) {
+  if (typeof value !== 'string') return '';
+  try {
+    const url = new URL(value.trim());
+    if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.port) return '';
+    if (!['drive.google.com', 'docs.google.com', 'drive.usercontent.google.com'].includes(url.hostname)) return '';
+    const pathMatch = url.pathname.match(/\/(?:file|document|presentation)\/d\/([A-Za-z0-9_-]+)(?:\/|$)/);
+    const id = pathMatch ? pathMatch[1] : url.searchParams.get('id');
+    return id && /^[A-Za-z0-9_-]{10,128}$/.test(id) ? id : '';
+  } catch {
+    return '';
   }
+}
 
-  if (registeredHtmlCache.verifiedMap.has(fileId)) {
-    return registeredHtmlCache.verifiedMap.get(fileId);
+/** المطابقة مع معرّفات HTML المسجلة فعليًا، دون الاحتفاظ بطلبات غير معروفة في الذاكرة. */
+function isRegisteredHtmlFileId(fileId) {
+  if (!/^[A-Za-z0-9_-]{10,128}$/.test(fileId || '')) return false;
+  const now = Date.now();
+  if (!registeredHtmlCache.ids || now >= registeredHtmlCache.expiresAt) {
+    const ids = new Set();
+    const add = value => {
+      const id = extractGoogleDriveFileId(value);
+      if (id) ids.add(id);
+    };
+    for (const material of getAllMaterials()) {
+      if (!material || typeof material !== 'object') continue;
+      add(material.htmlUrl);
+      add(material.htmlFile);
+      if (!material.htmlUrl && !material.htmlFile && material.type === 'html') add(material.filename);
+      if (Array.isArray(material.episodes)) {
+        for (const episode of material.episodes) {
+          if (!episode || typeof episode !== 'object') continue;
+          add(episode.htmlUrl);
+          add(episode.htmlFile);
+        }
+      }
+    }
+    registeredHtmlCache = { ids, expiresAt: now + HTML_IDS_CACHE_TTL_MS };
   }
-  const found = registeredHtmlCache.sources.some((s) => s.includes(fileId));
-  registeredHtmlCache.verifiedMap.set(fileId, found);
-  return found;
+  return registeredHtmlCache.ids.has(fileId);
+}
+
+const MAX_INTERACTIVE_HTML_BYTES = 12 * 1024 * 1024;
+async function readBoundedDriveHtml(response) {
+  const length = Number(response.headers.get('content-length'));
+  if (Number.isFinite(length) && length > MAX_INTERACTIVE_HTML_BYTES) {
+    if (response.body) await response.body.cancel();
+    return null;
+  }
+  if (!response.body) return '';
+  const reader = response.body.getReader();
+  const chunks = [];
+  let size = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_INTERACTIVE_HTML_BYTES) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(Buffer.from(value));
+    }
+    return Buffer.concat(chunks, size).toString('utf8');
+  } finally {
+    reader.releaseLock();
+  }
 }
 
 /**
@@ -3698,7 +3762,7 @@ function isRegisteredHtmlFileId(fileId) {
 app.get('/api/render-html/:fileId', async (req, res) => {
   try {
     const { fileId } = req.params;
-    if (!fileId || !/^[-a-zA-Z0-9_]{10,}$/.test(fileId)) {
+    if (!fileId || !/^[A-Za-z0-9_-]{10,128}$/.test(fileId)) {
       return res.status(400).send('معرّف الملف غير صالح');
     }
 
@@ -3709,6 +3773,7 @@ app.get('/api/render-html/:fileId', async (req, res) => {
     const driveDownloadUrl = `https://drive.google.com/uc?export=download&id=${fileId}`;
     const response = await fetch(driveDownloadUrl, {
       redirect: 'follow',
+      signal: AbortSignal.timeout(15000),
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
       }
@@ -3718,7 +3783,11 @@ app.get('/api/render-html/:fileId', async (req, res) => {
       return res.status(response.status).send(`تعذر جلب الملف من Google Drive: ${response.statusText}`);
     }
 
-    const rawHtmlContent = await response.text();
+    const rawHtmlContent = await readBoundedDriveHtml(response);
+    if (rawHtmlContent === null) return res.status(413).send('الملف التفاعلي يتجاوز الحد المسموح للعرض');
+    if (!rawHtmlContent || /^%PDF-/i.test(rawHtmlContent) || rawHtmlContent.slice(0, 4096).includes('\u0000')) {
+      return res.status(415).send('الملف المسجل ليس ملف HTML صالحًا');
+    }
     const quoteOptionsCleanupScript = `<script>
 (function () {
   var TARGETS = { 'الفصل': 1, 'القسم': 1, 'الفقرات': 1 };
@@ -3822,7 +3891,8 @@ app.get('/api/render-html/:fileId', async (req, res) => {
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.send(htmlContent);
   } catch (err) {
-    console.error('Error rendering Drive HTML:', err);
+    console.error('Error rendering Drive HTML:', err.message);
+    if (err.name === 'TimeoutError' || err.name === 'AbortError') return res.status(504).send('انتهت مهلة جلب الملف، يرجى المحاولة لاحقًا');
     res.status(500).send('حدث خطأ أثناء محاولة عرض الملف التفاعلي');
   }
 });
@@ -4133,7 +4203,7 @@ app.post('/api/auth/google', checkAuthRateLimit, (req, res) => {
 
         try {
           const emailHash = crypto.createHmac('sha256', SESSION_SECRET).update(cleanEmail).digest('hex');
-          const stats = await readStatsDataAsync();
+          const stats = await readStatsDataAsync({ strict: true });
           stats.knownRegisteredUsers = Array.isArray(stats.knownRegisteredUsers) ? stats.knownRegisteredUsers : [];
           if (!stats.knownRegisteredUsers.includes(emailHash)) {
             stats.knownRegisteredUsers.push(emailHash);
