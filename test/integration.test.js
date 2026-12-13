@@ -663,3 +663,81 @@ test('opposite save actions from overlapping account sessions retain the newer d
   const counts = await (await fetch(base + '/api/stats/saves')).json();
   assert.equal(counts.saves[item.id], before);
 });
+
+test('a fresh device pulls remote data before a failed pending write, then retries safely', async () => {
+  const vm = require('node:vm');
+  const [first, second] = catalog.filter(item => item.id).slice(0, 2);
+  const email = 'mobile-retry@example.invalid';
+  const token = testUserToken(email);
+  const at = Date.now() - 1000;
+  await libraryPost(token, [
+    { type: 'save', itemId: first.id, at, id: 'remote-save' },
+    { type: 'read', itemId: first.id, at, id: 'remote-read' },
+  ]);
+  const storage = {};
+  Object.defineProperties(storage, {
+    getItem: { value: key => Object.hasOwn(storage, key) ? storage[key] : null },
+    setItem: { value: (key, value) => { storage[key] = String(value); } },
+    removeItem: { value: key => { delete storage[key]; } },
+  });
+  storage.setItem('mudhakkir_user_info', JSON.stringify({ email, verified: true, userToken: token }));
+  const prefix = 'mudhakkir_account_library:' + encodeURIComponent(email) + ':';
+  const pendingKey = prefix + 'op:mobile-clock-ahead';
+  storage.setItem(pendingKey, JSON.stringify({
+    type: 'save', itemId: second.id, at: Date.now() + 600000, id: 'mobile-clock-ahead'
+  }));
+  let failPost = true;
+  const methods = [];
+  const context = vm.createContext({
+    window: { dispatchEvent() {} },
+    document: { addEventListener() {}, querySelectorAll() { return []; }, visibilityState: 'visible' },
+    CustomEvent: class {}, localStorage: storage,
+    navigator: { onLine: true, locks: { request() { throw new Error('A frozen tab must not block a new device'); } } },
+    AbortController, setTimeout, clearTimeout,
+    fetch: async (url, options) => {
+      methods.push(options.method);
+      if (options.method === 'POST' && failPost) return { ok: false, status: 503 };
+      return fetch(base + url, options);
+    }
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../public/js/common.js'), 'utf8'), context);
+  assert.equal(context.accountLibraryViewState().hasSnapshot, false);
+  await context.syncAccountLibrary(true);
+  assert.deepEqual(methods, ['GET', 'POST']);
+  assert.equal(context.accountLibraryViewState().phase, 'error');
+  assert.equal(context.accountLibraryViewState().hasSnapshot, true);
+  assert.ok(Array.from(context.getSavedItemIds()).includes(first.id), 'remote bookmark must display even when pending write failed');
+  assert.equal(context.getReadingHistory()[0].id, first.id);
+  assert.ok(storage.getItem(pendingKey));
+  failPost = false;
+  await context.syncAccountLibrary(true);
+  assert.equal(context.accountLibraryViewState().phase, 'ready');
+  assert.equal(storage.getItem(pendingKey), null);
+  assert.deepEqual(new Set((await (await libraryGet(token)).json()).savedIds), new Set([first.id, second.id]));
+});
+
+test('a device with a full local cache can still display the account data fetched from the server', async () => {
+  const vm = require('node:vm');
+  const first = catalog.find(item => item.id);
+  const email = 'mobile-quota@example.invalid';
+  const token = testUserToken(email);
+  await libraryPost(token, [{ type: 'read', itemId: first.id, at: Date.now(), id: 'quota-read' }]);
+  const storage = { mudhakkir_user_info: JSON.stringify({ email, verified: true, userToken: token }) };
+  Object.defineProperties(storage, {
+    getItem: { value: key => Object.hasOwn(storage, key) ? storage[key] : null },
+    setItem: { value: () => { throw new Error('QuotaExceededError'); } },
+    removeItem: { value: key => { delete storage[key]; } },
+  });
+  const context = vm.createContext({
+    window: { dispatchEvent() {} },
+    document: { addEventListener() {}, querySelectorAll() { return []; } },
+    CustomEvent: class {}, localStorage: storage,
+    navigator: { onLine: true }, AbortController, setTimeout, clearTimeout,
+    fetch: (url, options) => fetch(base + url, options)
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../public/js/common.js'), 'utf8'), context);
+  await context.syncAccountLibrary(true);
+  assert.equal(context.accountLibraryViewState().phase, 'ready');
+  assert.equal(context.accountLibraryViewState().hasSnapshot, true);
+  assert.equal(context.getReadingHistory()[0].id, first.id);
+});
