@@ -415,6 +415,7 @@ function completeGoogleLogin(userData) {
 
     updateUserUI();
     accountLibraryStatus = '';
+    accountLibraryPhase = 'idle';
     accountLibraryLastRefresh = 0;
     notifyAccountLibraryChanged();
     syncAccountLibrary(true);
@@ -671,9 +672,15 @@ function initAuthUI() {
     if (userLogoutBtn) {
         userLogoutBtn.addEventListener('click', () => {
             const account = libraryAccount();
-            if (account) localStorage.removeItem(account.prefix + 'cache');
+            if (account) {
+                localStorage.removeItem(account.prefix + 'cache');
+                accountLibraryMemory.delete(account.prefix);
+                accountLibraryClocks.delete(account.prefix);
+                clearAccountLibraryRetry(account);
+            }
             localStorage.removeItem(USER_INFO_KEY);
             accountLibraryStatus = '';
+            accountLibraryPhase = 'idle';
             accountLibraryLastRefresh = 0;
             notifyAccountLibraryChanged();
             sessionStorage.removeItem(ADMIN_TOKEN_KEY);
@@ -736,9 +743,13 @@ let pendingSaveFlush = null;
 
 const ACCOUNT_LIBRARY_PREFIX = 'mudhakkir_account_library:';
 const accountLibrarySyncs = new Map();
+const accountLibraryMemory = new Map();
+const accountLibraryClocks = new Map();
+const accountLibraryRetry = new Map();
 let accountLibraryLastOperation = 0;
 let accountLibraryLastRefresh = 0;
 let accountLibraryStatus = '';
+let accountLibraryPhase = 'idle';
 
 function readLocalArray(key) {
     try {
@@ -755,12 +766,23 @@ function libraryAccount() {
     return { prefix: ACCOUNT_LIBRARY_PREFIX + encodeURIComponent(user.email.toLowerCase().trim()) + ':', token: user.userToken };
 }
 
-function accountLibraryCache(account) {
+function readAccountLibraryCache(account) {
+    let result = accountLibraryMemory.get(account.prefix) || null;
     try {
         const value = JSON.parse(localStorage.getItem(account.prefix + 'cache') || 'null');
-        if (value && Number.isSafeInteger(value.revision) && Array.isArray(value.savedIds) && Array.isArray(value.history)) return value;
+        if (value && Number.isSafeInteger(value.revision) && Array.isArray(value.savedIds) && Array.isArray(value.history) &&
+            (!result || value.revision >= result.revision)) result = value;
     } catch {}
-    return { revision: 0, savedIds: [], history: [] };
+    return result;
+}
+
+function accountLibraryCache(account) {
+    return readAccountLibraryCache(account) || { revision: 0, savedIds: [], history: [] };
+}
+
+function accountLibraryViewState() {
+    const account = libraryAccount();
+    return account ? { hasSnapshot: Boolean(readAccountLibraryCache(account)), phase: accountLibraryPhase } : null;
 }
 
 function accountLibraryPending(account) {
@@ -808,10 +830,12 @@ function getReadingHistory() {
 }
 
 function queueAccountLibraryOperation(account, type, itemId, title, at) {
-    const timestamp = at === undefined ? Math.max(Date.now(), accountLibraryLastOperation + 1) : at;
+    const clock = accountLibraryClocks.get(account.prefix);
+    const now = Date.now() + (clock || 0);
+    const timestamp = at === undefined ? Math.max(now, Math.min(accountLibraryLastOperation + 1, now + 1000)) : at;
     accountLibraryLastOperation = Math.max(accountLibraryLastOperation, timestamp);
     const id = timestamp.toString(36) + '-' + Math.random().toString(36).slice(2);
-    const op = { type, itemId, title: String(title || '').slice(0, 200), at: timestamp, id };
+    const op = { type, itemId, title: String(title || '').slice(0, 200), at: timestamp, id, timeUnverified: at === undefined && clock === undefined };
     localStorage.setItem(account.prefix + 'op:' + id, JSON.stringify(op));
 }
 
@@ -881,56 +905,106 @@ function updateAccountLibraryControls() {
     });
 }
 
-function setAccountLibraryStatus(account, message) {
+function setAccountLibraryStatus(account, message, phase) {
     if (libraryAccount()?.prefix !== account.prefix) return;
+    const changed = accountLibraryPhase !== phase;
+    accountLibraryPhase = phase;
     accountLibraryStatus = message;
     updateAccountLibraryControls();
+    if (changed) window.dispatchEvent(new CustomEvent('mudhakkir-library-status'));
+}
+
+function clearAccountLibraryRetry(account) {
+    const retry = accountLibraryRetry.get(account.prefix);
+    if (retry?.timer) clearTimeout(retry.timer);
+    accountLibraryRetry.delete(account.prefix);
+}
+
+function scheduleAccountLibraryRetry(account) {
+    if (navigator.onLine === false || document.visibilityState === 'hidden') return;
+    const retry = accountLibraryRetry.get(account.prefix) || { attempts: 0, timer: null };
+    if (retry.timer || retry.attempts >= 3) return;
+    const delay = [3000, 10000, 30000][retry.attempts++];
+    retry.timer = setTimeout(() => {
+        retry.timer = null;
+        if (libraryAccount()?.prefix === account.prefix && navigator.onLine !== false && document.visibilityState !== 'hidden') {
+            syncAccountLibrary(true);
+        }
+    }, delay);
+    accountLibraryRetry.set(account.prefix, retry);
+}
+
+function adjustPendingLibraryTime(account, entry) {
+    const clock = accountLibraryClocks.get(account.prefix);
+    if (clock === undefined) return entry;
+    const op = entry.value;
+    const now = Date.now() + clock;
+    if (!op.timeUnverified && op.at <= now + 5 * 60 * 1000) return entry;
+    const at = op.timeUnverified ? op.at + clock : Math.min(op.at + clock, now);
+    const value = { ...op, at: Math.max(0, Math.min(at, now + 60000)), timeUnverified: false };
+    localStorage.setItem(entry.key, JSON.stringify(value));
+    return { key: entry.key, value };
 }
 
 async function sendAccountLibrary(account, refresh) {
     if (libraryAccount()?.prefix !== account.prefix) return;
-    setAccountLibraryStatus(account, 'جاري مزامنة المكتبة...');
+    setAccountLibraryStatus(account, 'جاري مزامنة المكتبة...', 'syncing');
     for (;;) {
         if (libraryAccount()?.prefix !== account.prefix) return;
-        const pending = accountLibraryPending(account).slice(0, 100);
+        // A new device must fetch the remote library even if this browser
+        // has a pending operation that the server may temporarily reject.
+        const pending = refresh ? [] : accountLibraryPending(account).slice(0, 100);
         if (!pending.length && !refresh) {
             accountLibraryLastRefresh = Date.now();
-            setAccountLibraryStatus(account, 'تمت مزامنة مكتبتك وسجل قراءتك');
+            clearAccountLibraryRetry(account);
+            setAccountLibraryStatus(account, 'تمت مزامنة مكتبتك وسجل قراءتك', 'ready');
             return;
         }
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 15000);
         try {
+            const batch = pending.map(entry => adjustPendingLibraryTime(account, entry));
             const response = await fetch('/api/account/library', {
-                method: pending.length ? 'POST' : 'GET',
+                method: batch.length ? 'POST' : 'GET',
                 headers: { 'Content-Type': 'application/json', 'x-user-token': account.token },
                 cache: 'no-store',
-                keepalive: Boolean(pending.length),
+                keepalive: Boolean(batch.length),
                 signal: controller.signal,
-                ...(pending.length ? { body: JSON.stringify({
+                ...(batch.length ? { body: JSON.stringify({
                     visitorId: getMudhakkirVisitorMeta().visitorId,
-                    operations: pending.map(({ value: { type, itemId, at, id } }) => ({ type, itemId, at, id }))
+                    operations: batch.map(({ value: { type, itemId, at, id } }) => ({ type, itemId, at, id }))
                 }) } : {})
             });
             if (response.status === 401) {
-                setAccountLibraryStatus(account, 'انتهت جلسة المزامنة. سجّل الدخول مجددًا.');
+                clearAccountLibraryRetry(account);
+                setAccountLibraryStatus(account, 'انتهت جلسة المزامنة. سجّل الدخول مجددًا.', 'expired');
                 return;
             }
             if (!response.ok) throw new Error('Library sync failed');
+            const timestamp = Date.parse(response.headers?.get('date'));
+            if (Number.isFinite(timestamp)) accountLibraryClocks.set(account.prefix, timestamp - Date.now());
             const data = await response.json();
             if (!Number.isSafeInteger(data.revision) || !Array.isArray(data.savedIds) || !Array.isArray(data.history)) throw new Error('Invalid library response');
             if (libraryAccount()?.prefix !== account.prefix) return;
-            if (data.revision >= accountLibraryCache(account).revision) {
-                localStorage.setItem(account.prefix + 'cache', JSON.stringify({ revision: data.revision, savedIds: data.savedIds, history: data.history }));
+            const previous = readAccountLibraryCache(account);
+            let changed = false;
+            if (!previous || data.revision >= previous.revision) {
+                const value = { revision: data.revision, savedIds: data.savedIds, history: data.history };
+                changed = JSON.stringify(previous) !== JSON.stringify(value);
+                accountLibraryMemory.set(account.prefix, value);
+                if (changed) {
+                    try { localStorage.setItem(account.prefix + 'cache', JSON.stringify(value)); } catch {}
+                }
             }
-            for (const entry of pending) localStorage.removeItem(entry.key);
+            for (const entry of batch) localStorage.removeItem(entry.key);
             refresh = false;
-            notifyAccountLibraryChanged();
+            if (changed || batch.length) notifyAccountLibraryChanged();
             for (const [id, count] of Object.entries(data.saveCounts || {})) {
                 if (typeof count === 'number') updateSaveCountBadges(id, count);
             }
         } catch {
-            setAccountLibraryStatus(account, 'تعذرت المزامنة مؤقتًا. ستُعاد المحاولة عند الاتصال.');
+            setAccountLibraryStatus(account, 'تعذرت المزامنة مؤقتًا. سنعيد المحاولة أو يمكنك الضغط على مزامنة الآن.', 'error');
+            scheduleAccountLibraryRetry(account);
             return;
         } finally {
             clearTimeout(timeout);
@@ -942,14 +1016,16 @@ function syncAccountLibrary(refresh = false) {
     const account = libraryAccount();
     if (!account) return Promise.resolve();
     if (navigator.onLine === false) {
-        setAccountLibraryStatus(account, 'أنت غير متصل. ستتم المزامنة عند عودة الاتصال.');
+        setAccountLibraryStatus(account, 'أنت غير متصل. ستتم المزامنة عند عودة الاتصال.', 'offline');
         return Promise.resolve();
     }
     if (accountLibrarySyncs.has(account.prefix)) return accountLibrarySyncs.get(account.prefix);
-    if (!refresh && !accountLibraryPending(account).length) return Promise.resolve();
-    const task = navigator.locks
-        ? navigator.locks.request(account.prefix, () => sendAccountLibrary(account, refresh))
-        : sendAccountLibrary(account, refresh);
+    const needsRefresh = refresh || !readAccountLibraryCache(account);
+    if (!needsRefresh && !accountLibraryPending(account).length) return Promise.resolve();
+    // Each tab keeps its own in-flight request. The server serializes writes
+    // and deduplicates operations; no background browser tab can hold a lock
+    // that prevents another device view from loading the library.
+    const task = sendAccountLibrary(account, needsRefresh);
     const promise = Promise.resolve(task).catch(() => {}).finally(() => accountLibrarySyncs.delete(account.prefix));
     accountLibrarySyncs.set(account.prefix, promise);
     return promise;
@@ -1615,14 +1691,20 @@ document.addEventListener('DOMContentLoaded', () => {
     window.addEventListener('online', flushPendingSaves);
     initAccountLibraryUI();
     syncAccountLibrary(true);
+    function refreshVisibleAccountLibrary() {
+        if (document.visibilityState === 'hidden') return;
+        if (accountLibraryPhase !== 'ready' || Date.now() - accountLibraryLastRefresh > 30000) syncAccountLibrary(true);
+    }
     window.addEventListener('online', () => syncAccountLibrary(true));
-    window.addEventListener('focus', () => {
-        if (Date.now() - accountLibraryLastRefresh > 30000) syncAccountLibrary(true);
-    });
+    window.addEventListener('focus', refreshVisibleAccountLibrary);
+    window.addEventListener('pageshow', refreshVisibleAccountLibrary);
+    document.addEventListener('visibilitychange', refreshVisibleAccountLibrary);
     window.addEventListener('storage', event => {
         const account = libraryAccount();
         if (event.key === USER_INFO_KEY) {
             accountLibraryStatus = '';
+            accountLibraryPhase = 'idle';
+            accountLibraryLastRefresh = 0;
             updateUserUI();
             notifyAccountLibraryChanged();
             syncAccountLibrary(true);
