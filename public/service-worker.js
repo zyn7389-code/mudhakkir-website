@@ -4,7 +4,7 @@
  * مع استبعاد مسارات الإدارة وطلبات التعديل تماماً للأمان.
  */
 
-const CACHE_NAME = 'mudhakkir-pwa-v57';
+const CACHE_NAME = 'mudhakkir-pwa-v58';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -16,8 +16,8 @@ const STATIC_ASSETS = [
   '/404.html',
   '/manifest.json',
   '/css/style.css',
-  '/js/common.js?v=20261214-highlight-sync',
-  '/js/annotation-sync.js?v=20261214-1',
+  '/js/common.js?v=20261214-all-annotations',
+  '/js/annotation-sync.js?v=20261214-2',
   '/js/main.js?v=20261213-library',
   '/js/library.js?v=20261214-reliable-sync',
   '/js/item.js?v=20261213-library',
