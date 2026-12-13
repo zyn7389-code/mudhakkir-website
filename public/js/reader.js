@@ -109,6 +109,7 @@ function initFullscreenReader(item) {
     const btnTbToggle = document.getElementById('btn-reader-tb-toggle');
 
     if (btnTbSaved) {
+        btnTbSaved.dataset.librarySaveId = item.id;
         btnTbSaved.textContent = isItemSaved(item.id) ? '⭐ محفوظة في مكتبتي' : '🤍 حفظ في محفوظاتي';
         btnTbSaved.addEventListener('click', () => {
             toggleSaveItem(item.id, item.title, btnTbSaved);
