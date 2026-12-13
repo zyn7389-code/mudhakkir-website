@@ -163,13 +163,31 @@ function renderFilteredItems() {
             .sort((a, b) => Date.parse(history.get(b.id).timestamp) - Date.parse(history.get(a.id).timestamp));
     }
 
-    resultsCountText.textContent = `تم العثور على ${toArabicNumerals(itemsToDisplay.length)} مادة علمية`;
+    const personalView = activeTab === 'saved' || activeTab === 'history';
+    const sync = personalView ? accountLibraryViewState() : null;
+    const awaitingRemote = sync && !sync.hasSnapshot && sync.phase !== 'ready';
+    resultsCountText.textContent = awaitingRemote && itemsToDisplay.length === 0
+        ? 'جاري جلب مكتبتك من الحساب...'
+        : `تم العثور على ${toArabicNumerals(itemsToDisplay.length)} مادة علمية`;
 
     if (itemsToDisplay.length === 0) {
         const filtered = getLibraryQuery().toString() !== '';
         const emptyMessage = emptyState.querySelector('.empty-text');
         const emptyAction = emptyState.querySelector('button');
-        if (!filtered && activeTab === 'history') {
+        emptyAction.classList.remove('hidden');
+        emptyAction.onclick = resetAllFilters;
+        if (sync && sync.phase !== 'ready') {
+            if (sync.phase === 'error' || sync.phase === 'offline' || sync.phase === 'expired') {
+                emptyMessage.textContent = sync.phase === 'expired'
+                    ? 'انتهت جلسة حسابك. سجّل الخروج ثم الدخول بالحساب نفسه لاستعادة المكتبة.'
+                    : 'تعذر تأكيد بيانات مكتبتك من الحساب. أعد المزامنة عند الاتصال.';
+                emptyAction.textContent = 'مزامنة الآن';
+                emptyAction.onclick = () => syncAccountLibrary(true);
+            } else {
+                emptyMessage.textContent = 'جاري التحقق من محفوظاتك وسجل قراءتك في حسابك...';
+                emptyAction.classList.add('hidden');
+            }
+        } else if (!filtered && activeTab === 'history') {
             emptyMessage.textContent = 'سجل قراءتك فارغ. افتح مادة تفاعلية لتظهر هنا.';
             emptyAction.textContent = 'عرض جميع المواد';
         } else if (!filtered && activeTab === 'saved') {
@@ -308,9 +326,18 @@ function setupEventListeners() {
 
     resetBtn.addEventListener('click', resetAllFilters);
     if (retryBtn) retryBtn.addEventListener('click', fetchLibraryItems);
-    window.addEventListener('mudhakkir-library-updated', () => {
+    function refreshPersonalView() {
         if (['saved', 'history'].includes(activeTab) && !libraryRequest && !filterDebounceTimer && (!errorState || errorState.classList.contains('hidden'))) renderFilteredItems();
+    }
+    window.addEventListener('mudhakkir-library-updated', refreshPersonalView);
+    window.addEventListener('mudhakkir-library-status', () => {
+        if (!libraryGrid.children.length) refreshPersonalView();
     });
+    // Refresh only while the reader is actually viewing a personal library
+    // tab. Ordinary public browsing does not generate additional requests.
+    setInterval(() => {
+        if (['saved', 'history'].includes(activeTab) && document.visibilityState !== 'hidden' && libraryAccount()) syncAccountLibrary(true);
+    }, 60000);
 
     [[tabAll, 'all'], [tabPopular, 'popular'], [tabSaved, 'saved'], [tabHistory, 'history']].forEach(([button, view]) => {
         if (!button) return;
@@ -318,6 +345,8 @@ function setupEventListeners() {
             setActiveTab(view);
             updateLibraryUrl();
             if (!libraryRequest && !filterDebounceTimer && (!errorState || errorState.classList.contains('hidden'))) renderFilteredItems();
+            if (['saved', 'history'].includes(view) && libraryAccount() &&
+                (accountLibraryPhase !== 'ready' || Date.now() - accountLibraryLastRefresh > 5000)) syncAccountLibrary(true);
         });
     });
 }
