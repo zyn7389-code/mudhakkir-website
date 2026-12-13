@@ -4,13 +4,13 @@
  * مع استبعاد مسارات الإدارة وطلبات التعديل تماماً للأمان.
  */
 
-const CACHE_NAME = 'mudhakkir-pwa-v50';
+const CACHE_NAME = 'mudhakkir-pwa-v51';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
   '/library.html',
   '/about.html',
-  '/item.html',
+  '/updates.html',
   '/reader.html',
   '/speaker.html',
   '/404.html',
@@ -32,7 +32,7 @@ const STATIC_ASSETS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(STATIC_ASSETS)).catch(() => {})
+    caches.open(CACHE_NAME).then((cache) => Promise.allSettled(STATIC_ASSETS.map(asset => cache.add(asset))))
   );
   self.skipWaiting();
 });
@@ -40,7 +40,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+      Promise.all(keys.filter((k) => k.startsWith('mudhakkir-pwa-') && k !== CACHE_NAME).map((k) => caches.delete(k)))
     )
   );
   self.clients.claim();
@@ -51,6 +51,7 @@ const APP_SHELL_PAGES = new Set([
   '/index.html',
   '/library.html',
   '/about.html',
+  '/updates.html',
   '/item.html',
   '/reader.html',
   '/speaker.html',

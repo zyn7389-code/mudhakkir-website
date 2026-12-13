@@ -3,7 +3,9 @@
  */
 
 let allLoadedItems = [];
-let activeTab = 'all'; // 'all' or 'saved'
+let activeTab = 'all'; // 'all', 'popular', or 'saved'
+let libraryRequest = null;
+let filterDebounceTimer;
 
 // عناصر الصفحة
 const libraryGrid = document.getElementById('library-grid');
@@ -18,24 +20,26 @@ const resetBtn = document.getElementById('reset-filters-btn');
 const resultsCountText = document.getElementById('results-count-text');
 const tabAll = document.getElementById('tab-all');
 const tabSaved = document.getElementById('tab-saved');
+const tabPopular = document.getElementById('tab-popular');
+const errorState = document.getElementById('lib-error-state');
+const retryBtn = document.getElementById('lib-retry-btn');
 
 document.addEventListener('DOMContentLoaded', async () => {
     initFiltersFromUrl();
     await loadFilterOptions();
-    await fetchLibraryItems();
     setupEventListeners();
+    await fetchLibraryItems();
 });
 
 function initFiltersFromUrl() {
     const params = new URLSearchParams(window.location.search);
-    if (params.get('q')) searchInput.value = params.get('q');
-    if (params.get('type')) filterType.value = params.get('type');
-    if (params.get('format')) filterFormat.value = params.get('format');
-    if (params.get('view') === 'saved') {
-        activeTab = 'saved';
-        tabSaved.classList.add('active');
-        tabAll.classList.remove('active');
+    if (params.get('q')) searchInput.value = params.get('q').slice(0, 200);
+    for (const [select, param] of [[filterType, 'type'], [filterFormat, 'format']]) {
+        const value = params.get(param);
+        if (Array.from(select.options).some(option => option.value === value)) select.value = value;
     }
+    const view = params.get('view');
+    setActiveTab(view === 'saved' || view === 'popular' ? view : 'all');
 }
 
 async function loadFilterOptions() {
@@ -44,8 +48,10 @@ async function loadFilterOptions() {
             fetch('/api/categories'),
             fetch('/api/speakers')
         ]);
+        if (!catsRes.ok || !spksRes.ok) throw new Error('تعذر تحميل خيارات التصفية');
         const categories = await catsRes.json();
         const speakers = await spksRes.json();
+        if (!Array.isArray(categories) || !Array.isArray(speakers)) throw new Error('خيارات تصفية غير صالحة');
 
         // ملء خيارات المجالات
         const urlParams = new URLSearchParams(window.location.search);
@@ -72,26 +78,72 @@ async function loadFilterOptions() {
     }
 }
 
-async function fetchLibraryItems() {
-    spinner.classList.remove('hidden');
-    emptyState.classList.add('hidden');
-
+function getLibraryQuery() {
     const params = new URLSearchParams();
     if (filterCategory.value !== 'all') params.set('category', filterCategory.value);
     if (filterSpeaker.value !== 'all') params.set('speaker', filterSpeaker.value);
     if (filterType.value !== 'all') params.set('type', filterType.value);
     if (filterFormat.value !== 'all') params.set('format', filterFormat.value);
     if (searchInput.value.trim()) params.set('q', searchInput.value.trim());
+    return params;
+}
+
+function updateLibraryUrl() {
+    const url = new URL(window.location.href);
+    const filters = getLibraryQuery();
+    ['category', 'speaker', 'type', 'format', 'q', 'view'].forEach(key => url.searchParams.delete(key));
+    filters.forEach((value, key) => url.searchParams.set(key, value));
+    if (activeTab !== 'all') url.searchParams.set('view', activeTab);
+    window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+}
+
+function setActiveTab(view) {
+    activeTab = view;
+    [[tabAll, 'all'], [tabPopular, 'popular'], [tabSaved, 'saved']].forEach(([button, name]) => {
+        if (!button) return;
+        button.classList.toggle('active', view === name);
+        button.setAttribute('aria-pressed', String(view === name));
+    });
+}
+
+async function fetchLibraryItems() {
+    clearTimeout(filterDebounceTimer);
+    filterDebounceTimer = null;
+    if (libraryRequest) libraryRequest.abort();
+    const request = new AbortController();
+    libraryRequest = request;
+    const params = getLibraryQuery();
+    updateLibraryUrl();
+
+    spinner.classList.remove('hidden');
+    emptyState.classList.add('hidden');
+    if (errorState) errorState.classList.add('hidden');
+    libraryGrid.setAttribute('aria-busy', 'true');
+    libraryGrid.replaceChildren();
+    resultsCountText.textContent = 'جاري البحث في المكتبة...';
 
     try {
-        const res = await fetch(`/api/files?${params.toString()}`);
-        allLoadedItems = await res.json();
+        const query = params.toString();
+        const res = await fetch(query ? '/api/files?' + query : '/api/files', { signal: request.signal });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const items = await res.json();
+        if (!Array.isArray(items)) throw new Error('استجابة غير صالحة');
+        if (libraryRequest !== request) return;
+        allLoadedItems = items;
         renderFilteredItems();
     } catch (err) {
+        if (request.signal.aborted || libraryRequest !== request) return;
         console.error('Failed to load library items:', err);
-        showToast('تعذر تحميل المواد', 'error');
+        allLoadedItems = [];
+        resultsCountText.textContent = 'تعذر تحميل نتائج المكتبة';
+        if (errorState) errorState.classList.remove('hidden');
+        else showToast('تعذر تحميل المواد، يرجى المحاولة مجدداً', 'error');
     } finally {
-        spinner.classList.add('hidden');
+        if (libraryRequest === request) {
+            libraryRequest = null;
+            spinner.classList.add('hidden');
+            libraryGrid.setAttribute('aria-busy', 'false');
+        }
     }
 }
 
@@ -157,7 +209,7 @@ function createLibraryCard(item) {
                 <span class="badge-tag">🔖 ${escapeHtml(type)}</span>
             </div>
             <h3 class="item-title">
-                <a href="item.html?id=${item.id}" style="color: inherit;">${escapeHtml(item.title)}</a>
+                <a href="item.html?id=${encodeURIComponent(item.id)}" style="color: inherit;">${escapeHtml(item.title)}</a>
             </h3>
             <div class="item-badges">
                 <span class="badge-tag">📅 ${dateStr}</span>
@@ -225,10 +277,10 @@ function handleCardFavToggle(id, title, btn) {
 }
 
 function setupEventListeners() {
-    let debounceTimer;
     searchInput.addEventListener('input', () => {
-        clearTimeout(debounceTimer);
-        debounceTimer = setTimeout(fetchLibraryItems, 300);
+        clearTimeout(filterDebounceTimer);
+        if (libraryRequest) libraryRequest.abort();
+        filterDebounceTimer = setTimeout(fetchLibraryItems, 350);
     });
 
     [filterCategory, filterSpeaker, filterType, filterFormat].forEach(select => {
@@ -236,33 +288,15 @@ function setupEventListeners() {
     });
 
     resetBtn.addEventListener('click', resetAllFilters);
+    if (retryBtn) retryBtn.addEventListener('click', fetchLibraryItems);
 
-    const tabPopular = document.getElementById('tab-popular');
-
-    tabAll.addEventListener('click', () => {
-        activeTab = 'all';
-        tabAll.classList.add('active');
-        if (tabPopular) tabPopular.classList.remove('active');
-        tabSaved.classList.remove('active');
-        renderFilteredItems();
-    });
-
-    if (tabPopular) {
-        tabPopular.addEventListener('click', () => {
-            activeTab = 'popular';
-            tabPopular.classList.add('active');
-            tabAll.classList.remove('active');
-            tabSaved.classList.remove('active');
-            renderFilteredItems();
+    [[tabAll, 'all'], [tabPopular, 'popular'], [tabSaved, 'saved']].forEach(([button, view]) => {
+        if (!button) return;
+        button.addEventListener('click', () => {
+            setActiveTab(view);
+            updateLibraryUrl();
+            if (!libraryRequest && !filterDebounceTimer && (!errorState || errorState.classList.contains('hidden'))) renderFilteredItems();
         });
-    }
-
-    tabSaved.addEventListener('click', () => {
-        activeTab = 'saved';
-        tabSaved.classList.add('active');
-        tabAll.classList.remove('active');
-        if (tabPopular) tabPopular.classList.remove('active');
-        renderFilteredItems();
     });
 }
 
@@ -272,10 +306,6 @@ function resetAllFilters() {
     filterSpeaker.value = 'all';
     filterType.value = 'all';
     filterFormat.value = 'all';
-    activeTab = 'all';
-    tabAll.classList.add('active');
-    const tabPopular = document.getElementById('tab-popular');
-    if (tabPopular) tabPopular.classList.remove('active');
-    tabSaved.classList.remove('active');
+    setActiveTab('all');
     fetchLibraryItems();
 }

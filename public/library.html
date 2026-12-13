@@ -35,7 +35,7 @@
     </script>
     <script defer src="/_vercel/insights/script.js"></script>
 </head>
-<body>
+<body class="library-page">
     <!-- الرأس -->
     <header class="header">
         <div class="container header-inner">
@@ -73,14 +73,14 @@
         <div class="container">
             <!-- البحث النصي -->
             <div class="search-bar-wrap">
-                <input type="text" id="lib-search-input" class="search-input" placeholder="ابحث في العناوين، المقدّمين، أو الكلمات المفتاحية...">
+                <input type="search" id="lib-search-input" class="search-input" aria-label="البحث في المواد العلمية" maxlength="200" placeholder="ابحث في العناوين، المقدّمين، أو الكلمات المفتاحية...">
             </div>
 
             <!-- شبكة الفلاتر المتعددة -->
             <div class="filters-panel">
                 <!-- فلتر المجال -->
                 <div class="filter-group">
-                    <label class="filter-label">المجال:</label>
+                    <label class="filter-label" for="filter-category">المجال:</label>
                     <select id="filter-category" class="filter-select">
                         <option value="all">كافة المجالات</option>
                     </select>
@@ -88,7 +88,7 @@
 
                 <!-- فلتر المقدّم -->
                 <div class="filter-group">
-                    <label class="filter-label">المقدِّم:</label>
+                    <label class="filter-label" for="filter-speaker">المقدِّم:</label>
                     <select id="filter-speaker" class="filter-select">
                         <option value="all">كافة المقدّمين</option>
                     </select>
@@ -96,7 +96,7 @@
 
                 <!-- فلتر النوع -->
                 <div class="filter-group">
-                    <label class="filter-label">نوع المادة:</label>
+                    <label class="filter-label" for="filter-type">نوع المادة:</label>
                     <select id="filter-type" class="filter-select">
                         <option value="all">كافة الأنواع</option>
                         <option value="محاضرة">محاضرة</option>
@@ -107,7 +107,7 @@
 
                 <!-- فلتر الصيغة -->
                 <div class="filter-group">
-                    <label class="filter-label">الصيغة:</label>
+                    <label class="filter-label" for="filter-format">الصيغة:</label>
                     <select id="filter-format" class="filter-select">
                         <option value="all">جميع الصيغ</option>
                         <option value="html">تفاعلي فقط</option>
@@ -121,11 +121,11 @@
 
             <!-- سطر النتائج والتصنيف النشط -->
             <div class="results-meta-bar">
-                <span id="results-count-text">جاري البحث في المكتبة...</span>
+                <span id="results-count-text" role="status" aria-live="polite" aria-atomic="true">جاري البحث في المكتبة...</span>
                 <div class="tab-filters">
-                    <button class="tab-btn active" id="tab-all">جميع المواد</button>
-                    <button class="tab-btn" id="tab-popular"><svg class="ui-svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg> الأكثر قراءة</button>
-                    <button class="tab-btn" id="tab-saved"><svg class="ui-svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg> مكتبتي المحفوظة</button>
+                    <button class="tab-btn active" id="tab-all" aria-pressed="true">جميع المواد</button>
+                    <button class="tab-btn" id="tab-popular" aria-pressed="false"><svg class="ui-svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg> الأكثر قراءة</button>
+                    <button class="tab-btn" id="tab-saved" aria-pressed="false"><svg class="ui-svg-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/></svg> مكتبتي المحفوظة</button>
                 </div>
             </div>
         </div>
@@ -134,7 +134,7 @@
     <!-- شبكة مواد المكتبة -->
     <section class="section" style="padding-top: 10px;">
         <div class="container">
-            <div class="items-grid" id="library-grid">
+            <div class="items-grid" id="library-grid" aria-busy="false">
                 <!-- يتم التحميل عبر JS -->
             </div>
 
@@ -143,6 +143,12 @@
                 <span class="empty-icon"><svg class="ui-svg-icon" style="width:36px;height:36px;" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></span>
                 <p class="empty-text">لم يتم العثور على مواد تطابق خيارات البحث الحالية</p>
                 <button class="btn btn-primary" onclick="resetAllFilters()">إعادة ضبط البحث</button>
+            </div>
+
+            <!-- حالة تعذر تحميل النتائج -->
+            <div class="empty-state hidden" id="lib-error-state">
+                <p class="empty-text">تعذر تحميل مواد المكتبة. تحقق من اتصالك بالإنترنت، ثم أعد المحاولة.</p>
+                <button type="button" class="btn btn-primary" id="lib-retry-btn">إعادة المحاولة</button>
             </div>
 
             <!-- مؤشر التحميل -->
