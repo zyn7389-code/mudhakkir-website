@@ -380,3 +380,47 @@ test('actual Redis refuses an older Supabase copy', { skip: !hybrid || !process.
   assert.equal(command('GET', 'test:save-list'), '{"new":2}');
   assert.equal(command('GET', 'test:save-counts'), '{"new":2}');
 });
+
+test('browser retains pending save actions while offline and replays only the latest action', async () => {
+  const vm = require('node:vm');
+  const localStorage = {};
+  Object.defineProperties(localStorage, {
+    getItem: { value: key => Object.hasOwn(localStorage, key) ? localStorage[key] : null },
+    setItem: { value: (key, value) => { localStorage[key] = String(value); } },
+    removeItem: { value: key => { delete localStorage[key]; } },
+  });
+  const sent = [];
+  let fail = false;
+  const navigator = { onLine: false };
+  const context = vm.createContext({
+    window: {}, document: { addEventListener() {} },
+    localStorage, navigator, AbortController, setTimeout, clearTimeout,
+    fetch: async (url, options) => {
+      assert.equal(url, '/api/stats/item-save');
+      sent.push(JSON.parse(options.body));
+      if (fail) throw new Error('offline');
+      return { ok: true, json: async () => ({ saves: 1 }) };
+    },
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../public/js/common.js'), 'utf8'), context);
+  context.showToast = () => {};
+  context.updateSaveCountBadges = () => {};
+  const key = 'mudhakkir_pending_save:test-material';
+  context.toggleSaveItem('test-material', 'عنوان', null);
+  assert.equal(JSON.parse(localStorage[key]).action, 'save');
+  context.toggleSaveItem('test-material', 'عنوان', null);
+  assert.equal(JSON.parse(localStorage[key]).action, 'unsave');
+  assert.equal(sent.length, 0);
+  navigator.onLine = true;
+  fail = true;
+  await context.flushPendingSaves();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].action, 'unsave');
+  assert.equal(JSON.parse(localStorage[key]).action, 'unsave');
+  fail = false;
+  await context.flushPendingSaves();
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].action, 'unsave');
+  assert.equal(localStorage.getItem(key), null);
+  assert.deepEqual(JSON.parse(localStorage.mudhakkir_favorites), []);
+});
