@@ -2329,8 +2329,22 @@ function validateItemSaves(value) {
   return value;
 }
 
+// Account projection entries carry a monotonically increasing library
+// revision. An "unsaved" entry is retained as a tombstone to reject a
+// delayed operation from another device, but contributes zero to the count.
+const ACCOUNT_SAVE_ENTRY = /^a:([a-f0-9]{64}):(\d+):([01])$/;
+
+function countSavedMembership(list) {
+  let count = 0;
+  for (const entry of new Set(list)) {
+    const account = ACCOUNT_SAVE_ENTRY.exec(entry);
+    if (!account || account[3] === '1') count++;
+  }
+  return count;
+}
+
 function countItemSaves(data) {
-  return Object.fromEntries(Object.entries(data).map(([id, list]) => [id, new Set(list).size]));
+  return Object.fromEntries(Object.entries(data).map(([id, list]) => [id, countSavedMembership(list)]));
 }
 
 async function readItemSavesSnapshot() {
@@ -2409,41 +2423,75 @@ async function refreshItemSavesCopy(snapshot) {
   }
 }
 
-async function updateItemSaves(itemId, fingerprint, action) {
+async function mutateItemSaves(apply) {
   if (!isHybridStorageEnabled() && !hasRedisConfig() && !IS_VERCEL) {
-    const list = new Set(Object.hasOwn(memoryItemSaves, itemId) ? memoryItemSaves[itemId] : []);
-    if (action === 'save') list.add(fingerprint);
-    else list.delete(fingerprint);
-    memoryItemSaves = { ...memoryItemSaves, [itemId]: [...list] };
-    return list.size;
+    memoryItemSaves = apply(memoryItemSaves);
+    return memoryItemSaves;
   }
   let snapshot = await readItemSavesSnapshot();
   for (let attempt = 0; attempt < 8; attempt++) {
-    const list = new Set(Object.hasOwn(snapshot.value, itemId) ? snapshot.value[itemId] : []);
-    const exists = list.has(fingerprint);
-    if (exists === (action === 'save')) {
+    const value = apply(snapshot.value);
+    if (value === snapshot.value) {
       if (isHybridStorageEnabled()) await refreshItemSavesCopy(snapshot);
-      return list.size;
+      return value;
     }
-    if (action === 'save') list.add(fingerprint);
-    else list.delete(fingerprint);
-    const value = { ...snapshot.value, [itemId]: [...list] };
     if (isHybridStorageEnabled()) {
       const version = await commitSupabaseItemSaves(snapshot, value);
       if (version) {
         await refreshItemSavesCopy({ value, version });
-        return list.size;
+        return value;
       }
       snapshot = await readItemSavesSnapshot();
     } else if (hasRedisConfig()) {
       const version = snapshot.raw === null ? 'missing' : crypto.createHash('sha1').update(snapshot.raw).digest('hex');
       const reply = await analyticsCommand(['EVAL', COMMIT_STATS, 1, ITEM_SAVES_REDIS_KEY, version, JSON.stringify(value)]);
-      if (Array.isArray(reply) && reply[0] === 1) return list.size;
+      if (Array.isArray(reply) && reply[0] === 1) return value;
       if (!Array.isArray(reply) || reply[0] !== 0 || reply.length !== 2) throw new Error('Invalid item saves commit response');
       snapshot = { raw: reply[1], value: reply[1] === null ? {} : validateItemSaves(JSON.parse(reply[1])) };
     }
   }
   throw new Error('Too many concurrent item saves updates');
+}
+
+async function updateItemSaves(itemId, fingerprint, action) {
+  const result = await mutateItemSaves(current => {
+    const list = new Set(Object.hasOwn(current, itemId) ? current[itemId] : []);
+    if (list.has(fingerprint) === (action === 'save')) return current;
+    if (action === 'save') list.add(fingerprint);
+    else list.delete(fingerprint);
+    return { ...current, [itemId]: [...list] };
+  });
+  return countSavedMembership(Object.hasOwn(result, itemId) ? result[itemId] : []);
+}
+
+async function projectAccountSaves(stateId, library, changes, visitorId) {
+  const ids = [...new Set(changes.filter(op => op.type !== 'read').map(op => op.itemId))];
+  if (!ids.length) return {};
+  const result = await mutateItemSaves(current => {
+    let next = current;
+    for (const itemId of ids) {
+      if (!Object.hasOwn(library.favorites, itemId)) continue;
+      const entry = library.favorites[itemId];
+      const fingerprint = crypto.createHmac('sha256', SESSION_SECRET).update(`account-save:${stateId}:${itemId}`).digest('hex');
+      const guestFingerprint = crypto.createHmac('sha256', SESSION_SECRET).update(`${visitorId}:${itemId}`).digest('hex');
+      const list = Object.hasOwn(current, itemId) ? current[itemId] : [];
+      const existing = list.find(value => {
+        const account = ACCOUNT_SAVE_ENTRY.exec(value);
+        return account && account[1] === fingerprint;
+      });
+      if (existing && Number(ACCOUNT_SAVE_ENTRY.exec(existing)[2]) > library.revision) continue;
+      const marker = `a:${fingerprint}:${library.revision}:${entry.saved ? '1' : '0'}`;
+      // Convert the browser's existing anonymous count when the same
+      // material is explicitly synchronized; never count the two twice.
+      if (existing === marker && !list.includes(guestFingerprint)) continue;
+      const updated = list.filter(value => value !== existing && value !== guestFingerprint);
+      updated.push(marker);
+      if (next === current) next = { ...current };
+      next[itemId] = updated;
+    }
+    return next;
+  });
+  return Object.fromEntries(ids.map(id => [id, countSavedMembership(Object.hasOwn(result, id) ? result[id] : [])]));
 }
 
 async function readItemSavesDataAsync() {
@@ -2677,7 +2725,11 @@ app.post('/api/account/library', accountLibraryAuth, async (req, res) => {
   const valid = operations.filter(op => getMaterialById(op.itemId));
   try {
     const value = await mutateAccountLibrary(req.accountLibraryId, valid);
-    res.json(formatAccountLibrary(value));
+    const visitorId = typeof req.body.visitorId === 'string' && /^[A-Za-z0-9_-]{8,80}$/.test(req.body.visitorId) ? req.body.visitorId : '';
+    // New clients deliver bookmark changes through this route only. If the
+    // public projection fails, the client keeps the idempotent batch pending.
+    const saveCounts = visitorId ? await projectAccountSaves(req.accountLibraryId, value, valid, visitorId) : {};
+    res.json({ ...formatAccountLibrary(value), ... (visitorId ? { saveCounts } : {}) });
   } catch (err) {
     console.warn('Account library write failed:', err.message);
     res.status(503).json({ error: 'تعذر مزامنة المكتبة، حاول مرة أخرى' });
