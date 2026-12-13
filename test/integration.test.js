@@ -393,7 +393,8 @@ test('browser retains pending save actions while offline and replays only the la
   let fail = false;
   const navigator = { onLine: false };
   const context = vm.createContext({
-    window: {}, document: { addEventListener() {} },
+    window: { dispatchEvent() {} }, document: { addEventListener() {}, querySelectorAll() { return []; } },
+    CustomEvent: class {},
     localStorage, navigator, AbortController, setTimeout, clearTimeout,
     fetch: async (url, options) => {
       assert.equal(url, '/api/stats/item-save');
@@ -423,4 +424,108 @@ test('browser retains pending save actions while offline and replays only the la
   assert.equal(sent[1].action, 'unsave');
   assert.equal(localStorage.getItem(key), null);
   assert.deepEqual(JSON.parse(localStorage.mudhakkir_favorites), []);
+});
+
+function testUserToken(email, expires = Date.now() + 3600000) {
+  const payload = Buffer.from(JSON.stringify({ role: 'user', email, isGoogle: true, exp: expires })).toString('base64url');
+  return payload + '.' + crypto.createHmac('sha256', process.env.SESSION_SECRET).update(payload).digest('base64url');
+}
+
+const libraryUrl = '/api/account/library';
+function libraryGet(token) {
+  return fetch(base + libraryUrl, { headers: { 'x-user-token': token } });
+}
+function libraryPost(token, operations, extraHeaders = {}) {
+  return post(libraryUrl, { operations }, { 'x-user-token': token, ...extraHeaders });
+}
+
+test('account library requires a validated signed session and disables shared caching', async () => {
+  const unauth = await fetch(base + libraryUrl);
+  assert.equal(unauth.status, 401);
+  assert.match(unauth.headers.get('cache-control'), /private, no-store/);
+  const expired = await libraryGet(testUserToken('expired@example.invalid', Date.now() - 1000));
+  assert.equal(expired.status, 401);
+  const tampered = await libraryGet(testUserToken('tampered@example.invalid') + 'x');
+  assert.equal(tampered.status, 401);
+  const token = testUserToken('example@example.invalid');
+  assert.equal((await libraryPost(token, [], { Origin: 'https://untrusted.invalid' })).status, 403);
+  assert.equal((await libraryPost(token, [{ type: 'arbitrary', id: 'test', itemId: 'test', at: 0 }])).status, 400);
+});
+
+test('two devices of one account synchronize, while another account stays independent', async () => {
+  const [first, second] = catalog.filter(x => x.id).slice(0, 2);
+  assert.ok(first && second);
+  const tokenA = testUserToken('reader-a@example.invalid');
+  const tokenB = testUserToken('reader-a@example.invalid', Date.now() + 7200000);
+  const stranger = testUserToken('reader-b@example.invalid');
+  const now = Date.now() - 100;
+  const op = (type, item, at, id) => ({ type, itemId: item.id, at, id });
+  const responses = await Promise.all([
+    libraryPost(tokenA, [op('save', first, now + 1, 'device-one-save'), op('read', first, now + 2, 'device-one-read')]),
+    libraryPost(tokenB, [op('save', second, now + 3, 'device-two-save'), op('read', second, now + 4, 'device-two-read')])
+  ]);
+  assert.deepEqual(responses.map(r => r.status), [200, 200]);
+  const both = await (await libraryGet(tokenA)).json();
+  assert.deepEqual(new Set(both.savedIds), new Set([first.id, second.id]));
+  assert.deepEqual(both.history.map(entry => entry.id), [second.id, first.id]);
+  assert.equal(both.history[0].title, second.title);
+  assert.deepEqual(await (await libraryGet(tokenB)).json(), both);
+  assert.deepEqual(await (await libraryGet(stranger)).json(), { revision: 0, savedIds: [], history: [] });
+  const removed = await (await libraryPost(tokenB, [op('unsave', first, now + 6, 'device-two-remove')])).json();
+  assert.deepEqual(removed.savedIds, [second.id]);
+  const delayed = await (await libraryPost(tokenA, [op('save', first, now + 1, 'device-one-save'), op('import_save', first, 0, 'guest-import')])).json();
+  assert.deepEqual(delayed, removed);
+  const latest = await (await libraryPost(tokenA, [op('read', first, now + 8, 'device-one-revisit')])).json();
+  assert.deepEqual(latest.history.map(entry => entry.id), [first.id, second.id]);
+  assert.deepEqual(await (await libraryGet(stranger)).json(), { revision: 0, savedIds: [], history: [] });
+  assert.ok(calls.every(call => call.key.startsWith('mudhakkir:preview:')));
+});
+
+test('account library browser queues offline actions independently of guest and other account data', async () => {
+  const vm = require('node:vm');
+  const storage = {};
+  Object.defineProperties(storage, {
+    getItem: { value: key => Object.hasOwn(storage, key) ? storage[key] : null },
+    setItem: { value: (key, value) => { storage[key] = String(value); } },
+    removeItem: { value: key => { delete storage[key]; } },
+  });
+  const first = catalog.find(x => x.id);
+  const user = { email: 'offline-a@example.invalid', verified: true, userToken: testUserToken('offline-a@example.invalid') };
+  const other = { email: 'offline-b@example.invalid', verified: true, userToken: testUserToken('offline-b@example.invalid') };
+  const navigator = { onLine: false };
+  const context = vm.createContext({
+    window: { dispatchEvent() {}, location: { pathname: '/library.html' } },
+    document: { addEventListener() {}, querySelectorAll() { return []; } },
+    CustomEvent: class {}, localStorage: storage, sessionStorage: storage, navigator,
+    AbortController, setTimeout, clearTimeout,
+    fetch: async (url, options) => {
+      if (url === libraryUrl) return fetch(base + url, options);
+      return { ok: true, json: async () => ({ saves: 1 }) };
+    },
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../public/js/common.js'), 'utf8'), context);
+  context.showToast = () => {};
+  storage.setItem('mudhakkir_favorites', JSON.stringify(['guest-only']));
+  storage.setItem('mudhakkir_user_info', JSON.stringify(user));
+  assert.deepEqual(Array.from(context.getSavedItemIds()), []);
+  context.toggleSaveItem(first.id, first.title, null);
+  context.recordReadHistory(first.id, first.title);
+  assert.deepEqual(Array.from(context.getSavedItemIds()), [first.id]);
+  assert.equal(context.getReadingHistory()[0].id, first.id);
+  storage.setItem('mudhakkir_user_info', JSON.stringify(other));
+  assert.deepEqual(Array.from(context.getSavedItemIds()), []);
+  assert.equal(context.getReadingHistory().length, 0);
+  storage.removeItem('mudhakkir_user_info');
+  assert.deepEqual(Array.from(context.getSavedItemIds()), ['guest-only']);
+  storage.setItem('mudhakkir_user_info', JSON.stringify(user));
+  navigator.onLine = true;
+  await context.syncAccountLibrary(true);
+  const synced = await (await libraryGet(user.userToken)).json();
+  assert.deepEqual(synced.savedIds, [first.id]);
+  assert.equal(synced.history[0].id, first.id);
+  assert.equal(Object.keys(storage).filter(key => key.includes('account_library:') && key.includes(':op:')).length, 0);
+  storage.setItem('mudhakkir_user_info', JSON.stringify(other));
+  await context.syncAccountLibrary(true);
+  assert.deepEqual(Array.from(context.getSavedItemIds()), []);
+  assert.equal(context.getReadingHistory().length, 0);
 });
