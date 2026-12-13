@@ -722,11 +722,73 @@ function setupMobileMenu() {
 // ==============================
 // 4. إدارة المفضلة وسجل القراءة
 // ==============================
+const PENDING_SAVE_PREFIX = 'mudhakkir_pending_save:';
+let pendingSaveFlush = null;
+
 function getSavedItemIds() {
     try {
-        return JSON.parse(localStorage.getItem(FAVORITES_KEY) || '[]');
+        const saved = JSON.parse(localStorage.getItem(FAVORITES_KEY) || '[]');
+        return Array.isArray(saved) ? saved.filter(id => typeof id === 'string') : [];
     } catch {
         return [];
+    }
+}
+
+function pendingSaveKeys() {
+    return Object.keys(localStorage).filter(key => key.startsWith(PENDING_SAVE_PREFIX));
+}
+
+async function sendPendingSaves() {
+    // One request at a time, and keep the most recent local action per material.
+    for (;;) {
+        const key = pendingSaveKeys()[0];
+        if (!key) return;
+        const raw = localStorage.getItem(key);
+        if (raw === null) continue;
+        let pending;
+        try { pending = JSON.parse(raw); } catch { localStorage.removeItem(key); continue; }
+        if (!pending || !['save', 'unsave'].includes(pending.action)) {
+            localStorage.removeItem(key);
+            continue;
+        }
+        const itemId = key.slice(PENDING_SAVE_PREFIX.length);
+        const { visitorId } = getMudhakkirVisitorMeta();
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 15000);
+        try {
+            const response = await fetch('/api/stats/item-save', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                keepalive: true,
+                signal: controller.signal,
+                body: JSON.stringify({ itemId, action: pending.action, visitorId })
+            });
+            // A material may be removed before a pending action is delivered.
+            if (!response.ok && response.status !== 400 && response.status !== 404) return;
+            const data = response.ok ? await response.json() : null;
+            if (localStorage.getItem(key) === raw) {
+                localStorage.removeItem(key);
+                if (data && typeof data.saves === 'number') updateSaveCountBadges(itemId, data.saves);
+            }
+        } catch {
+            return;
+        } finally {
+            clearTimeout(timeout);
+        }
+    }
+}
+
+function flushPendingSaves() {
+    if (pendingSaveFlush) return pendingSaveFlush;
+    try {
+        if (navigator.onLine === false || !pendingSaveKeys().length) return Promise.resolve();
+        const task = navigator.locks
+            ? navigator.locks.request('mudhakkir-save-queue', sendPendingSaves)
+            : sendPendingSaves();
+        pendingSaveFlush = Promise.resolve(task).catch(() => {}).finally(() => { pendingSaveFlush = null; });
+        return pendingSaveFlush;
+    } catch {
+        return Promise.resolve();
     }
 }
 
@@ -755,36 +817,29 @@ function toggleSaveItem(id, title, btn) {
     let saved = getSavedItemIds();
     const alreadySaved = saved.includes(id);
     const action = alreadySaved ? 'unsave' : 'save';
-
-    if (alreadySaved) {
-        saved = saved.filter(i => i !== id);
+    try {
+        if (alreadySaved) saved = saved.filter(i => i !== id);
+        else saved.push(id);
         localStorage.setItem(FAVORITES_KEY, JSON.stringify(saved));
-        if (btn) btn.innerHTML = `${getUiSvgIcon('bookmark')} حفظ في مكتبتي`;
-        showToast('تمت إزالة المادة من مكتبتك المحفوظة', 'info');
-    } else {
-        saved.push(id);
-        localStorage.setItem(FAVORITES_KEY, JSON.stringify(saved));
-        if (btn) btn.innerHTML = `${getUiSvgIcon('bookmarkFilled')} محفوظة في مكتبتي`;
-        showToast('تم حفظ المادة في «مكتبتي» بنجاح', 'success');
+    } catch {
+        showToast('تعذر تحديث مكتبتك على هذا الجهاز، حاول مرة أخرى', 'error');
+        return;
     }
+    if (btn) {
+        btn.innerHTML = alreadySaved
+            ? `${getUiSvgIcon('bookmark')} حفظ في مكتبتي`
+            : `${getUiSvgIcon('bookmarkFilled')} محفوظة في مكتبتي`;
+    }
+    showToast(alreadySaved ? 'تمت إزالة المادة من مكتبتك المحفوظة' : 'تم حفظ المادة في «مكتبتي» بنجاح', alreadySaved ? 'info' : 'success');
 
     try {
-        const { visitorId } = getMudhakkirVisitorMeta();
-        fetch('/api/stats/item-save', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            keepalive: true,
-            body: JSON.stringify({ itemId: id, action, visitorId })
-        })
-            .then(r => (r.ok ? r.json() : null))
-            .then(data => {
-                if (data && typeof data.saves === 'number') {
-                    updateSaveCountBadges(id, data.saves);
-                }
-            })
-            .catch(() => {});
+        localStorage.setItem(PENDING_SAVE_PREFIX + id, JSON.stringify({
+            action,
+            revision: Date.now() + '-' + Math.random().toString(36).slice(2)
+        }));
+        flushPendingSaves();
     } catch {
-        // تجاهل أخطاء الشبكة
+        showToast('تم تحديث مكتبتك، وتعذر إرسال عدّاد الحفظ', 'info');
     }
 }
 
@@ -1298,6 +1353,8 @@ document.addEventListener('DOMContentLoaded', () => {
     initAuthUI();
     setupMobileMenu();
     initStudyTimeTracker();
+    flushPendingSaves();
+    window.addEventListener('online', flushPendingSaves);
 
     // تسجيل Service Worker لتجربة التطبيق التقدمي (PWA)
     if ('serviceWorker' in navigator) {
