@@ -414,6 +414,10 @@ function completeGoogleLogin(userData) {
     }
 
     updateUserUI();
+    accountLibraryStatus = '';
+    accountLibraryLastRefresh = 0;
+    notifyAccountLibraryChanged();
+    syncAccountLibrary(true);
 
     const authModal = document.getElementById('auth-modal');
     if (authModal) authModal.classList.add('hidden');
@@ -666,7 +670,12 @@ function initAuthUI() {
 
     if (userLogoutBtn) {
         userLogoutBtn.addEventListener('click', () => {
+            const account = libraryAccount();
+            if (account) localStorage.removeItem(account.prefix + 'cache');
             localStorage.removeItem(USER_INFO_KEY);
+            accountLibraryStatus = '';
+            accountLibraryLastRefresh = 0;
+            notifyAccountLibraryChanged();
             sessionStorage.removeItem(ADMIN_TOKEN_KEY);
             sessionStorage.removeItem(ADMIN_PASSWORD_KEY);
             updateUserUI();
@@ -725,12 +734,240 @@ function setupMobileMenu() {
 const PENDING_SAVE_PREFIX = 'mudhakkir_pending_save:';
 let pendingSaveFlush = null;
 
-function getSavedItemIds() {
+const ACCOUNT_LIBRARY_PREFIX = 'mudhakkir_account_library:';
+const accountLibrarySyncs = new Map();
+let accountLibraryLastOperation = 0;
+let accountLibraryLastRefresh = 0;
+let accountLibraryStatus = '';
+
+function readLocalArray(key) {
     try {
-        const saved = JSON.parse(localStorage.getItem(FAVORITES_KEY) || '[]');
-        return Array.isArray(saved) ? saved.filter(id => typeof id === 'string') : [];
+        const value = JSON.parse(localStorage.getItem(key) || '[]');
+        return Array.isArray(value) ? value : [];
     } catch {
         return [];
+    }
+}
+
+function libraryAccount() {
+    const user = getLoggedInUser();
+    if (!user || !user.userToken || !user.email || user.verified !== true) return null;
+    return { prefix: ACCOUNT_LIBRARY_PREFIX + encodeURIComponent(user.email.toLowerCase().trim()) + ':', token: user.userToken };
+}
+
+function accountLibraryCache(account) {
+    try {
+        const value = JSON.parse(localStorage.getItem(account.prefix + 'cache') || 'null');
+        if (value && Number.isSafeInteger(value.revision) && Array.isArray(value.savedIds) && Array.isArray(value.history)) return value;
+    } catch {}
+    return { revision: 0, savedIds: [], history: [] };
+}
+
+function accountLibraryPending(account) {
+    try {
+        return Object.keys(localStorage).filter(key => key.startsWith(account.prefix + 'op:')).flatMap(key => {
+            try {
+                const value = JSON.parse(localStorage.getItem(key));
+                return value && typeof value.id === 'string' ? [{ key, value }] : [];
+            } catch { return []; }
+        }).sort((a, b) => a.value.at - b.value.at || a.value.id.localeCompare(b.value.id));
+    } catch {
+        return [];
+    }
+}
+
+function libraryHistoryWithPending(account) {
+    const cache = accountLibraryCache(account);
+    const history = new Map(cache.history.map(entry => [entry.id, entry]));
+    for (const { value: op } of accountLibraryPending(account)) {
+        if (op.type !== 'read') continue;
+        const existing = history.get(op.itemId);
+        if (!existing || Date.parse(existing.timestamp) < op.at) {
+            history.set(op.itemId, { id: op.itemId, title: op.title || '', timestamp: new Date(op.at).toISOString() });
+        }
+    }
+    return [...history.values()].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp)).slice(0, 50);
+}
+
+function getSavedItemIds() {
+    const account = libraryAccount();
+    if (!account) return readLocalArray(FAVORITES_KEY).filter(id => typeof id === 'string');
+    const ids = new Set(accountLibraryCache(account).savedIds);
+    for (const { value: op } of accountLibraryPending(account)) {
+        if (op.type === 'save' || op.type === 'import_save') ids.add(op.itemId);
+        else if (op.type === 'unsave') ids.delete(op.itemId);
+    }
+    return [...ids];
+}
+
+function getReadingHistory() {
+    const account = libraryAccount();
+    return account ? libraryHistoryWithPending(account) : readLocalArray(READING_HISTORY_KEY)
+        .filter(entry => entry && typeof entry.id === 'string' && Number.isFinite(Date.parse(entry.timestamp)))
+        .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp)).slice(0, 50);
+}
+
+function queueAccountLibraryOperation(account, type, itemId, title, at) {
+    const timestamp = at === undefined ? Math.max(Date.now(), accountLibraryLastOperation + 1) : at;
+    accountLibraryLastOperation = Math.max(accountLibraryLastOperation, timestamp);
+    const id = timestamp.toString(36) + '-' + Math.random().toString(36).slice(2);
+    const op = { type, itemId, title: String(title || '').slice(0, 200), at: timestamp, id };
+    localStorage.setItem(account.prefix + 'op:' + id, JSON.stringify(op));
+}
+
+function notifyAccountLibraryChanged() {
+    document.querySelectorAll('[data-library-save-id]').forEach(btn => {
+        const id = btn.dataset.librarySaveId;
+        const saved = isItemSaved(id);
+        const label = saved ? 'محفوظة في مكتبتي' : 'حفظ في مكتبتي';
+        const icon = getUiSvgIcon(saved ? 'bookmarkFilled' : 'bookmark');
+        const favText = btn.querySelector('#fav-text');
+        const favIcon = btn.querySelector('#fav-icon');
+        if (favText || favIcon) {
+            if (favText) favText.textContent = label;
+            if (favIcon) favIcon.innerHTML = icon;
+            btn.classList.toggle('active', saved);
+        } else {
+            btn.innerHTML = icon + ' ' + label;
+        }
+        btn.setAttribute('aria-pressed', String(saved));
+    });
+    window.dispatchEvent(new CustomEvent('mudhakkir-library-updated'));
+    updateAccountLibraryControls();
+}
+
+function initAccountLibraryUI() {
+    const profile = document.querySelector('#profile-wrap .profile-actions');
+    if (profile) {
+        const status = document.createElement('p');
+        status.className = 'modal-desc';
+        status.dataset.libraryAccountStatus = '';
+        status.setAttribute('role', 'status');
+        const history = document.createElement('a');
+        history.href = 'library.html?view=history';
+        history.className = 'btn btn-outline btn-block';
+        history.textContent = 'سجل القراءة';
+        const sync = document.createElement('button');
+        sync.type = 'button';
+        sync.className = 'btn btn-outline btn-block';
+        sync.dataset.libraryAccountSync = '';
+        sync.textContent = 'مزامنة الآن';
+        const importBtn = document.createElement('button');
+        importBtn.type = 'button';
+        importBtn.className = 'btn btn-outline btn-block';
+        importBtn.dataset.libraryAccountImport = '';
+        importBtn.textContent = 'استيراد محفوظات وسجل هذا المتصفح';
+        const logout = document.getElementById('user-logout-btn');
+        for (const element of [history, status, sync, importBtn]) profile.insertBefore(element, logout || null);
+    }
+    document.querySelectorAll('[data-library-account-import]').forEach(btn => btn.addEventListener('click', importBrowserLibrary));
+    document.querySelectorAll('[data-library-account-sync]').forEach(btn => btn.addEventListener('click', () => syncAccountLibrary(true)));
+    updateAccountLibraryControls();
+}
+
+function updateAccountLibraryControls() {
+    const account = libraryAccount();
+    const hasLocal = readLocalArray(FAVORITES_KEY).length || readLocalArray(READING_HISTORY_KEY).length;
+    document.querySelectorAll('[data-library-account-status]').forEach(el => {
+        el.textContent = account
+            ? (accountLibraryStatus || 'ستتم مزامنة مكتبتك عند الاتصال')
+            : 'تُحفظ مكتبتك وسجل قراءتك على هذا المتصفح. سجّل الدخول لمزامنتهما بين أجهزتك.';
+    });
+    document.querySelectorAll('[data-library-account-import]').forEach(btn => {
+        btn.classList.toggle('hidden', !account || !hasLocal);
+    });
+    document.querySelectorAll('[data-library-account-sync]').forEach(btn => {
+        btn.classList.toggle('hidden', !account);
+    });
+}
+
+function setAccountLibraryStatus(account, message) {
+    if (libraryAccount()?.prefix !== account.prefix) return;
+    accountLibraryStatus = message;
+    updateAccountLibraryControls();
+}
+
+async function sendAccountLibrary(account, refresh) {
+    if (libraryAccount()?.prefix !== account.prefix) return;
+    setAccountLibraryStatus(account, 'جاري مزامنة المكتبة...');
+    for (;;) {
+        if (libraryAccount()?.prefix !== account.prefix) return;
+        const pending = accountLibraryPending(account).slice(0, 100);
+        if (!pending.length && !refresh) {
+            accountLibraryLastRefresh = Date.now();
+            setAccountLibraryStatus(account, 'تمت مزامنة مكتبتك وسجل قراءتك');
+            return;
+        }
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 15000);
+        try {
+            const response = await fetch('/api/account/library', {
+                method: pending.length ? 'POST' : 'GET',
+                headers: { 'Content-Type': 'application/json', 'x-user-token': account.token },
+                cache: 'no-store',
+                keepalive: Boolean(pending.length),
+                signal: controller.signal,
+                ...(pending.length ? { body: JSON.stringify({ operations: pending.map(({ value: { type, itemId, at, id } }) => ({ type, itemId, at, id })) }) } : {})
+            });
+            if (response.status === 401) {
+                setAccountLibraryStatus(account, 'انتهت جلسة المزامنة. سجّل الدخول مجددًا.');
+                return;
+            }
+            if (!response.ok) throw new Error('Library sync failed');
+            const data = await response.json();
+            if (!Number.isSafeInteger(data.revision) || !Array.isArray(data.savedIds) || !Array.isArray(data.history)) throw new Error('Invalid library response');
+            if (libraryAccount()?.prefix !== account.prefix) return;
+            if (data.revision >= accountLibraryCache(account).revision) {
+                localStorage.setItem(account.prefix + 'cache', JSON.stringify(data));
+            }
+            for (const entry of pending) localStorage.removeItem(entry.key);
+            refresh = false;
+            notifyAccountLibraryChanged();
+        } catch {
+            setAccountLibraryStatus(account, 'تعذرت المزامنة مؤقتًا. ستُعاد المحاولة عند الاتصال.');
+            return;
+        } finally {
+            clearTimeout(timeout);
+        }
+    }
+}
+
+function syncAccountLibrary(refresh = false) {
+    const account = libraryAccount();
+    if (!account) return Promise.resolve();
+    if (navigator.onLine === false) {
+        setAccountLibraryStatus(account, 'أنت غير متصل. ستتم المزامنة عند عودة الاتصال.');
+        return Promise.resolve();
+    }
+    if (accountLibrarySyncs.has(account.prefix)) return accountLibrarySyncs.get(account.prefix);
+    if (!refresh && !accountLibraryPending(account).length) return Promise.resolve();
+    const task = navigator.locks
+        ? navigator.locks.request(account.prefix, () => sendAccountLibrary(account, refresh))
+        : sendAccountLibrary(account, refresh);
+    const promise = Promise.resolve(task).catch(() => {}).finally(() => accountLibrarySyncs.delete(account.prefix));
+    accountLibrarySyncs.set(account.prefix, promise);
+    return promise;
+}
+
+function importBrowserLibrary() {
+    const account = libraryAccount();
+    if (!account) return;
+    const favorites = readLocalArray(FAVORITES_KEY);
+    const history = readLocalArray(READING_HISTORY_KEY);
+    if (!window.confirm('هل تريد إضافة محفوظات وسجل قراءة هذا المتصفح إلى حسابك؟')) return;
+    try {
+        for (const id of favorites) if (typeof id === 'string') queueAccountLibraryOperation(account, 'import_save', id, '', 0);
+        for (const entry of history) {
+            const at = Date.parse(entry?.timestamp);
+            if (entry && typeof entry.id === 'string' && Number.isFinite(at) && at >= 0 && at <= Date.now()) {
+                queueAccountLibraryOperation(account, 'read', entry.id, entry.title, at);
+            }
+        }
+        notifyAccountLibraryChanged();
+        syncAccountLibrary(true);
+        showToast('تمت إضافة طلبات استيراد مكتبتك إلى المزامنة', 'success');
+    } catch {
+        showToast('تعذر استيراد مكتبة هذا المتصفح، حاول مجددًا', 'error');
     }
 }
 
@@ -815,12 +1052,14 @@ function updateSaveCountBadges(itemId, savesCount) {
 
 function toggleSaveItem(id, title, btn) {
     let saved = getSavedItemIds();
+    const account = libraryAccount();
     const alreadySaved = saved.includes(id);
     const action = alreadySaved ? 'unsave' : 'save';
     try {
         if (alreadySaved) saved = saved.filter(i => i !== id);
         else saved.push(id);
-        localStorage.setItem(FAVORITES_KEY, JSON.stringify(saved));
+        if (account) queueAccountLibraryOperation(account, action, id, title);
+        else localStorage.setItem(FAVORITES_KEY, JSON.stringify(saved));
     } catch {
         showToast('تعذر تحديث مكتبتك على هذا الجهاز، حاول مرة أخرى', 'error');
         return;
@@ -841,6 +1080,8 @@ function toggleSaveItem(id, title, btn) {
     } catch {
         showToast('تم تحديث مكتبتك، وتعذر إرسال عدّاد الحفظ', 'info');
     }
+    if (account) syncAccountLibrary();
+    notifyAccountLibraryChanged();
 }
 
 const VISITOR_ID_KEY = 'mudhakkir_visitor_id';
@@ -865,7 +1106,8 @@ const RECENT_READ_WINDOW_MS = 10 * 60 * 1000;
 
 function recordReadHistory(itemId, title) {
     try {
-        let history = JSON.parse(localStorage.getItem(READING_HISTORY_KEY) || '[]');
+        const account = libraryAccount();
+        let history = getReadingHistory();
         const prevEntry = history.find(h => h.id === itemId);
         const prevTs = prevEntry && prevEntry.timestamp ? new Date(prevEntry.timestamp).getTime() : 0;
         const recentlyTracked = prevTs > 0 && (Date.now() - prevTs) < RECENT_READ_WINDOW_MS;
@@ -877,7 +1119,14 @@ function recordReadHistory(itemId, title) {
             timestamp: recentlyTracked ? prevEntry.timestamp : new Date().toISOString()
         });
         if (history.length > 50) history = history.slice(0, 50);
-        localStorage.setItem(READING_HISTORY_KEY, JSON.stringify(history));
+        if (account) {
+            if (!recentlyTracked) {
+                queueAccountLibraryOperation(account, 'read', itemId, title);
+                syncAccountLibrary();
+            }
+        } else {
+            localStorage.setItem(READING_HISTORY_KEY, JSON.stringify(history));
+        }
 
         window.__mudhakkirCurrentItem = { id: itemId, title: title || 'مادة علمية' };
         if (recentlyTracked || isCurrentAdminSession() || window.location.pathname.includes('admin')) return;
@@ -1355,6 +1604,23 @@ document.addEventListener('DOMContentLoaded', () => {
     initStudyTimeTracker();
     flushPendingSaves();
     window.addEventListener('online', flushPendingSaves);
+    initAccountLibraryUI();
+    syncAccountLibrary(true);
+    window.addEventListener('online', () => syncAccountLibrary(true));
+    window.addEventListener('focus', () => {
+        if (Date.now() - accountLibraryLastRefresh > 30000) syncAccountLibrary(true);
+    });
+    window.addEventListener('storage', event => {
+        const account = libraryAccount();
+        if (event.key === USER_INFO_KEY) {
+            accountLibraryStatus = '';
+            updateUserUI();
+            notifyAccountLibraryChanged();
+            syncAccountLibrary(true);
+        } else if (event.key && account && event.key.startsWith(account.prefix)) {
+            notifyAccountLibraryChanged();
+        }
+    });
 
     // تسجيل Service Worker لتجربة التطبيق التقدمي (PWA)
     if ('serviceWorker' in navigator) {
