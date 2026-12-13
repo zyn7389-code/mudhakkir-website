@@ -37,4 +37,4 @@ jobs:
           for file in public/js/*.js public/service-worker.js; do node --check "$file"; done
       - run: npm test
       - name: Audit production dependencies
-        run: npm audit --omit=dev --audit-level=high
+        run: npm audit --omit=dev --audit-level=moderate
