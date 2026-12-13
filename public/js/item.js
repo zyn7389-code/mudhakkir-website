@@ -341,6 +341,7 @@ function renderItem(item) {
     updateFavBtn();
 
     if (favBtn) {
+        favBtn.dataset.librarySaveId = item.id;
         let saveBadge = document.querySelector(`.save-count-badge[data-save-count-id="${CSS.escape(String(item.id))}"]`);
         if (!saveBadge) {
             saveBadge = document.createElement('span');
@@ -731,6 +732,7 @@ function initProfessionalReader(item, isInteractiveHtml) {
     const btnTbToggle = document.getElementById('btn-reader-tb-toggle');
 
     if (btnTbSaved) {
+        btnTbSaved.dataset.librarySaveId = item.id;
         btnTbSaved.innerHTML = isItemSaved(item.id) ? `${getUiSvgIcon('bookmarkFilled')} محفوظة في مكتبتي` : `${getUiSvgIcon('bookmark')} حفظ في محفوظاتي`;
         btnTbSaved.addEventListener('click', () => {
             toggleSaveItem(item.id, item.title, btnTbSaved);
@@ -1331,7 +1333,7 @@ function createRelatedItemCard(item) {
             ` : ''}
         </div>
         <div class="item-card-footer-actions">
-            <button type="button" class="btn-fav-toggle" onclick="event.stopPropagation(); toggleSaveItem('${safeIdAttr}', '${safeTitleAttr}', this)">
+            <button type="button" class="btn-fav-toggle" data-library-save-id="${safeIdAttr}" onclick="event.stopPropagation(); toggleSaveItem('${safeIdAttr}', '${safeTitleAttr}', this)">
                 ${isSaved ? `${getUiSvgIcon('bookmarkFilled')} محفوظة في مكتبتي` : `${getUiSvgIcon('bookmark')} حفظ في مكتبتي`}
             </button>
             <button type="button" class="btn-card-action" title="مشاركة رابط المادة" onclick="shareMaterialCard(event, '${safeIdAttr}', '${safeTitleAttr}')">
