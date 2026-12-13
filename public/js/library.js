@@ -21,6 +21,7 @@ const resultsCountText = document.getElementById('results-count-text');
 const tabAll = document.getElementById('tab-all');
 const tabSaved = document.getElementById('tab-saved');
 const tabPopular = document.getElementById('tab-popular');
+const tabHistory = document.getElementById('tab-history');
 const errorState = document.getElementById('lib-error-state');
 const retryBtn = document.getElementById('lib-retry-btn');
 
@@ -39,7 +40,7 @@ function initFiltersFromUrl() {
         if (Array.from(select.options).some(option => option.value === value)) select.value = value;
     }
     const view = params.get('view');
-    setActiveTab(view === 'saved' || view === 'popular' ? view : 'all');
+    setActiveTab(['saved', 'popular', 'history'].includes(view) ? view : 'all');
 }
 
 async function loadFilterOptions() {
@@ -99,7 +100,7 @@ function updateLibraryUrl() {
 
 function setActiveTab(view) {
     activeTab = view;
-    [[tabAll, 'all'], [tabPopular, 'popular'], [tabSaved, 'saved']].forEach(([button, name]) => {
+    [[tabAll, 'all'], [tabPopular, 'popular'], [tabSaved, 'saved'], [tabHistory, 'history']].forEach(([button, name]) => {
         if (!button) return;
         button.classList.toggle('active', view === name);
         button.setAttribute('aria-pressed', String(view === name));
@@ -156,6 +157,10 @@ function renderFilteredItems() {
     } else if (activeTab === 'saved') {
         const savedIds = getSavedItemIds();
         itemsToDisplay = itemsToDisplay.filter(item => savedIds.includes(item.id));
+    } else if (activeTab === 'history') {
+        const history = new Map(getReadingHistory().map(entry => [entry.id, entry]));
+        itemsToDisplay = itemsToDisplay.filter(item => history.has(item.id))
+            .sort((a, b) => Date.parse(history.get(b.id).timestamp) - Date.parse(history.get(a.id).timestamp));
     }
 
     resultsCountText.textContent = `تم العثور على ${toArabicNumerals(itemsToDisplay.length)} مادة علمية`;
@@ -197,6 +202,7 @@ function createLibraryCard(item) {
 
     const openHtmlTarget = hasHtml ? sanitizeUrl(getMaterialFileUrl(hasHtml, 'html', true), `item.html?id=${encodeURIComponent(item.id)}`) : `item.html?id=${encodeURIComponent(item.id)}`;
     const isSaved = isItemSaved(item.id);
+    const lastRead = activeTab === 'history' ? getReadingHistory().find(entry => entry.id === item.id) : null;
 
     card.innerHTML = `
         ${renderItemCardCoverHtml(item, category, status)}
@@ -213,6 +219,7 @@ function createLibraryCard(item) {
             </h3>
             <div class="item-badges">
                 <span class="badge-tag">📅 ${dateStr}</span>
+                ${lastRead ? `<span class="badge-tag">آخر قراءة ${formatArabicDate(lastRead.timestamp)}</span>` : ''}
                 <span class="badge-tag" title="عدد القراءات">👁️ ${toArabicNumerals(item.readCount || 0)} قراءة</span>
             </div>
             <p class="item-desc">${escapeHtml(description)}</p>
@@ -252,6 +259,8 @@ function createLibraryCard(item) {
     }
     const favBtn = card.querySelector('.btn-fav-toggle');
     if (favBtn) {
+        favBtn.dataset.librarySaveId = item.id;
+        favBtn.setAttribute('aria-pressed', String(isSaved));
         favBtn.addEventListener('click', (e) => {
             e.stopPropagation();
             handleCardFavToggle(item.id, item.title, favBtn);
@@ -271,9 +280,6 @@ function createLibraryCard(item) {
 
 function handleCardFavToggle(id, title, btn) {
     toggleSaveItem(id, title, btn);
-    if (activeTab === 'saved') {
-        renderFilteredItems();
-    }
 }
 
 function setupEventListeners() {
@@ -289,8 +295,11 @@ function setupEventListeners() {
 
     resetBtn.addEventListener('click', resetAllFilters);
     if (retryBtn) retryBtn.addEventListener('click', fetchLibraryItems);
+    window.addEventListener('mudhakkir-library-updated', () => {
+        if (['saved', 'history'].includes(activeTab) && !libraryRequest && !filterDebounceTimer && (!errorState || errorState.classList.contains('hidden'))) renderFilteredItems();
+    });
 
-    [[tabAll, 'all'], [tabPopular, 'popular'], [tabSaved, 'saved']].forEach(([button, view]) => {
+    [[tabAll, 'all'], [tabPopular, 'popular'], [tabSaved, 'saved'], [tabHistory, 'history']].forEach(([button, view]) => {
         if (!button) return;
         button.addEventListener('click', () => {
             setActiveTab(view);
