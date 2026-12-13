@@ -27,6 +27,12 @@
     }
 
     function highlightValue(h) {
+        if (h && ['bookmark', 'note'].includes(h.kind)) {
+            if (typeof h.p !== 'string' || !/^p\d{1,8}$/.test(h.p) ||
+                h.id !== '_md_' + h.kind + '_' + h.p || !Number.isSafeInteger(h.ts) || h.ts < 0 ||
+                (h.kind === 'note' && (typeof h.t !== 'string' || !h.t.trim() || h.t.length > 8000))) return null;
+            return { id: h.id, kind: h.kind, p: h.p, ts: h.ts, ...(h.kind === 'note' ? { t: h.t } : {}) };
+        }
         if (!h || typeof h.id !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(h.id) || h.id === '__proto__' ||
             !Number.isSafeInteger(h.c) || h.c < 0 || h.c > 10000 ||
             typeof h.p !== 'string' || !/^p\d{1,8}$/.test(h.p) ||
@@ -48,14 +54,29 @@
             JSON.stringify(value) === JSON.stringify(second.get(id)));
     }
 
-    function connect(ref, originalHighlights) {
+    function pack(hl, bk = {}, nt = {}) {
+        return [...copy(hl), ...Object.entries(bk).map(([p, ts]) => ({ id: '_md_bookmark_' + p, kind: 'bookmark', p, ts })),
+            ...Object.entries(nt).map(([p, n]) => ({ id: '_md_note_' + p, kind: 'note', p, ts: n.ts, t: n.t }))];
+    }
+
+    function unpack(list) {
+        const state = { hl: [], bk: {}, nt: {} };
+        for (const h of canonicalList(list).values()) {
+            if (h.kind === 'bookmark') state.bk[h.p] = h.ts;
+            else if (h.kind === 'note') state.nt[h.p] = { t: h.t, ts: h.ts };
+            else state.hl.push(h);
+        }
+        return state;
+    }
+
+    function connect(ref, originalHighlights, originalBookmarks = {}, originalNotes = {}) {
         const endpoint = '/api/account/annotations/' + encodeURIComponent(ref);
         const memory = new Map();
         const outbox = new Map();
         const refreshes = new Map();
         const acknowledged = new Set();
         let account = accountFor(ref);
-        let legacy = copy(originalHighlights);
+        let legacy = pack(originalHighlights, originalBookmarks, originalNotes);
         let displayed = [];
         let apply = null;
         let status = '';
@@ -131,7 +152,7 @@
             const key = owner.key + 'op:' + operation.id;
             outbox.set(key, operation);
             if (!write(key, operation)) {
-                status = 'حُفظ التظليل مؤقتًا في الصفحة. اتركها مفتوحة حتى تنتهي المزامنة.';
+                status = 'حُفظت المحفوظات مؤقتًا في الصفحة. اتركها مفتوحة حتى تنتهي المزامنة.';
             }
         }
 
@@ -155,8 +176,8 @@
         function updateControls() {
             if (!statusElement) return;
             statusElement.textContent = account
-                ? status || 'تُزامن تظليلات هذا الملف مع حسابك'
-                : 'التظليل محفوظ في هذا المتصفح. سجّل الدخول إلى مُذَكِّر لمزامنته بين أجهزتك.';
+                ? status || 'تُزامن محفوظات هذا الملف مع حسابك'
+                : 'المحفوظات محفوظة في هذا المتصفح. سجّل الدخول إلى مُذَكِّر لمزامنته بين أجهزتك.';
             syncButton.hidden = !account;
             importButton.hidden = !activeImport();
             loginLink.hidden = Boolean(account);
@@ -194,14 +215,14 @@
         }
 
         async function deliver(owner, refresh) {
-            setStatus(owner, 'جاري مزامنة التظليل...');
+            setStatus(owner, 'جاري مزامنة المحفوظات...');
             for (;;) {
                 if (account?.key !== owner.key) return;
                 const pending = refresh ? [] : pendingFor(owner).slice(0, 20);
                 if (!pending.length && !refresh) {
                     lastSync = Date.now();
                     resetRetry();
-                    setStatus(owner, 'تمت مزامنة التظليل مع حسابك.');
+                    setStatus(owner, 'تمت مزامنة المحفوظات مع حسابك.');
                     return;
                 }
                 const batch = pending.map(entry => corrected(owner, entry));
@@ -262,7 +283,7 @@
             const current = account;
             if (!current) return Promise.resolve();
             if (navigator.onLine === false) {
-                setStatus(current, 'أنت غير متصل. ستتم مزامنة التظليل عند عودة الاتصال.');
+                setStatus(current, 'أنت غير متصل. ستتم مزامنة المحفوظات عند عودة الاتصال.');
                 return Promise.resolve();
             }
             if (refreshes.has(current.key)) return refreshes.get(current.key);
@@ -290,7 +311,8 @@
             return true;
         }
 
-        function capture(list) {
+        function capture(highlights, bookmarks = {}, notes = {}) {
+            const list = pack(highlights, bookmarks, notes);
             if (refreshAccount()) return;
             if (!account) {
                 legacy = copy(list);
@@ -318,7 +340,7 @@
 
         function importLegacy() {
             if (!account || !activeImport()) return;
-            if (!window.confirm('استيراد التظليلات القديمة الموجودة على هذا الجهاز إلى حسابك؟')) return;
+            if (!window.confirm('استيراد التظليلات والإشارات والملاحظات القديمة الموجودة على هذا الجهاز إلى حسابك؟')) return;
             for (const [id, value] of canonicalList(legacy)) queue(account, 'import', id, value);
             write(account.key + 'imported', legacySignature());
             emit();
@@ -332,7 +354,7 @@
             const panel = document.createElement('div');
             panel.className = 'acts';
             const label = document.getElementById('sv-n');
-            if (label) label.textContent = 'التظليلات وألوانها وملاحظاتها المرتبطة بالحساب. الإشارات والملاحظات العامة محفوظة في متصفحك.';
+            if (label) label.textContent = 'تُزامن التظليلات والإشارات المرجعية والملاحظات مع حسابك بين أجهزتك.';
             statusElement = document.createElement('p');
             statusElement.setAttribute('role', 'status');
             statusElement.style.width = '100%';
@@ -340,12 +362,12 @@
             statusElement.style.margin = '0';
             syncButton = document.createElement('button');
             syncButton.type = 'button';
-            syncButton.textContent = 'مزامنة التظليل الآن';
+            syncButton.textContent = 'مزامنة المحفوظات الآن';
             syncButton.onclick = () => sync(true);
             importButton = document.createElement('button');
             importButton.type = 'button';
             importButton.className = 'sec2';
-            importButton.textContent = 'استيراد تظليل هذا الجهاز';
+            importButton.textContent = 'استيراد محفوظات هذا الجهاز';
             importButton.onclick = importLegacy;
             loginLink = document.createElement('a');
             loginLink.href = '/library.html?view=saved';
@@ -363,12 +385,17 @@
         }
 
         return {
+            initialState() {
+                displayed = visibleHighlights(account);
+                return unpack(displayed);
+            },
+            unpack,
             initialHighlights() {
                 displayed = visibleHighlights(account);
                 return copy(displayed);
             },
             legacyStorageValue(value) {
-                return account ? { ...value, hl: copy(legacy) } : value;
+                return account ? { ...value, ...unpack(legacy) } : value;
             },
             capture,
             start(callback) {

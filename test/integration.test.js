@@ -764,12 +764,12 @@ test('all local interactive files receive the reader annotation bridge without c
   const files = catalog.filter(item => typeof item.htmlFile === 'string' && !item.htmlFile.startsWith('http') && item.htmlFile.endsWith('.html'));
   assert.ok(files.length >= 5);
   for (const item of files) {
-    const res = await fetch(base + '/uploads/' + item.htmlFile + '?annotationSync=20261214-1');
+    const res = await fetch(base + '/uploads/' + item.htmlFile + '?annotationSync=20261214-2');
     assert.equal(res.status, 200);
     const html = await res.text();
-    assert.ok(html.includes('/js/annotation-sync.js?v=20261214-1'), item.title);
+    assert.ok(html.includes('/js/annotation-sync.js?v=20261214-2'), item.title);
     assert.ok(html.includes('window.MudhakkirAnnotations.connect(' + JSON.stringify('upload:' + item.htmlFile)));
-    assert.ok(html.includes('mdAnnotations.capture(st.hl)'));
+    assert.ok(html.includes('mdAnnotations.capture(st.hl,st.bk,st.nt)'));
     assert.ok(html.includes('mdAnnotations.legacyStorageValue(v)'));
     const embedded = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]).find(script => script.includes('mdAnnotations.start'));
     assert.ok(embedded);
@@ -834,15 +834,20 @@ test('interactive document imports legacy browser highlights and sends later cha
     fetch: (url, options) => fetch(base + url, options),
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../public/js/annotation-sync.js'), 'utf8'), ctx);
-  const bridge = ctx.window.MudhakkirAnnotations.connect(annotationRef, [exampleHighlight]);
+  const bookmarks = { p65: Date.now() };
+  const notes = { p66: { t: 'ملاحظة مستقلة من الجهاز القديم', ts: Date.now() } };
+  const bridge = ctx.window.MudhakkirAnnotations.connect(annotationRef, [exampleHighlight], bookmarks, notes);
   assert.equal(bridge.initialHighlights().length, 0);
   let displayed = [];
   await bridge.start(next => { displayed = next; });
-  const importer = panel.children.find(node => node.textContent === 'استيراد تظليل هذا الجهاز');
+  const importer = panel.children.find(node => node.textContent === 'استيراد محفوظات هذا الجهاز');
   assert.ok(importer && !importer.hidden);
   await importer.onclick();
-  assert.equal(displayed[0].id, exampleHighlight.id);
-  assert.deepEqual((await (await annotationGet(token)).json()).highlights, [exampleHighlight]);
+  assert.ok(displayed.some(h => h.id === exampleHighlight.id));
+  const imported = (await (await annotationGet(token)).json()).highlights;
+  assert.equal(imported.length, 3);
+  assert.deepEqual(JSON.parse(JSON.stringify(bridge.unpack(imported))), { hl: [exampleHighlight], bk: bookmarks, nt: notes });
+  assert.deepEqual(JSON.parse(JSON.stringify(bridge.legacyStorageValue({ hl: [] }))).nt, notes);
   assert.equal(bridge.legacyStorageValue({ hl: displayed }).hl[0].id, exampleHighlight.id);
   const edited = { ...exampleHighlight, k: 3 };
   await bridge.capture([edited]);
@@ -850,4 +855,24 @@ test('interactive document imports legacy browser highlights and sends later cha
   await bridge.capture([]);
   assert.deepEqual((await (await annotationGet(token)).json()).highlights, []);
   assert.equal(bridge.legacyStorageValue({ hl: [] }).hl[0].id, exampleHighlight.id);
+  assert.deepEqual(JSON.parse(JSON.stringify(bridge.legacyStorageValue({ hl: [] }))).bk, bookmarks);
+});
+
+test('bookmarks and independent notes sync across devices and stale imports cannot restore deletions', async () => {
+  const token = testUserToken('reader-notes@example.invalid');
+  const second = testUserToken('reader-notes@example.invalid', Date.now() + 7200000);
+  const bookmark = { id: '_md_bookmark_p65', kind: 'bookmark', p: 'p65', ts: Date.now() };
+  const note = { id: '_md_note_p66', kind: 'note', p: 'p66', ts: Date.now(), t: 'ملاحظة خاصة' };
+  const now = Date.now() - 100;
+  const write = await annotationPost(token, [annotationOp('put', 'bookmark-add', bookmark, now), annotationOp('put', 'note-add', note, now)]);
+  assert.equal(write.status, 200);
+  assert.deepEqual((await (await annotationGet(second)).json()).highlights, [bookmark, note]);
+  const changed = { ...note, t: 'ملاحظة معدلة من الهاتف' };
+  await annotationPost(second, [annotationOp('put', 'note-edit', changed, now + 1), annotationOp('remove', 'bookmark-remove', bookmark, now + 1)]);
+  await annotationPost(token, [annotationOp('import', 'stale-bookmark', bookmark, 0), annotationOp('import', 'stale-note', note, 0)]);
+  assert.deepEqual((await (await annotationGet(token)).json()).highlights, [changed]);
+  assert.deepEqual((await (await annotationGet(testUserToken('notes-stranger@example.invalid'))).json()).highlights, []);
+  for (const bad of [{ ...note, t: 'x'.repeat(8001) }, { ...note, p: '__proto__' }, { ...bookmark, id: 'wrong' }]) {
+    assert.equal((await annotationPost(token, [annotationOp('put', 'invalid-note', bad)])).status, 400);
+  }
 });

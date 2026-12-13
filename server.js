@@ -627,14 +627,15 @@ function attachReaderAnnotationBridge(html, documentRef) {
   if (![start, storage, initial, save].every(anchor => html.includes(anchor)) || !end.test(html)) return html;
 
   return html
-    .replace(start, '<script src="/js/annotation-sync.js?v=20261214-1"></script>' + start)
+    .replace(start, '<script src="/js/annotation-sync.js?v=20261214-2"></script>' + start)
     .replace(storage, 'var mdAnnotations=null;function ls(k,v){try{if(v===undefined)return JSON.parse(localStorage.getItem(k));if(k===KEY&&mdAnnotations&&v===st)v=mdAnnotations.legacyStorageValue(v);localStorage.setItem(k,JSON.stringify(v))}catch(e){return null}}')
     .replace(initial, initial + 'if(window.MudhakkirAnnotations){mdAnnotations=window.MudhakkirAnnotations.connect(' +
-      JSON.stringify(documentRef) + ',st.hl);st.hl=mdAnnotations.initialHighlights()}')
-    .replace(save, 'function save(){if(mdAnnotations)mdAnnotations.capture(st.hl);ls(KEY,st);cnt()}')
+      JSON.stringify(documentRef) + ',st.hl,st.bk||{},st.nt||{});Object.assign(st,mdAnnotations.initialState())}')
+    .replace(save, 'function save(){if(mdAnnotations)mdAnnotations.capture(st.hl,st.bk,st.nt);ls(KEY,st);cnt()}')
     .replace(end, `route();
 if(mdAnnotations)mdAnnotations.start(function(next){
-  var touched={};st.hl.forEach(function(h){touched[h.p]=1});st.hl=next;relink();st.hl.forEach(function(h){touched[h.p]=1});
+  var touched={};st.hl.forEach(function(h){touched[h.p]=1});Object.keys(st.bk).concat(Object.keys(st.nt)).forEach(function(p){touched[p]=1});
+  Object.assign(st,mdAnnotations.unpack(next));relink();st.hl.forEach(function(h){touched[h.p]=1});Object.keys(st.bk).concat(Object.keys(st.nt)).forEach(function(p){touched[p]=1});
   Object.keys(touched).forEach(function(id){var p=pel(id);if(p)renderP(p)});cnt();if(cur=="saved")renderSaved();
 });
 })();
@@ -2799,6 +2800,12 @@ function isRegisteredAnnotationDocument(ref) {
 }
 
 function cleanDocumentHighlight(raw, id) {
+  if (raw && ['bookmark', 'note'].includes(raw.kind)) {
+    if (raw.id !== id || typeof raw.p !== 'string' || !/^p\d{1,8}$/.test(raw.p) ||
+        id !== '_md_' + raw.kind + '_' + raw.p || !Number.isSafeInteger(raw.ts) || raw.ts < 0 ||
+        (raw.kind === 'note' && (typeof raw.t !== 'string' || !raw.t.trim() || raw.t.length > 8000))) return null;
+    return { id, kind: raw.kind, p: raw.p, ts: raw.ts, ...(raw.kind === 'note' ? { t: raw.t } : {}) };
+  }
   if (!raw || raw.id !== id || !Number.isSafeInteger(raw.c) || raw.c < 0 || raw.c > 10000 ||
       typeof raw.p !== 'string' || !/^p\d{1,8}$/.test(raw.p) ||
       !Number.isSafeInteger(raw.s) || !Number.isSafeInteger(raw.e) || raw.s < 0 || raw.e <= raw.s || raw.e > 1000000 ||
