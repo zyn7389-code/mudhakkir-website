@@ -166,6 +166,19 @@ function renderFilteredItems() {
     resultsCountText.textContent = `تم العثور على ${toArabicNumerals(itemsToDisplay.length)} مادة علمية`;
 
     if (itemsToDisplay.length === 0) {
+        const filtered = getLibraryQuery().toString() !== '';
+        const emptyMessage = emptyState.querySelector('.empty-text');
+        const emptyAction = emptyState.querySelector('button');
+        if (!filtered && activeTab === 'history') {
+            emptyMessage.textContent = 'سجل قراءتك فارغ. افتح مادة تفاعلية لتظهر هنا.';
+            emptyAction.textContent = 'عرض جميع المواد';
+        } else if (!filtered && activeTab === 'saved') {
+            emptyMessage.textContent = 'لم تحفظ أي مادة في مكتبتك بعد.';
+            emptyAction.textContent = 'عرض جميع المواد';
+        } else {
+            emptyMessage.textContent = 'لم يتم العثور على مواد تطابق خيارات البحث الحالية';
+            emptyAction.textContent = 'إعادة ضبط البحث';
+        }
         emptyState.classList.remove('hidden');
         return;
     }
