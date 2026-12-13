@@ -741,3 +741,113 @@ test('a device with a full local cache can still display the account data fetche
   assert.equal(context.accountLibraryViewState().hasSnapshot, true);
   assert.equal(context.getReadingHistory()[0].id, first.id);
 });
+
+const registeredLocalDocument = catalog.find(item => item.title === 'المدخل إلى الفقه الإسلامي' && item.htmlFile);
+const annotationRef = 'upload:' + registeredLocalDocument.htmlFile;
+const annotationPath = '/api/account/annotations/' + encodeURIComponent(annotationRef);
+const exampleHighlight = {
+  id: 'original-highlight', c: 0, p: 'p1', s: 4, e: 4 + 'تظليل تجريبي'.length, t: 'تظليل تجريبي', k: 2, ts: Date.now(), n: 'ملاحظة مرتبطة'
+};
+
+function annotationGet(token, url = annotationPath) {
+  return fetch(base + url, { headers: { 'x-user-token': token } });
+}
+function annotationPost(token, operations, url = annotationPath) {
+  return post(url, { operations }, { 'x-user-token': token });
+}
+function annotationOp(type, id, highlight, at = Date.now()) {
+  return { type, id, highlightId: highlight.id, at, ...(type === 'remove' ? {} : { highlight }) };
+}
+
+test('all local interactive files receive the reader annotation bridge without changing original text', async () => {
+  const vm = require('node:vm');
+  const files = catalog.filter(item => typeof item.htmlFile === 'string' && !item.htmlFile.startsWith('http') && item.htmlFile.endsWith('.html'));
+  assert.ok(files.length >= 5);
+  for (const item of files) {
+    const res = await fetch(base + '/uploads/' + item.htmlFile + '?annotationSync=20261214-1');
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    assert.ok(html.includes('/js/annotation-sync.js?v=20261214-1'), item.title);
+    assert.ok(html.includes('window.MudhakkirAnnotations.connect(' + JSON.stringify('upload:' + item.htmlFile)));
+    assert.ok(html.includes('mdAnnotations.capture(st.hl)'));
+    assert.ok(html.includes('mdAnnotations.legacyStorageValue(v)'));
+    const embedded = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]).find(script => script.includes('mdAnnotations.start'));
+    assert.ok(embedded);
+    assert.doesNotThrow(() => new vm.Script(embedded), item.title);
+  }
+});
+
+test('document highlights sync for the same account and document, with encryption and revision-protected removal', async () => {
+  const token = testUserToken('annotations@example.invalid');
+  const secondDevice = testUserToken('annotations@example.invalid', Date.now() + 7200000);
+  const stranger = testUserToken('other-annotations@example.invalid');
+  const unauthorized = await fetch(base + annotationPath);
+  assert.equal(unauthorized.status, 401);
+  assert.match(unauthorized.headers.get('cache-control'), /private, no-store/);
+  assert.equal((await annotationGet(token, '/api/account/annotations/upload%3Aunregistered.html')).status, 404);
+  const now = Date.now() - 100;
+  const added = await annotationPost(token, [annotationOp('put', 'add-highlight', exampleHighlight, now)]);
+  assert.equal(added.status, 200);
+  assert.deepEqual((await added.json()).highlights, [exampleHighlight]);
+  assert.deepEqual((await (await annotationGet(secondDevice)).json()).highlights, [exampleHighlight]);
+  assert.deepEqual((await (await annotationGet(stranger)).json()).highlights, []);
+  const otherDoc = catalog.find(item => item.htmlFile?.endsWith('.html') && item.htmlFile !== registeredLocalDocument.htmlFile);
+  assert.deepEqual((await (await annotationGet(token, '/api/account/annotations/' + encodeURIComponent('upload:' + otherDoc.htmlFile))).json()).highlights, []);
+  const edited = { ...exampleHighlight, k: 4, n: 'ملاحظة معدلة' };
+  const update = await annotationPost(secondDevice, [annotationOp('put', 'edit-highlight', edited, now + 1)]);
+  assert.deepEqual((await update.json()).highlights, [edited]);
+  const removed = await annotationPost(token, [annotationOp('remove', 'remove-highlight', edited, now + 2)]);
+  assert.deepEqual((await removed.json()).highlights, []);
+  const old = await annotationPost(secondDevice, [
+    annotationOp('put', 'edit-highlight', edited, now + 1),
+    annotationOp('import', 'import-old-highlight', exampleHighlight, 0)
+  ]);
+  assert.deepEqual((await old.json()).highlights, []);
+  const stateId = 'library:' + crypto.createHmac('sha256', process.env.SESSION_SECRET).update('account-library:annotations@example.invalid').digest('hex') +
+    ':annotations:' + crypto.createHash('sha256').update(annotationRef).digest('hex');
+  const stored = hybrid ? durableRows.get('preview:' + stateId).value : JSON.parse(values.get('mudhakkir:preview:' + stateId));
+  assert.equal(stored.encryptionVersion, 1);
+  assert.equal(JSON.stringify(stored).includes(exampleHighlight.t), false);
+});
+
+test('interactive document imports legacy browser highlights and sends later changes without overwriting guest data', async () => {
+  const vm = require('node:vm');
+  const email = 'native-reader@example.invalid';
+  const token = testUserToken(email);
+  const localStorage = { mudhakkir_user_info: JSON.stringify({ email, verified: true, userToken: token }) };
+  Object.defineProperties(localStorage, {
+    getItem: { value: key => Object.hasOwn(localStorage, key) ? localStorage[key] : null },
+    setItem: { value: (key, value) => { localStorage[key] = String(value); } },
+    removeItem: { value: key => { delete localStorage[key]; } },
+  });
+  let panel;
+  const hub = { insertBefore(node) { panel = node; } };
+  const list = {};
+  function element() {
+    return { children: [], style: {}, setAttribute() {}, append(...nodes) { this.children.push(...nodes); } };
+  }
+  const navigator = { onLine: true };
+  const ctx = vm.createContext({
+    window: { addEventListener() {}, confirm: () => true },
+    document: { hidden: false, getElementById(id) { return id === 'saved' ? hub : id === 'sv-list' ? list : null; }, createElement: element, addEventListener() {} },
+    navigator, localStorage, AbortController, Blob, setTimeout, clearTimeout, setInterval() {},
+    fetch: (url, options) => fetch(base + url, options),
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../public/js/annotation-sync.js'), 'utf8'), ctx);
+  const bridge = ctx.window.MudhakkirAnnotations.connect(annotationRef, [exampleHighlight]);
+  assert.equal(bridge.initialHighlights().length, 0);
+  let displayed = [];
+  await bridge.start(next => { displayed = next; });
+  const importer = panel.children.find(node => node.textContent === 'استيراد تظليل هذا الجهاز');
+  assert.ok(importer && !importer.hidden);
+  await importer.onclick();
+  assert.equal(displayed[0].id, exampleHighlight.id);
+  assert.deepEqual((await (await annotationGet(token)).json()).highlights, [exampleHighlight]);
+  assert.equal(bridge.legacyStorageValue({ hl: displayed }).hl[0].id, exampleHighlight.id);
+  const edited = { ...exampleHighlight, k: 3 };
+  await bridge.capture([edited]);
+  assert.deepEqual((await (await annotationGet(token)).json()).highlights, [edited]);
+  await bridge.capture([]);
+  assert.deepEqual((await (await annotationGet(token)).json()).highlights, []);
+  assert.equal(bridge.legacyStorageValue({ hl: [] }).hl[0].id, exampleHighlight.id);
+});
