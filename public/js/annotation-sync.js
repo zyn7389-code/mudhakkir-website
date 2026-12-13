@@ -27,6 +27,13 @@
     }
 
     function highlightValue(h) {
+        if (h?.kind === 'position') {
+            if (h.id !== '_md_position' || !/^c\d{1,5}$/.test(h.c) || !/^p\d{1,8}$/.test(h.p) ||
+                !h.progress || typeof h.progress !== 'object' || Array.isArray(h.progress) ||
+                Object.keys(h.progress).length > 1000 || Object.entries(h.progress).some(([k, v]) =>
+                    !/^c\d{1,5}$/.test(k) || !Number.isFinite(v) || v < 0 || v > 1)) return null;
+            return { id: h.id, kind: h.kind, c: h.c, p: h.p, progress: { ...h.progress } };
+        }
         if (h && ['bookmark', 'note'].includes(h.kind)) {
             if (typeof h.p !== 'string' || !/^p\d{1,8}$/.test(h.p) ||
                 h.id !== '_md_' + h.kind + '_' + h.p || !Number.isSafeInteger(h.ts) || h.ts < 0 ||
@@ -60,16 +67,17 @@
     }
 
     function unpack(list) {
-        const state = { hl: [], bk: {}, nt: {} };
+        const state = { hl: [], bk: {}, nt: {}, last: null, p: {} };
         for (const h of canonicalList(list).values()) {
             if (h.kind === 'bookmark') state.bk[h.p] = h.ts;
             else if (h.kind === 'note') state.nt[h.p] = { t: h.t, ts: h.ts };
+            else if (h.kind === 'position') { state.last = { c: h.c, p: h.p }; state.p = { ...h.progress }; }
             else state.hl.push(h);
         }
         return state;
     }
 
-    function connect(ref, originalHighlights, originalBookmarks = {}, originalNotes = {}) {
+    function connect(ref, originalHighlights, originalBookmarks = {}, originalNotes = {}, originalReading = {}) {
         const endpoint = '/api/account/annotations/' + encodeURIComponent(ref);
         const memory = new Map();
         const outbox = new Map();
@@ -77,6 +85,9 @@
         const acknowledged = new Set();
         let account = accountFor(ref);
         let legacy = pack(originalHighlights, originalBookmarks, originalNotes);
+        let legacyReading = JSON.parse(JSON.stringify({ last: originalReading.last || null, p: originalReading.p || {} }));
+        let readingTimer = null;
+        let queuedReading = null;
         let displayed = [];
         let apply = null;
         let status = '';
@@ -133,6 +144,7 @@
                 if (op.type === 'remove') values.delete(op.highlightId);
                 else if (op.type !== 'import' || !values.has(op.highlightId)) values.set(op.highlightId, op.highlight);
             }
+            if (queuedReading?.owner.key === owner.key) values.set('_md_position', queuedReading.value);
             return copy([...values.values()]);
         }
 
@@ -300,6 +312,7 @@
                 account = next;
                 return false;
             }
+            flushReading();
             resetRetry();
             account = next;
             clockKnown = false;
@@ -313,6 +326,8 @@
 
         function capture(highlights, bookmarks = {}, notes = {}) {
             const list = pack(highlights, bookmarks, notes);
+            // Annotation edits must not remove the independent resume position.
+            list.push(...displayed.filter(h => h.kind === 'position'));
             if (refreshAccount()) return;
             if (!account) {
                 legacy = copy(list);
@@ -345,6 +360,31 @@
             write(account.key + 'imported', legacySignature());
             emit();
             return sync(true);
+        }
+
+        function flushReading() {
+            clearTimeout(readingTimer);
+            readingTimer = null;
+            const pending = queuedReading;
+            queuedReading = null;
+            if (!pending || account?.key !== pending.owner.key) return;
+            queue(account, 'put', '_md_position', pending.value);
+            emit();
+            return sync();
+        }
+
+        function captureReading(last, progress) {
+            if (refreshAccount()) return;
+            if (!account) {
+                legacyReading = JSON.parse(JSON.stringify({ last, p: progress }));
+                return;
+            }
+            const value = highlightValue({ id: '_md_position', kind: 'position', c: last?.c, p: last?.p, progress });
+            if (!value) return;
+            const previous = queuedReading?.value || displayed.find(h => h.kind === 'position');
+            if (JSON.stringify(previous) === JSON.stringify(value)) return;
+            queuedReading = { owner: account, value };
+            if (!readingTimer) readingTimer = setTimeout(flushReading, 15000);
         }
 
         function createControls() {
@@ -387,7 +427,7 @@
         return {
             initialState() {
                 displayed = visibleHighlights(account);
-                return unpack(displayed);
+                return { ...unpack(displayed), ...(!account ? legacyReading : {}) };
             },
             unpack,
             initialHighlights() {
@@ -395,9 +435,11 @@
                 return copy(displayed);
             },
             legacyStorageValue(value) {
-                return account ? { ...value, ...unpack(legacy) } : value;
+                return account ? { ...value, ...unpack(legacy), ...legacyReading } : value;
             },
             capture,
+            captureReading,
+            flushReading,
             start(callback) {
                 apply = callback;
                 createControls();
@@ -405,6 +447,8 @@
                 window.addEventListener('focus', refreshWhenVisible);
                 window.addEventListener('pageshow', refreshWhenVisible);
                 document.addEventListener('visibilitychange', refreshWhenVisible);
+                document.addEventListener('visibilitychange', () => { if (document.hidden) flushReading(); });
+                window.addEventListener('pagehide', flushReading);
                 window.addEventListener('storage', event => {
                     if (event.key === USER_KEY) refreshAccount();
                     else if (account && event.key?.startsWith(account.key)) emit();

@@ -627,16 +627,16 @@ function attachReaderAnnotationBridge(html, documentRef) {
   if (![start, storage, initial, save].every(anchor => html.includes(anchor)) || !end.test(html)) return html;
 
   return html
-    .replace(start, '<script src="/js/annotation-sync.js?v=20261214-2"></script>' + start)
-    .replace(storage, 'var mdAnnotations=null;function ls(k,v){try{if(v===undefined)return JSON.parse(localStorage.getItem(k));if(k===KEY&&mdAnnotations&&v===st)v=mdAnnotations.legacyStorageValue(v);localStorage.setItem(k,JSON.stringify(v))}catch(e){return null}}')
+    .replace(start, '<script src="/js/annotation-sync.js?v=20261214-3"></script>' + start)
+    .replace(storage, 'var mdAnnotations=null;function ls(k,v){try{if(v===undefined)return JSON.parse(localStorage.getItem(k));if(k===KEY&&mdAnnotations&&v===st){mdAnnotations.captureReading(st.last,st.p);v=mdAnnotations.legacyStorageValue(v)}localStorage.setItem(k,JSON.stringify(v))}catch(e){return null}}')
     .replace(initial, initial + 'if(window.MudhakkirAnnotations){mdAnnotations=window.MudhakkirAnnotations.connect(' +
-      JSON.stringify(documentRef) + ',st.hl,st.bk||{},st.nt||{});Object.assign(st,mdAnnotations.initialState())}')
+      JSON.stringify(documentRef) + ',st.hl,st.bk||{},st.nt||{},{last:st.last,p:st.p});Object.assign(st,mdAnnotations.initialState())}')
     .replace(save, 'function save(){if(mdAnnotations)mdAnnotations.capture(st.hl,st.bk,st.nt);ls(KEY,st);cnt()}')
     .replace(end, `route();
 if(mdAnnotations)mdAnnotations.start(function(next){
   var touched={};st.hl.forEach(function(h){touched[h.p]=1});Object.keys(st.bk).concat(Object.keys(st.nt)).forEach(function(p){touched[p]=1});
   Object.assign(st,mdAnnotations.unpack(next));relink();st.hl.forEach(function(h){touched[h.p]=1});Object.keys(st.bk).concat(Object.keys(st.nt)).forEach(function(p){touched[p]=1});
-  Object.keys(touched).forEach(function(id){var p=pel(id);if(p)renderP(p)});cnt();if(cur=="saved")renderSaved();
+  Object.keys(touched).forEach(function(id){var p=pel(id);if(p)renderP(p)});cnt();if(cur=="saved")renderSaved();if(cur=="home")home();mark();
 });
 })();
 </script>`);
@@ -2800,6 +2800,12 @@ function isRegisteredAnnotationDocument(ref) {
 }
 
 function cleanDocumentHighlight(raw, id) {
+  if (raw?.kind === 'position') {
+    if (raw.id !== id || id !== '_md_position' || !/^c\d{1,5}$/.test(raw.c) || !/^p\d{1,8}$/.test(raw.p) ||
+        !raw.progress || typeof raw.progress !== 'object' || Array.isArray(raw.progress) || Object.keys(raw.progress).length > 1000 ||
+        Object.entries(raw.progress).some(([k, v]) => !/^c\d{1,5}$/.test(k) || !Number.isFinite(v) || v < 0 || v > 1)) return null;
+    return { id, kind: raw.kind, c: raw.c, p: raw.p, progress: { ...raw.progress } };
+  }
   if (raw && ['bookmark', 'note'].includes(raw.kind)) {
     if (raw.id !== id || typeof raw.p !== 'string' || !/^p\d{1,8}$/.test(raw.p) ||
         id !== '_md_' + raw.kind + '_' + raw.p || !Number.isSafeInteger(raw.ts) || raw.ts < 0 ||
@@ -2845,7 +2851,13 @@ function applyDocumentAnnotations(previous, operations) {
       error.statusCode = 413;
       throw error;
     }
-    entries[op.highlightId] = { id: op.id, at: op.at, value: op.value };
+    let value = op.value;
+    if (value?.kind === 'position' && existing?.value?.kind === 'position') {
+      const progress = { ...existing.value.progress };
+      for (const [chapter, fraction] of Object.entries(value.progress)) progress[chapter] = Math.max(progress[chapter] || 0, fraction);
+      value = { ...value, progress };
+    }
+    entries[op.highlightId] = { id: op.id, at: op.at, value };
     changed = true;
   }
   return changed ? { revision: previous.revision + 1, entries } : previous;
