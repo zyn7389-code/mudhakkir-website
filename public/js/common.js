@@ -67,19 +67,23 @@ window.getUiSvgIcon = getUiSvgIcon;
  */
 function parseGoogleDriveUrl(url) {
     if (!url || typeof url !== 'string') return null;
-    const trimmed = url.trim();
-    const match = trimmed.match(/(?:file\/d\/|id=|open\?id=|document\/d\/|presentation\/d\/)([a-zA-Z0-9_-]+)/);
-    if (match && match[1]) {
-        const fileId = match[1];
+    try {
+        const parsed = new URL(url.trim());
+        if (!['https:', 'http:'].includes(parsed.protocol) || parsed.username || parsed.password || parsed.port) return null;
+        if (!['drive.google.com', 'docs.google.com', 'drive.usercontent.google.com'].includes(parsed.hostname)) return null;
+        const pathMatch = parsed.pathname.match(/\/(?:file|document|presentation)\/d\/([A-Za-z0-9_-]+)(?:\/|$)/);
+        const fileId = pathMatch ? pathMatch[1] : parsed.searchParams.get('id');
+        if (!fileId || !/^[A-Za-z0-9_-]{10,128}$/.test(fileId)) return null;
         return {
             isDrive: true,
-            fileId: fileId,
+            fileId,
             previewUrl: `https://drive.google.com/file/d/${fileId}/preview`,
             downloadUrl: `https://drive.google.com/uc?export=download&id=${fileId}`,
             viewUrl: `https://drive.google.com/file/d/${fileId}/view?usp=sharing`
         };
+    } catch {
+        return null;
     }
-    return null;
 }
 
 /**
