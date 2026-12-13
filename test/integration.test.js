@@ -1,6 +1,8 @@
 const { before, after, test } = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
+const crypto = require('node:crypto');
+const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -11,6 +13,10 @@ const values = new Map([
   ['mudhakkir:preview:analytics', JSON.stringify({ totalVisitors: 2, pageViews: 3 })],
 ]);
 let failNextAnalyticsRead = false;
+let sharedSnapshotReads = 0;
+let sharedSnapshot;
+let commitScript;
+let conflicts = 0;
 let redisServer, appServer, base;
 
 function start(server) {
@@ -33,13 +39,30 @@ before(async () => {
   redisServer = await start(http.createServer(async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
-    const [command, key, value] = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    const [command, arg1, value, scriptKey, expected, replacement] = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    const key = command === 'EVAL' ? scriptKey : arg1;
     calls.push({ command, key });
     res.setHeader('Content-Type', 'application/json');
     if (command === 'GET' && key === 'mudhakkir:preview:analytics' && failNextAnalyticsRead) {
       failNextAnalyticsRead = false;
       res.statusCode = 503;
       return res.end(JSON.stringify({ error: 'simulated unavailable Redis' }));
+    }
+    if (command === 'GET' && key === 'mudhakkir:preview:analytics' && sharedSnapshotReads > 0) {
+      sharedSnapshotReads--;
+      return res.end(JSON.stringify({ result: sharedSnapshot }));
+    }
+    if (command === 'EVAL') {
+      assert.equal(value, 1);
+      commitScript = arg1;
+      const current = values.get(key) ?? null;
+      const version = current === null ? 'missing' : crypto.createHash('sha1').update(current).digest('hex');
+      if (version !== expected) {
+        conflicts++;
+        return res.end(JSON.stringify({ result: [0, current] }));
+      }
+      values.set(key, replacement);
+      return res.end(JSON.stringify({ result: [1] }));
     }
     if (command === 'GET') return res.end(JSON.stringify({ result: values.get(key) ?? null }));
     if (command === 'SET') {
@@ -129,10 +152,10 @@ test('missing items are 404 and excluded from indexing; unauthorized routes are 
 
 test('public tracking rejects other origins and saves only to the preview key', async () => {
   const beforeProduction = values.get('mudhakkir:analytics');
-  const beforeWrites = calls.filter(c => c.command === 'SET').length;
+  const beforeWrites = calls.filter(c => ['SET', 'EVAL'].includes(c.command)).length;
   const rejected = await post('/api/stats/track', { type: 'pageview', visitorId: 'integration-visitor' }, { Origin: 'https://untrusted.invalid' });
   assert.equal(rejected.status, 403);
-  assert.equal(calls.filter(c => c.command === 'SET').length, beforeWrites);
+  assert.equal(calls.filter(c => ['SET', 'EVAL'].includes(c.command)).length, beforeWrites);
 
   const accepted = await post('/api/stats/track', { type: 'pageview', visitorId: 'integration-visitor' });
   assert.equal(accepted.status, 200);
@@ -153,7 +176,7 @@ test('a failed Redis read prevents overwriting analytics with fallback data', as
 test('saving an unknown item does not write and duplicate saves are no-ops', async () => {
   const item = catalog.find(x => x.id);
   assert.ok(item);
-  const writes = () => calls.filter(c => c.command === 'SET').length;
+  const writes = () => calls.filter(c => ['SET', 'EVAL'].includes(c.command)).length;
   const initialWrites = writes();
   const invalid = await post('/api/stats/item-save', { itemId: 'not-a-real-material-for-test', action: 'save', visitorId: 'test-saver' });
   assert.equal(invalid.status, 404);
@@ -170,4 +193,50 @@ test('saving an unknown item does not write and duplicate saves are no-ops', asy
   assert.equal((await duplicate.json()).saves, firstResult.saves);
   assert.equal(writes(), afterFirst);
   assert.ok(calls.every(call => call.key.startsWith('mudhakkir:preview:')));
+});
+
+test('overlapping page views preserve every view and count each visitor once', async () => {
+  const key = 'mudhakkir:preview:analytics';
+  sharedSnapshot = values.get(key);
+  const before = JSON.parse(sharedSnapshot);
+  const conflictsBefore = conflicts;
+  const visitors = ['parallel-first', 'parallel-second', 'parallel-first'];
+  sharedSnapshotReads = visitors.length;
+  const results = await Promise.all(visitors.map(visitorId => post('/api/stats/track', { type: 'pageview', visitorId })));
+  assert.deepEqual(results.map(r => r.status), [200, 200, 200]);
+  const after = JSON.parse(values.get(key));
+  assert.equal(after.pageViews, before.pageViews + 3);
+  assert.equal(after.totalVisitors, before.totalVisitors + 2);
+  assert.ok(conflicts >= conflictsBefore + 2);
+});
+
+test('invalid stored analytics are preserved on error', async () => {
+  const key = 'mudhakkir:preview:analytics';
+  const prior = values.get(key);
+  try {
+    values.set(key, '[]');
+    const response = await post('/api/stats/track', { type: 'pageview', visitorId: 'invalid-snapshot' });
+    assert.equal(response.status, 500);
+    assert.equal(values.get(key), '[]');
+  } finally {
+    values.set(key, prior);
+  }
+});
+
+test('Redis executes the analytics script for missing, matching and conflicting snapshots', {
+  skip: !process.env.TEST_REDIS_CONTAINER,
+}, () => {
+  const key = 'test:analytics';
+  const command = (...args) => JSON.parse(execFileSync('docker', [
+    'exec', process.env.TEST_REDIS_CONTAINER, 'redis-cli', '--json', ...args,
+  ], { encoding: 'utf8' }));
+  const commit = (version, body) => command('EVAL', commitScript, '1', key, version, body);
+  const current = JSON.stringify({ name: 'مُذَكِّر', pageViews: 1 });
+  const next = JSON.stringify({ pageViews: 2 });
+  const version = crypto.createHash('sha1').update(current).digest('hex');
+  assert.deepEqual(commit(version, next), [0, null]);
+  assert.deepEqual(commit('missing', current), [1]);
+  assert.deepEqual(commit('missing', next), [0, current]);
+  assert.deepEqual(commit(version, next), [1]);
+  assert.equal(command('GET', key), next);
 });
