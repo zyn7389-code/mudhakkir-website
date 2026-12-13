@@ -764,10 +764,10 @@ test('all local interactive files receive the reader annotation bridge without c
   const files = catalog.filter(item => typeof item.htmlFile === 'string' && !item.htmlFile.startsWith('http') && item.htmlFile.endsWith('.html'));
   assert.ok(files.length >= 5);
   for (const item of files) {
-    const res = await fetch(base + '/uploads/' + item.htmlFile + '?annotationSync=20261214-2');
+    const res = await fetch(base + '/uploads/' + item.htmlFile + '?annotationSync=20261214-3');
     assert.equal(res.status, 200);
     const html = await res.text();
-    assert.ok(html.includes('/js/annotation-sync.js?v=20261214-2'), item.title);
+    assert.ok(html.includes('/js/annotation-sync.js?v=20261214-3'), item.title);
     assert.ok(html.includes('window.MudhakkirAnnotations.connect(' + JSON.stringify('upload:' + item.htmlFile)));
     assert.ok(html.includes('mdAnnotations.capture(st.hl,st.bk,st.nt)'));
     assert.ok(html.includes('mdAnnotations.legacyStorageValue(v)'));
@@ -846,7 +846,7 @@ test('interactive document imports legacy browser highlights and sends later cha
   assert.ok(displayed.some(h => h.id === exampleHighlight.id));
   const imported = (await (await annotationGet(token)).json()).highlights;
   assert.equal(imported.length, 3);
-  assert.deepEqual(JSON.parse(JSON.stringify(bridge.unpack(imported))), { hl: [exampleHighlight], bk: bookmarks, nt: notes });
+  assert.deepEqual(JSON.parse(JSON.stringify(bridge.unpack(imported))), { hl: [exampleHighlight], bk: bookmarks, nt: notes, last: null, p: {} });
   assert.deepEqual(JSON.parse(JSON.stringify(bridge.legacyStorageValue({ hl: [] }))).nt, notes);
   assert.equal(bridge.legacyStorageValue({ hl: displayed }).hl[0].id, exampleHighlight.id);
   const edited = { ...exampleHighlight, k: 3 };
@@ -856,6 +856,31 @@ test('interactive document imports legacy browser highlights and sends later cha
   assert.deepEqual((await (await annotationGet(token)).json()).highlights, []);
   assert.equal(bridge.legacyStorageValue({ hl: [] }).hl[0].id, exampleHighlight.id);
   assert.deepEqual(JSON.parse(JSON.stringify(bridge.legacyStorageValue({ hl: [] }))).bk, bookmarks);
+  bridge.captureReading({ c: 'c0', p: 'p65' }, { c0: 0.5 });
+  await bridge.flushReading();
+  let resume = (await (await annotationGet(token)).json()).highlights;
+  assert.deepEqual(resume, [{ id: '_md_position', kind: 'position', c: 'c0', p: 'p65', progress: { c0: 0.5 } }]);
+  await bridge.capture([edited]);
+  resume = (await (await annotationGet(token)).json()).highlights;
+  assert.ok(resume.some(h => h.kind === 'position'));
+  const reopened = ctx.window.MudhakkirAnnotations.connect(annotationRef, [], {}, {}, { last: { c: 'c1', p: 'p99' }, p: { c1: 1 } });
+  assert.deepEqual(JSON.parse(JSON.stringify(reopened.initialState().last)), { c: 'c0', p: 'p65' });
+  assert.deepEqual(JSON.parse(JSON.stringify(reopened.legacyStorageValue({}).last)), { c: 'c1', p: 'p99' });
+});
+
+test('resume position follows the latest device and retains highest chapter progress', async () => {
+  const token = testUserToken('resume@example.invalid');
+  const second = testUserToken('resume@example.invalid', Date.now() + 7200000);
+  const a = { id: '_md_position', kind: 'position', c: 'c0', p: 'p70', progress: { c0: 0.7 } };
+  const b = { ...a, c: 'c1', p: 'p100', progress: { c0: 0.2, c1: 0.3 } };
+  const now = Date.now() - 100;
+  assert.equal((await annotationPost(token, [annotationOp('put', 'resume-a', a, now)])).status, 200);
+  await annotationPost(second, [annotationOp('put', 'resume-b', b, now + 1)]);
+  await annotationPost(token, [annotationOp('put', 'resume-stale', a, now)]);
+  assert.deepEqual((await (await annotationGet(token)).json()).highlights, [{ ...b, progress: { c0: 0.7, c1: 0.3 } }]);
+  for (const invalid of [{ ...b, p: 'javascript:alert(1)' }, { ...b, progress: { c1: 2 } }, { ...b, c: 'bad' }]) {
+    assert.equal((await annotationPost(token, [annotationOp('put', 'invalid-position', invalid)])).status, 400);
+  }
 });
 
 test('bookmarks and independent notes sync across devices and stale imports cannot restore deletions', async () => {
