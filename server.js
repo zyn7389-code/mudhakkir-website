@@ -2315,25 +2315,146 @@ async function writePostLikesDataAsync(data) {
   try { return await writeUpstashJsonValue(POST_LIKES_REDIS_KEY, safe); }
   catch (err) { console.error('Redis write post_likes error:', err.message); return false; }
 }
-async function readItemSavesDataAsync() {
-  if (isHybridStorageEnabled()) {
-    const value = await readHybridState('item_saves', ITEM_SAVES_REDIS_KEY, memoryItemSaves);
-    return value && typeof value === 'object' && !Array.isArray(value) ? (memoryItemSaves = value) : {};
+// Membership is authoritative: the displayed number is derived from the
+// fingerprints, so a failed second-store write cannot increment it twice.
+const SAVES_COUNT_CACHE = `${REDIS_KEY_PREFIX}:cache:item-save-counts`;
+const SAVES_COPY_VERSION = `${REDIS_KEY_PREFIX}:item-saves-copy-version`;
+
+function validateItemSaves(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid item saves snapshot');
+  for (const list of Object.values(value)) {
+    if (!Array.isArray(list) || list.some(id => typeof id !== 'string')) throw new Error('Invalid item saves membership');
   }
-  if (!hasRedisConfig()) return memoryItemSaves && typeof memoryItemSaves === 'object' ? memoryItemSaves : {};
-  try {
-    const result = await readUpstashJsonValue(ITEM_SAVES_REDIS_KEY);
-    if (result.found && result.value && typeof result.value === 'object' && !Array.isArray(result.value)) return (memoryItemSaves = result.value);
-    return memoryItemSaves && typeof memoryItemSaves === 'object' ? memoryItemSaves : {};
-  } catch (err) { console.error('Redis read item_saves error:', err.message); return memoryItemSaves && typeof memoryItemSaves === 'object' ? memoryItemSaves : {}; }
+  return value;
 }
-async function writeItemSavesDataAsync(data) {
-  const safe = data && typeof data === 'object' && !Array.isArray(data) ? data : {};
-  memoryItemSaves = safe;
-  if (isHybridStorageEnabled()) return writeHybridState('item_saves', ITEM_SAVES_REDIS_KEY, safe);
-  if (!hasRedisConfig()) return true;
-  try { return await writeUpstashJsonValue(ITEM_SAVES_REDIS_KEY, safe); }
-  catch (err) { console.error('Redis write item_saves error:', err.message); return false; }
+
+function countItemSaves(data) {
+  return Object.fromEntries(Object.entries(data).map(([id, list]) => [id, new Set(list).size]));
+}
+
+async function readItemSavesSnapshot() {
+  if (isHybridStorageEnabled()) {
+    if (!hasSupabaseStorageConfig()) throw new Error('Supabase item saves storage unavailable');
+    const query = new URLSearchParams({ key: `eq.${scopedStateId('item_saves')}`, select: 'value,updated_at' });
+    const res = await fetch(`${SUPABASE_REST_URL}/rest/v1/${SUPABASE_STATE_TABLE}?${query}`, {
+      headers: getSupabaseRequestHeaders({ Accept: 'application/json' })
+    });
+    if (!res.ok) throw new Error(`Supabase item saves read failed: ${res.status}`);
+    const rows = await res.json();
+    if (!Array.isArray(rows) || rows.length > 1) throw new Error('Invalid Supabase item saves result');
+    if (rows.length) {
+      if (!Number.isFinite(Date.parse(rows[0].updated_at))) throw new Error('Invalid item saves version');
+      return { value: validateItemSaves(rows[0].value), version: rows[0].updated_at };
+    }
+    // Import only if the durable row does not exist. A failed read never enters this path.
+    if (!hasRedisConfig()) throw new Error('Legacy item saves storage unavailable');
+    const legacy = await readUpstashJsonValue(ITEM_SAVES_REDIS_KEY);
+    return { value: legacy.found ? validateItemSaves(legacy.value) : {}, version: null };
+  }
+  if (!hasRedisConfig()) {
+    if (IS_VERCEL) throw new Error('Persistent item saves storage unavailable');
+    return { value: memoryItemSaves, raw: null };
+  }
+  const raw = await analyticsCommand(['GET', ITEM_SAVES_REDIS_KEY]);
+  return { value: raw === null ? {} : validateItemSaves(JSON.parse(raw)), raw };
+}
+
+async function commitSupabaseItemSaves(snapshot, value) {
+  const key = scopedStateId('item_saves');
+  const previous = snapshot.version ? Date.parse(snapshot.version) : 0;
+  const updated_at = new Date(Math.max(Date.now(), previous + 1)).toISOString();
+  const query = snapshot.version
+    ? new URLSearchParams({ key: `eq.${key}`, updated_at: `eq.${snapshot.version}`, select: 'updated_at' })
+    : new URLSearchParams({ on_conflict: 'key', select: 'updated_at' });
+  const res = await fetch(`${SUPABASE_REST_URL}/rest/v1/${SUPABASE_STATE_TABLE}?${query}`, {
+    method: snapshot.version ? 'PATCH' : 'POST',
+    headers: getSupabaseRequestHeaders({
+      'Content-Type': 'application/json',
+      Prefer: snapshot.version ? 'return=representation' : 'resolution=ignore-duplicates,return=representation'
+    }),
+    body: JSON.stringify(snapshot.version ? { value, updated_at } : { key, value, updated_at })
+  });
+  if (!res.ok) throw new Error(`Supabase item saves write failed: ${res.status}`);
+  const rows = await res.json();
+  if (!Array.isArray(rows) || rows.length > 1) throw new Error('Invalid Supabase item saves write result');
+  if (!rows.length) return null;
+  if (!Number.isFinite(Date.parse(rows[0].updated_at))) throw new Error('Invalid committed item saves version');
+  return rows[0].updated_at;
+}
+
+// Copy the durable state and small public count cache together. A slower
+// request must never replace a newer Supabase version with an older one.
+const REFRESH_SAVES_COPY = `
+local current = redis.call('GET', KEYS[1])
+if current and tonumber(current) > tonumber(ARGV[1]) then return 0 end
+redis.call('SET', KEYS[2], ARGV[2])
+redis.call('SET', KEYS[3], ARGV[3], 'EX', ARGV[4])
+redis.call('SET', KEYS[1], ARGV[1])
+return 1
+`;
+
+async function refreshItemSavesCopy(snapshot) {
+  if (!hasRedisConfig() || !snapshot.version) return;
+  try {
+    await analyticsCommand(['EVAL', REFRESH_SAVES_COPY, 3, SAVES_COPY_VERSION, ITEM_SAVES_REDIS_KEY, SAVES_COUNT_CACHE,
+      String(Date.parse(snapshot.version)), JSON.stringify(snapshot.value), JSON.stringify(countItemSaves(snapshot.value)),
+      String(HYBRID_CACHE_TTL_SECONDS)]);
+  } catch (err) {
+    console.warn('Item saves committed in Supabase; Redis copy refresh failed:', err.message);
+  }
+}
+
+async function updateItemSaves(itemId, fingerprint, action) {
+  if (!isHybridStorageEnabled() && !hasRedisConfig() && !IS_VERCEL) {
+    const list = new Set(Object.hasOwn(memoryItemSaves, itemId) ? memoryItemSaves[itemId] : []);
+    if (action === 'save') list.add(fingerprint);
+    else list.delete(fingerprint);
+    memoryItemSaves = { ...memoryItemSaves, [itemId]: [...list] };
+    return list.size;
+  }
+  let snapshot = await readItemSavesSnapshot();
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const list = new Set(Object.hasOwn(snapshot.value, itemId) ? snapshot.value[itemId] : []);
+    const exists = list.has(fingerprint);
+    if (exists === (action === 'save')) {
+      if (isHybridStorageEnabled()) await refreshItemSavesCopy(snapshot);
+      return list.size;
+    }
+    if (action === 'save') list.add(fingerprint);
+    else list.delete(fingerprint);
+    const value = { ...snapshot.value, [itemId]: [...list] };
+    if (isHybridStorageEnabled()) {
+      const version = await commitSupabaseItemSaves(snapshot, value);
+      if (version) {
+        await refreshItemSavesCopy({ value, version });
+        return list.size;
+      }
+      snapshot = await readItemSavesSnapshot();
+    } else if (hasRedisConfig()) {
+      const version = snapshot.raw === null ? 'missing' : crypto.createHash('sha1').update(snapshot.raw).digest('hex');
+      const reply = await analyticsCommand(['EVAL', COMMIT_STATS, 1, ITEM_SAVES_REDIS_KEY, version, JSON.stringify(value)]);
+      if (Array.isArray(reply) && reply[0] === 1) return list.size;
+      if (!Array.isArray(reply) || reply[0] !== 0 || reply.length !== 2) throw new Error('Invalid item saves commit response');
+      snapshot = { raw: reply[1], value: reply[1] === null ? {} : validateItemSaves(JSON.parse(reply[1])) };
+    }
+  }
+  throw new Error('Too many concurrent item saves updates');
+}
+
+async function readItemSavesDataAsync() {
+  return (await readItemSavesSnapshot()).value;
+}
+
+async function readItemSaveCounts() {
+  if (isHybridStorageEnabled() && hasRedisConfig()) {
+    try {
+      const cached = await readUpstashJsonValue(SAVES_COUNT_CACHE);
+      if (cached.found) return cached.value;
+    } catch (err) { console.warn('Item save counts cache read failed:', err.message); }
+  }
+  const snapshot = await readItemSavesSnapshot();
+  if (isHybridStorageEnabled()) await refreshItemSavesCopy(snapshot);
+  return countItemSaves(snapshot.value);
 }
 
 /** إنشاء توكن جلسة موقّع للمستخدم الموثّق عبر Google (صالح 30 يوماً) */
@@ -2696,7 +2817,11 @@ app.post('/api/admin/storage/migrate-to-supabase', requireAdmin, async (req, res
         }
         continue;
       }
-      await writeSupabaseState(item.id, legacy.value);
+      if (item.id === 'item_saves') {
+        await commitSupabaseItemSaves({ version: null }, validateItemSaves(legacy.value));
+      } else {
+        await writeSupabaseState(item.id, legacy.value);
+      }
       const verified = await readSupabaseState(item.id);
       if (!verified.found || stableJson(verified.value) !== stableJson(legacy.value)) {
         report.push({ id: item.id, status: 'verification-failed' });
@@ -2802,7 +2927,7 @@ app.get('/api/admin/backup', requireAdmin, async (req, res) => {
       categories: Object.keys(categoriesMap).map((name) => ({ name, count: categoriesMap[name] })),
       speakers: Object.values(speakersMap),
       materials: files,
-      analytics: stats,
+      analytics: { ...stats, itemSaves: countItemSaves(itemSaves) },
       settings: {
         adminConfig,
         github: {
@@ -3076,36 +3201,7 @@ app.post('/api/stats/item-save', checkVoteRateLimit, async (req, res) => {
     const actorKey = cleanVisitorId || ip;
     const saveFingerprint = crypto.createHmac('sha256', SESSION_SECRET).update(`${actorKey}:${itemId}`).digest('hex');
 
-    const [snapshot, savesData] = await Promise.all([
-      hasRedisConfig() ? analyticsCommand(['GET', STATS_REDIS_KEY]) : undefined,
-      readItemSavesDataAsync()
-    ]);
-    const saversList = Array.isArray(savesData[itemId]) ? savesData[itemId] : [];
-    const existingIdx = saversList.indexOf(saveFingerprint);
-    const before = snapshot === undefined ? await readStatsDataAsync({ strict: true }) : statsFromSnapshot(snapshot);
-    const previous = Math.max(0, Number(before.itemSaves[itemId]) || 0);
-    if ((action === 'save' && existingIdx !== -1) || (action === 'unsave' && existingIdx === -1)) {
-      return res.json({ itemId, saves: previous });
-    }
-
-    const currentSaves = Math.max(0, previous + (action === 'save' ? 1 : -1));
-    let conflict = false;
-    await updateStatsDataAsync(current => {
-      // The membership list belongs to a separate store. Never replay a stale
-      // membership decision over a newer count for this same material.
-      if (Math.max(0, Number(current.itemSaves[itemId]) || 0) !== previous) {
-        conflict = true;
-        return false;
-      }
-      current.itemSaves[itemId] = currentSaves;
-    }, snapshot);
-    if (conflict) return res.status(409).json({ error: 'تغيّرت حالة الحفظ، أعد المحاولة' });
-    if (action === 'save') saversList.push(saveFingerprint);
-    else saversList.splice(existingIdx, 1);
-    savesData[itemId] = saversList;
-    const saved = await writeItemSavesDataAsync(savesData);
-    if (!saved) return res.status(503).json({ error: 'تعذر حفظ حالة المادة في قاعدة البيانات' });
-
+    const currentSaves = await updateItemSaves(itemId, saveFingerprint, action);
     res.json({ itemId, saves: currentSaves });
   } catch (err) {
     console.error('POST /api/stats/item-save error:', err);
@@ -3119,11 +3215,11 @@ app.post('/api/stats/item-save', checkVoteRateLimit, async (req, res) => {
  */
 app.get('/api/stats/saves', async (req, res) => {
   try {
-    const stats = await readStatsDataAsync();
+    const saves = await readItemSaveCounts();
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
     res.setHeader('Pragma', 'no-cache');
     res.setHeader('Expires', '0');
-    res.json({ saves: stats.itemSaves || {} });
+    res.json({ saves });
   } catch (err) {
     res.status(500).json({ error: 'تعذر جلب أعداد الحفظ' });
   }
@@ -3135,8 +3231,7 @@ app.get('/api/stats/saves', async (req, res) => {
  */
 app.get('/api/stats/admin', requireAdmin, async (req, res) => {
   try {
-    const stats = await readStatsDataAsync();
-    const itemSaves = stats.itemSaves || {};
+    const [stats, itemSaves] = await Promise.all([readStatsDataAsync(), readItemSaveCounts()]);
     const itemDownloads = stats.itemDownloads || {};
 
     const topMaterials = Object.keys(stats.materialsReadCount || {}).map((id) => ({
