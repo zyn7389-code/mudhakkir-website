@@ -1,6 +1,5 @@
 const express = require('express');
 const multer = require('multer');
-const { v4: uuidv4 } = require('uuid');
 const path = require('path');
 const fs = require('fs');
 const https = require('https');
@@ -2587,7 +2586,7 @@ const storage = IS_VERCEL
       },
       filename: (req, file, cb) => {
         const ext = path.extname(file.originalname).toLowerCase();
-        const uniqueName = `${uuidv4()}${ext}`;
+        const uniqueName = `${crypto.randomUUID()}${ext}`;
         cb(null, uniqueName);
       },
     });
@@ -4001,7 +4000,7 @@ app.post('/api/comments/:itemId', checkCommentRateLimit, async (req, res) => {
     const safeUserEmail = verifiedUser.email.slice(0, 120);
 
     const newComment = {
-      id: uuidv4(),
+      id: crypto.randomUUID(),
       itemId,
       userName: safeUserName,
       userEmail: safeUserEmail,
@@ -4316,7 +4315,7 @@ async function processUploadedFile(f, titleLabel, ghCreds) {
     if (!ghCreds.token || !ghCreds.owner || !ghCreds.repo) {
       throw new Error('رفع الملفات المباشر على Vercel يتطلب ضبط متغيرات GitHub (GITHUB_TOKEN, GITHUB_OWNER, GITHUB_REPO)');
     }
-    const uniqueName = `${uuidv4()}${ext}`;
+    const uniqueName = `${crypto.randomUUID()}${ext}`;
     const isPdf = ext === '.pdf';
     const repoPath = isPdf ? `public/pdfs/${uniqueName}` : `uploads/${uniqueName}`;
     const upRes = await uploadFileToGitHub({
@@ -4336,7 +4335,7 @@ async function processUploadedFile(f, titleLabel, ghCreds) {
 /** رفع صورة عامة (غلاف مادة أو صورة متحدث) إلى public/images/<subdir>/ */
 async function processUploadedPublicImage(f, subdir, label, ghCreds) {
   const ext = path.extname(f.originalname || '.jpg').toLowerCase() || '.jpg';
-  const uniqueName = `${uuidv4()}${ext}`;
+  const uniqueName = `${crypto.randomUUID()}${ext}`;
   const publicPath = `/images/${subdir}/${uniqueName}`;
   if (f.buffer) {
     if (!ghCreds.token || !ghCreds.owner || !ghCreds.repo) {
@@ -4457,7 +4456,7 @@ app.post('/api/upload', requireAdmin, uploadMiddleware, async (req, res) => {
     }
 
     const fileEntry = {
-      id: uuidv4(),
+      id: crypto.randomUUID(),
       title: title.trim(),
       speaker: (speaker || 'غير محدد').trim(),
       category: (category || 'عام').trim(),
@@ -4868,8 +4867,8 @@ function validateAndBuildPost(rawBody, existingPost = null) {
       if (!text || text.length > 120) {
         return { error: 'نص كل خيار في الاستفتاء يجب أن يكون بين ١ و١٢٠ حرفاً' };
       }
-      let optId = (opt && typeof opt === 'object' && typeof opt.id === 'string' && opt.id.trim()) ? opt.id.trim() : uuidv4();
-      if (seenIds.has(optId)) optId = uuidv4();
+      let optId = (opt && typeof opt === 'object' && typeof opt.id === 'string' && opt.id.trim()) ? opt.id.trim() : crypto.randomUUID();
+      if (seenIds.has(optId)) optId = crypto.randomUUID();
       seenIds.add(optId);
       const preservedVotes = existingOptMap.has(optId) ? existingOptMap.get(optId) : 0;
       options.push({ id: optId, text, votes: preservedVotes });
@@ -4894,7 +4893,7 @@ function validateAndBuildPost(rawBody, existingPost = null) {
 
   return {
     post: {
-      id: existingPost ? existingPost.id : uuidv4(),
+      id: existingPost ? existingPost.id : crypto.randomUUID(),
       type,
       title,
       body,
