@@ -1111,7 +1111,7 @@ function setupSpeakerPhotoAutoFetch() {
 
         const runLookup = async (isButtonClick) => {
             const name = nameInput.value.trim();
-            const bio = bioInput ? bioInput.value.trim() : '';
+            const bio = bioInput ? bioInput.value.trim().slice(0, 500) : '';
             if (name.length < 2) {
                 if (isButtonClick) showToast('اكتب اسم المقدّم أولاً للبحث عن صورته', 'info');
                 return;
@@ -1134,7 +1134,11 @@ function setupSpeakerPhotoAutoFetch() {
             }
             try {
                 const qs = `name=${encodeURIComponent(name)}${bio ? `&bio=${encodeURIComponent(bio)}` : ''}`;
-                const res = await fetch(`/api/speaker-photo?${qs}`);
+                const res = await fetch(`/api/speaker-photo?${qs}`, { headers: getAdminAuthHeaders() });
+                if (!res.ok) {
+                    if (isButtonClick) showToast(res.status === 401 ? 'انتهت جلسة المدير، يرجى تسجيل الدخول مجدداً' : 'تعذر البحث عن صورة المقدّم', 'error');
+                    return;
+                }
                 const data = await res.json().catch(() => ({}));
                 const list = Array.isArray(data.photos) && data.photos.length > 0
                     ? data.photos
