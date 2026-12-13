@@ -3076,19 +3076,29 @@ app.post('/api/stats/item-save', checkVoteRateLimit, async (req, res) => {
     const actorKey = cleanVisitorId || ip;
     const saveFingerprint = crypto.createHmac('sha256', SESSION_SECRET).update(`${actorKey}:${itemId}`).digest('hex');
 
-    const savesData = await readItemSavesDataAsync();
+    const [before, savesData] = await Promise.all([
+      readStatsDataAsync({ strict: true }),
+      readItemSavesDataAsync()
+    ]);
     const saversList = Array.isArray(savesData[itemId]) ? savesData[itemId] : [];
     const existingIdx = saversList.indexOf(saveFingerprint);
+    const previous = Math.max(0, Number(before.itemSaves[itemId]) || 0);
     if ((action === 'save' && existingIdx !== -1) || (action === 'unsave' && existingIdx === -1)) {
-      const stats = await readStatsDataAsync({ strict: true });
-      return res.json({ itemId, saves: Math.max(0, Number(stats.itemSaves[itemId]) || 0) });
+      return res.json({ itemId, saves: previous });
     }
 
-    const stats = await updateStatsDataAsync(current => {
-      const previous = Number(current.itemSaves[itemId]) || 0;
-      current.itemSaves[itemId] = Math.max(0, previous + (action === 'save' ? 1 : -1));
+    const currentSaves = Math.max(0, previous + (action === 'save' ? 1 : -1));
+    let conflict = false;
+    await updateStatsDataAsync(current => {
+      // The membership list belongs to a separate store. Never replay a stale
+      // membership decision over a newer count for this same material.
+      if (Math.max(0, Number(current.itemSaves[itemId]) || 0) !== previous) {
+        conflict = true;
+        return false;
+      }
+      current.itemSaves[itemId] = currentSaves;
     });
-    const currentSaves = stats.itemSaves[itemId];
+    if (conflict) return res.status(409).json({ error: 'تغيّرت حالة الحفظ، أعد المحاولة' });
     if (action === 'save') saversList.push(saveFingerprint);
     else saversList.splice(existingIdx, 1);
     savesData[itemId] = saversList;
