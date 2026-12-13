@@ -125,6 +125,19 @@ function isSafeAvatarUrl(url) {
 /**
  * الحصول على الرابط المناسب للمادة (للمعاينة داخل القارئ أو التحميل أو الفتح)
  */
+function versionInteractiveReaderUrl(value) {
+    try {
+        const url = new URL(value, window.location.origin);
+        if (url.origin === window.location.origin &&
+            ((url.pathname.startsWith('/uploads/') && url.pathname.toLowerCase().endsWith('.html')) ||
+            url.pathname.startsWith('/api/render-html/'))) {
+            url.searchParams.set('annotationSync', '20261214-1');
+            return url.pathname + url.search + url.hash;
+        }
+    } catch {}
+    return value;
+}
+
 function getMaterialFileUrl(fileOrUrl, mode = 'view', isHtml = false) {
     if (!fileOrUrl || typeof fileOrUrl !== 'string') return null;
     const trimmed = fileOrUrl.trim();
@@ -135,7 +148,7 @@ function getMaterialFileUrl(fileOrUrl, mode = 'view', isHtml = false) {
         if (mode === 'download') return driveInfo.downloadUrl;
         // إذا كان الاستدعاء لملف تفاعلي HTML على Google Drive
         if (mode === 'html' || isHtml) {
-            return `/api/render-html/${driveInfo.fileId}`;
+            return versionInteractiveReaderUrl(`/api/render-html/${driveInfo.fileId}`);
         }
         return driveInfo.previewUrl;
     }
@@ -145,7 +158,7 @@ function getMaterialFileUrl(fileOrUrl, mode = 'view', isHtml = false) {
     }
 
     if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith('/')) {
-        return trimmed;
+        return mode === 'html' || isHtml ? versionInteractiveReaderUrl(trimmed) : trimmed;
     }
 
     // حظر أي بروتوكول غير آمن مثل javascript: أو data: أو vbscript:
@@ -153,7 +166,8 @@ function getMaterialFileUrl(fileOrUrl, mode = 'view', isHtml = false) {
         return null;
     }
 
-    return `/uploads/${trimmed}`;
+    const local = `/uploads/${trimmed}`;
+    return mode === 'html' || isHtml ? versionInteractiveReaderUrl(local) : local;
 }
 
 /**
