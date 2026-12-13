@@ -6,6 +6,8 @@ on:
       - 'package.json'
       - 'package-lock.json'
       - 'test/**'
+      - 'public/js/**'
+      - 'public/service-worker.js'
       - '.github/workflows/verify.yml'
   workflow_dispatch:
 
@@ -29,4 +31,10 @@ jobs:
           node-version: '24'
           package-manager-cache: false
       - run: npm ci --no-audit --no-fund
+      - name: Check browser and server JavaScript syntax
+        run: |
+          node --check server.js
+          for file in public/js/*.js public/service-worker.js; do node --check "$file"; done
       - run: npm test
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
