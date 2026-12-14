@@ -3453,12 +3453,22 @@ app.get('/api/admin/backup', requireAdmin, async (req, res) => {
       }
     }
 
+    const unavailableLegacyState = [];
+    async function currentSharedState(id, legacyReader) {
+      if (!isHybridStorageEnabled()) return legacyReader();
+      // Back up the current durable provider directly. A missing row is not
+      // a successful read of the suspended historical Redis database.
+      const stored = await readSupabaseState(id);
+      if (stored.found) return stored.value;
+      unavailableLegacyState.push(id);
+      return null;
+    }
     const [stats, comments, posts, postVotes, postLikes, itemSaves, privateAccountState] = await Promise.all([
       readStatsDataAsync({ strict: true }),
-      readCommentsDataAsync(),
-      readPostsDataAsync(),
-      readPostVotesDataAsync(),
-      readPostLikesDataAsync(),
+      currentSharedState('comments', readCommentsDataAsync),
+      currentSharedState('posts', readPostsDataAsync),
+      currentSharedState('post_votes', readPostVotesDataAsync),
+      currentSharedState('post_likes', readPostLikesDataAsync),
       readItemSavesDataAsync(),
       exportPrivateAccountState(),
     ]);
@@ -3511,9 +3521,11 @@ app.get('/api/admin/backup', requireAdmin, async (req, res) => {
       postLikes,
       itemSaves,
       privateAccountState,
+      backupCoverage: { currentProvider: isHybridStorageEnabled() ? 'supabase' : 'redis', unavailableLegacyState: unavailableLegacyState.sort(), includesSourceCodeOrMediaBytes: false },
     };
 
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('X-Backup-Status', unavailableLegacyState.length ? 'current-storage-only' : 'complete-data');
     res.setHeader('Content-Disposition', `attachment; filename="mudhakkir-backup-${today}.json"`);
     res.setHeader('Cache-Control', 'no-store');
     res.send(JSON.stringify(backupPayload, null, 2));

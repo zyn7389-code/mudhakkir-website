@@ -1015,6 +1015,16 @@ test('admin backup includes encrypted accounts across pages and rejects incomple
   const text=JSON.stringify(exported);
   for(const privateValue of ['backup-0@example.invalid',exampleHighlight.t,process.env.SESSION_SECRET]) assert.equal(text.includes(privateValue),false);
   assert.deepEqual(durableRows.get(legacyKey).value,legacy);
+  const oldVotes = durableRows.get('preview:post_votes');
+  durableRows.delete('preview:post_votes');
+  const currentOnly = await fetch(base+'/api/admin/backup',{headers});
+  assert.equal(currentOnly.status,200);
+  assert.equal(currentOnly.headers.get('x-backup-status'),'current-storage-only');
+  const currentData = await currentOnly.json();
+  assert.equal(currentData.postVotes,null);
+  assert.deepEqual(currentData.backupCoverage.unavailableLegacyState,['post_votes']);
+  assert.equal(currentData.privateAccountState.records.length,5);
+  durableRows.set('preview:post_votes',oldVotes);
   failAccountExport=true;
   assert.equal((await fetch(base+'/api/admin/backup',{headers})).status,503);
  } finally {
