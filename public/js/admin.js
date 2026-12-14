@@ -1339,7 +1339,9 @@ function setupExportButton() {
                 a.click();
                 a.remove();
                 URL.revokeObjectURL(url);
-                showToast('تم تحميل النسخة الاحتياطية بنجاح 💾', 'success');
+                showToast(res.headers.get('X-Backup-Status') === 'current-storage-only'
+                    ? 'تم تحميل بيانات الموقع الحالية. بعض التفاعلات القديمة غير متاحة ومذكورة داخل الملف.'
+                    : 'تم تحميل النسخة الاحتياطية بنجاح 💾', 'success');
             } catch (err) {
                 showToast(err && err.message ? err.message : 'تعذر الاتصال بالخادم لتصدير النسخة الاحتياطية', 'error');
             } finally {
