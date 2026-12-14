@@ -6,6 +6,7 @@ on:
       - 'package.json'
       - 'package-lock.json'
       - 'test/**'
+      - 'supabase/migrations/**'
       - 'public/js/**'
       - 'public/service-worker.js'
       - '.github/workflows/verify.yml'
@@ -23,6 +24,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: isolated-ci-only
+        options: --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 2s --health-retries 15
       redis:
         image: redis:7-alpine
         options: --health-cmd "redis-cli ping" --health-interval 2s --health-timeout 2s --health-retries 10
@@ -49,3 +55,7 @@ jobs:
           TEST_REDIS_CONTAINER: ${{ job.services.redis.id }}
       - name: Audit production dependencies
         run: npm audit --omit=dev --audit-level=moderate
+      - name: Verify compact analytics against Postgres
+        run: node --test test/analytics-rpc.test.js
+        env:
+          TEST_POSTGRES_CONTAINER: ${{ job.services.postgres.id }}

@@ -2281,6 +2281,22 @@ function getSupabaseRequestHeaders(extra = {}) {
   return headers;
 }
 
+async function recordCompactAnalyticsEvent(event) {
+  if (!analyticsPeriodStart()) throw new Error('Compact analytics requires an explicit analytics period');
+  const response = await fetch(`${SUPABASE_REST_URL}/rest/v1/rpc/mudhakkir_track_event`, {
+    method: 'POST',
+    headers: getSupabaseRequestHeaders({ 'Content-Type': 'application/json' }),
+    body: JSON.stringify({ p_state_key: scopedStateId(analyticsStateId()), p_event: event })
+  });
+  if (!response.ok) throw new Error(`Supabase analytics event failed: ${response.status}`);
+  const totals = await response.json();
+  if (!totals || ![totals.totalVisitors, totals.pageViews].every(n => Number.isSafeInteger(n) && n >= 0)) {
+    throw new Error('Invalid analytics event result');
+  }
+  publicStatsCache = null;
+  return withAnalyticsOpeningBalance(normalizeStats(totals));
+}
+
 function parseRedisJsonResult(payload) {
   if (!payload || payload.result === null || payload.result === undefined) return { found: false, value: null };
   let value = payload.result;
@@ -3693,6 +3709,14 @@ app.post('/api/stats/track', async (req, res) => {
     const cleanVisitorId = typeof visitorId === 'string' && visitorId.trim() !== '__proto__' && /^[A-Za-z0-9_-]{1,80}$/.test(visitorId.trim())
       ? visitorId.trim()
       : '';
+    if (process.env.MUDHAKKIR_ANALYTICS_STORAGE === 'supabase' && process.env.MUDHAKKIR_ANALYTICS_RPC === '1') {
+      const totals = await recordCompactAnalyticsEvent({
+        type, visitorId: cleanVisitorId, itemId: material ? itemId : '', itemTitle, path: pagePath,
+        durationSeconds: validDuration ? Math.round(durationSeconds) : 0,
+        sessionTotalSeconds: validTotal ? Math.min(Math.round(sessionTotalSeconds), 86400) : validDuration ? Math.round(durationSeconds) : 0
+      });
+      return res.json({ success: true, totalVisitors: totals.totalVisitors, pageViews: totals.pageViews });
+    }
     const stats = await updateStatsDataAsync(stats => {
       if (type === 'pageview') {
         stats.pageViews = (stats.pageViews || 0) + 1;

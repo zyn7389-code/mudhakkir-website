@@ -15,6 +15,8 @@ const values = new Map([
 let failNextAnalyticsRead = false;
 let suspendRedis = false;
 let failAccountExport = false;
+let failCompactEvent = false;
+const compactEvents = [];
 let sharedSnapshotReads = 0;
 let sharedSnapshot;
 let commitScript;
@@ -116,11 +118,18 @@ before(async () => {
     // Exercise the exact method, filters and HTTP response contract of the durable store.
     supabaseServer = await start(http.createServer(async (req, res) => {
       const url = new URL(req.url, 'http://localhost');
-      assert.equal(url.pathname, '/rest/v1/mudhakkir_state');
       res.setHeader('Content-Type', 'application/json');
       const chunks = [];
       for await (const chunk of req) chunks.push(chunk);
       const body = chunks.length ? JSON.parse(Buffer.concat(chunks)) : {};
+      if (url.pathname === '/rest/v1/rpc/mudhakkir_track_event') {
+        assert.equal(req.method,'POST');
+        assert.equal(req.headers.apikey,'mock-only');
+        compactEvents.push(body);
+        if (failCompactEvent) { res.statusCode=503; return res.end('{}'); }
+        return res.end(JSON.stringify({totalVisitors:42,pageViews:80}));
+      }
+      assert.equal(url.pathname, '/rest/v1/mudhakkir_state');
       if (req.method === 'GET' && url.searchParams.get('key')?.startsWith('like.')) {
         if (failAccountExport) { res.statusCode = 503; return res.end('{}'); }
         const prefix = url.searchParams.get('key').slice(5).replace(/\*$/, '');
@@ -1000,6 +1009,35 @@ test('opening balance is added to results once and preserves new period events',
   }
 });
 
+
+test('compact analytics sends one bounded event and never falls back to rewriting a snapshot', { skip: !hybrid }, async () => {
+ process.env.MUDHAKKIR_ANALYTICS_STORAGE='supabase';
+ process.env.MUDHAKKIR_ANALYTICS_PERIOD_START='2026-12-14';
+ process.env.MUDHAKKIR_ANALYTICS_RPC='1';
+ process.env.MUDHAKKIR_ANALYTICS_OPENING_BALANCE=JSON.stringify({visitors:7500,pageViews:7500,readingSeconds:630000});
+ const before=JSON.stringify([...durableRows]);
+ const redisCalls=calls.length;
+ try {
+  const result=await post('/api/stats/track',{type:'pageview',visitorId:'compact-reader',isNewVisitor:true,unused:'x'.repeat(10000)});
+  assert.equal(result.status,200);
+  assert.deepEqual(await result.json(),{success:true,totalVisitors:7542,pageViews:7580});
+  assert.equal(compactEvents.at(-1).p_state_key,'preview:analytics:period:2026-12-14');
+  assert.equal(compactEvents.at(-1).p_event.visitorId,'compact-reader');
+  assert.ok(Buffer.byteLength(JSON.stringify(compactEvents.at(-1)))<1024);
+  const count=compactEvents.length;
+  assert.equal((await post('/api/stats/track',{type:'read_item',itemId:'unknown'})).status,200);
+  assert.equal(compactEvents.length,count);
+  assert.equal((await post('/api/stats/track',{type:'heartbeat',durationSeconds:20,sessionTotalSeconds:999999})).status,200);
+  assert.equal(compactEvents.at(-1).p_event.sessionTotalSeconds,86400);
+  failCompactEvent=true;
+  assert.equal((await post('/api/stats/track',{type:'pageview',visitorId:'failing-compact-reader'})).status,500);
+  assert.equal(calls.length,redisCalls,'compact events must never access suspended Redis');
+  assert.equal(JSON.stringify([...durableRows]),before,'no fallback snapshot write after an uncertain RPC result');
+ } finally {
+  failCompactEvent=false;
+  for(const name of ['MUDHAKKIR_ANALYTICS_STORAGE','MUDHAKKIR_ANALYTICS_PERIOD_START','MUDHAKKIR_ANALYTICS_RPC','MUDHAKKIR_ANALYTICS_OPENING_BALANCE']) delete process.env[name];
+ }
+});
 
 test('admin backup restores encrypted libraries and reader state and rejects incomplete exports', { skip: !hybrid }, async () => {
  const prior = [...durableRows].filter(([k]) => k.startsWith('preview:library:'));
