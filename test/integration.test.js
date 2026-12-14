@@ -263,6 +263,37 @@ test('missing items are 404 and excluded from indexing; unauthorized routes are 
   }
 });
 
+test('upload fields reject misplaced document types and disguised binary files before publishing', async () => {
+  const before=await (await fetch(base+'/api/files')).json();
+  const send=async (field,name,bytes,title='تحقق رفع تجريبي',authorized=true)=>{
+    const body=new FormData();
+    if(title) body.set('title',title);
+    body.set(field,new Blob([bytes]),name);
+    return fetch(base+'/api/upload',{method:'POST',headers:authorized?{'x-admin-password':'integration-test-password'}:{},body});
+  };
+  for(const [field,name,bytes] of [
+    ['speakerPhotoFile','document.html','<html>not an image</html>'],
+    ['coverFile','cover.pdf','%PDF-1.7\n'],
+    ['htmlFile','document.pdf','%PDF-1.7\n'],
+    ['pdfFile','document.html','<html>interactive</html>'],
+    ['coverFile','fake.jpg','<html>not a JPEG</html>'],
+    ['pdfFile','fake.pdf','<html>not a PDF</html>'],
+    ['pdfFile','disguised.pdf','<html><!-- %PDF-1.7 --></html>']
+  ]) {
+    const response=await send(field,name,bytes);
+    assert.equal(response.status,400,field+': '+name);
+    assert.match((await response.json()).error,/نوع الملف|محتوى الملف/);
+  }
+  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aGDcAAAAASUVORK5CYII=','base64');
+  for(const [field,name,bytes] of [['coverFile','cover.png',png],['speakerPhotoFile','photo.PNG',png],['pdfFile','material.pdf','%PDF-1.7\n'],['htmlFile','material.html','<!doctype html><html></html>']]) {
+    const response=await send(field,name,bytes,'');
+    assert.equal(response.status,400);
+    assert.equal((await response.json()).error,'عنوان المادة مطلوب','matching file must reach metadata validation');
+  }
+  assert.equal((await send('htmlFile','blocked.html','<html></html>','',false)).status,401);
+  assert.deepEqual(await (await fetch(base+'/api/files')).json(),before,'rejected uploads must not change the library');
+});
+
 test('public tracking rejects other origins and saves only to the preview key', async () => {
   const beforeProduction = values.get('mudhakkir:analytics');
   const beforeWrites = calls.filter(c => ['SET', 'EVAL'].includes(c.command)).length;
