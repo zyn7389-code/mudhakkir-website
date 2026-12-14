@@ -966,23 +966,34 @@ test('a new analytics period starts without Redis and preserves all historical s
 test('opening balance is added to results once and preserves new period events', { skip: !hybrid }, async () => {
   const key = 'preview:analytics:period:2026-12-14';
   const before = structuredClone(durableRows.get(key).value);
+  const [first, second] = catalog.filter(item => item.id).slice(0, 2);
+  const firstViews = Number(before.materialsReadCount[first.id]?.views) || 0;
+  const secondViews = Number(before.materialsReadCount[second.id]?.views) || 0;
   process.env.MUDHAKKIR_ANALYTICS_STORAGE = 'supabase';
   process.env.MUDHAKKIR_ANALYTICS_PERIOD_START = '2026-12-14';
-  process.env.MUDHAKKIR_ANALYTICS_OPENING_BALANCE = JSON.stringify({ visitors: 7500, pageViews: 7500, readingSeconds: 630000 });
+  process.env.MUDHAKKIR_ANALYTICS_OPENING_BALANCE = JSON.stringify({ visitors: 7500, pageViews: 7500, readingSeconds: 630000, materialViews: { [first.id]: 2500, [second.id]: 1500 } });
   try {
     const result = await post('/api/stats/track', { type: 'pageview', visitorId: 'opening-balance-visitor' });
     assert.equal(result.status, 200);
     assert.equal((await result.json()).totalVisitors, 7500 + before.totalVisitors + 1);
     await post('/api/stats/track', { type: 'heartbeat', durationSeconds: 20 });
+    for (let i = 0; i < 2; i++) assert.equal((await post('/api/stats/track', { type: 'read_item', itemId: first.id })).status, 200);
     for (let i = 0; i < 3; i++) {
       const data = await (await fetch(base + '/api/home')).json();
       assert.equal(data.stats.totalVisitors, 7500 + before.totalVisitors + 1);
       assert.equal(data.stats.totalReadingSeconds, 630000 + before.totalReadingSeconds + 20);
       assert.equal(data.stats.openingBalance.source, 'owner-provided');
+      const files = await (await fetch(base + '/api/files')).json();
+      assert.equal(files.find(item => item.id === first.id).readCount, 2500 + firstViews + 2);
+      assert.equal(files.find(item => item.id === second.id).readCount, 1500 + secondViews);
+      const admin = await (await fetch(base + '/api/stats/admin', { headers: { 'x-admin-password': 'integration-test-password' } })).json();
+      assert.equal(admin.topMaterials.find(item => item.id === first.id).views, 2500 + firstViews + 2);
     }
     const stored = durableRows.get(key).value;
     assert.equal(stored.totalVisitors, before.totalVisitors + 1);
     assert.equal(stored.totalReadingSeconds, before.totalReadingSeconds + 20);
+    assert.equal(stored.materialsReadCount[first.id].views, firstViews + 2);
+    assert.equal(Number(stored.materialsReadCount[second.id]?.views) || 0, secondViews);
     assert.equal(stored.openingBalance, undefined);
   } finally {
     delete process.env.MUDHAKKIR_ANALYTICS_STORAGE; delete process.env.MUDHAKKIR_ANALYTICS_PERIOD_START; delete process.env.MUDHAKKIR_ANALYTICS_OPENING_BALANCE;
