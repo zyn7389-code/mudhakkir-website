@@ -17,6 +17,7 @@ let suspendRedis = false;
 let failAccountExport = false;
 let failCompactEvent = false;
 const compactEvents = [];
+let holdNextPublicCountRead = null;
 let sharedSnapshotReads = 0;
 let sharedSnapshot;
 let commitScript;
@@ -59,6 +60,13 @@ before(async () => {
     if (suspendRedis) {
       res.statusCode = 403;
       return res.end(JSON.stringify({ error: 'monthly bandwidth exceeded' }));
+    }
+    if (command === 'GET' && holdNextPublicCountRead && key === (hybrid ? 'mudhakkir:preview:cache:item-save-counts' : 'mudhakkir:preview:item_saves')) {
+      const hold=holdNextPublicCountRead;
+      holdNextPublicCountRead=null;
+      const captured=JSON.stringify({result:values.get(key) ?? null});
+      hold(()=>res.end(captured));
+      return;
     }
     if (command === 'GET' && key === 'mudhakkir:preview:analytics' && failNextAnalyticsRead) {
       failNextAnalyticsRead = false;
@@ -365,6 +373,49 @@ test('overlapping saves preserve distinct members and never double-count retries
   assert.equal((await removed.json()).saves, before + 1);
   const duplicate = await post('/api/stats/item-save', { itemId: item.id, action: 'unsave', visitorId: visitors[0] });
   assert.equal((await duplicate.json()).saves, before + 1);
+});
+
+test('public save counts share concurrent reads and invalidate after membership changes', async () => {
+  const item=catalog.find(x=>x.id);
+  const payload={itemId:item.id,action:'save',visitorId:'public-count-cache-visitor'};
+  const headers={'x-forwarded-for':'192.0.2.41'};
+  const added=await post('/api/stats/item-save',payload,headers);
+  assert.equal(added.status,200);
+  const expected=(await added.json()).saves;
+  const before=calls.length;
+  const responses=await Promise.all(Array.from({length:8},()=>fetch(base+'/api/stats/saves')));
+  for(const response of responses) {
+    assert.equal(response.status,200);
+    const body=await response.json();
+    assert.equal(body.saves[item.id],expected);
+    assert.equal(JSON.stringify(body).includes('public-count-cache-visitor'),false);
+  }
+  assert.equal(calls.length,before+1,'overlapping public counts must share one backend read');
+  assert.equal((await fetch(base+'/api/stats/saves')).status,200);
+  assert.equal(calls.length,before+1,'a fresh public count must not refetch storage');
+  assert.equal((await post('/api/stats/item-save',{...payload,action:'unsave'},headers)).status,200);
+  const current=await (await fetch(base+'/api/stats/saves')).json();
+  assert.equal(current.saves[item.id],expected-1,'a successful change must invalidate cached public counts immediately');
+});
+
+test('an older in-flight public count cannot repopulate the cache after a new save', async () => {
+  const item=catalog.find(x=>x.id);
+  const payload={itemId:item.id,action:'save',visitorId:'cache-race-one'};
+  const headers={'x-forwarded-for':'192.0.2.42'};
+  const first=await post('/api/stats/item-save',payload,headers);
+  assert.equal(first.status,200);
+  const oldCount=(await first.json()).saves;
+  let release;
+  const started=new Promise(resolve=>{holdNextPublicCountRead=complete=>{release=complete;resolve();};});
+  const slowRead=fetch(base+'/api/stats/saves');
+  await started;
+  try {
+    const added=await post('/api/stats/item-save',{...payload,visitorId:'cache-race-two'},headers);
+    assert.equal(added.status,200);
+    assert.equal((await added.json()).saves,oldCount+1);
+  } finally { release(); }
+  assert.equal((await (await slowRead).json()).saves[item.id],oldCount);
+  assert.equal((await (await fetch(base+'/api/stats/saves')).json()).saves[item.id],oldCount+1);
 });
 
 test('failed storage reads and writes preserve saved members and analytics', async () => {

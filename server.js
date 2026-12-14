@@ -2485,6 +2485,15 @@ async function writePostLikesDataAsync(data) {
 // fingerprints, so a failed second-store write cannot increment it twice.
 const SAVES_COUNT_CACHE = `${REDIS_KEY_PREFIX}:cache:item-save-counts`;
 const SAVES_COPY_VERSION = `${REDIS_KEY_PREFIX}:item-saves-copy-version`;
+const PUBLIC_SAVE_COUNTS_CACHE_MS = 30000;
+let publicSaveCountsCache = null;
+let publicSaveCountsPromise = null;
+let publicSaveCountsGeneration = 0;
+
+function invalidatePublicSaveCounts() {
+  publicSaveCountsGeneration++;
+  publicSaveCountsCache = null;
+}
 
 function validateItemSaves(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid item saves snapshot');
@@ -2591,6 +2600,7 @@ async function refreshItemSavesCopy(snapshot) {
 async function mutateItemSaves(apply) {
   if (!isHybridStorageEnabled() && !hasRedisConfig() && !IS_VERCEL) {
     memoryItemSaves = apply(memoryItemSaves);
+    invalidatePublicSaveCounts();
     return memoryItemSaves;
   }
   let snapshot = await readItemSavesSnapshot();
@@ -2603,6 +2613,7 @@ async function mutateItemSaves(apply) {
     if (isHybridStorageEnabled()) {
       const version = await commitSupabaseItemSaves(snapshot, value);
       if (version) {
+        invalidatePublicSaveCounts();
         await refreshItemSavesCopy({ value, version });
         return value;
       }
@@ -2610,7 +2621,10 @@ async function mutateItemSaves(apply) {
     } else if (hasRedisConfig()) {
       const version = snapshot.raw === null ? 'missing' : crypto.createHash('sha1').update(snapshot.raw).digest('hex');
       const reply = await analyticsCommand(['EVAL', COMMIT_STATS, 1, ITEM_SAVES_REDIS_KEY, version, JSON.stringify(value)]);
-      if (Array.isArray(reply) && reply[0] === 1) return value;
+      if (Array.isArray(reply) && reply[0] === 1) {
+        invalidatePublicSaveCounts();
+        return value;
+      }
       if (!Array.isArray(reply) || reply[0] !== 0 || reply.length !== 2) throw new Error('Invalid item saves commit response');
       snapshot = { raw: reply[1], value: reply[1] === null ? {} : validateItemSaves(JSON.parse(reply[1])) };
     }
@@ -2664,6 +2678,24 @@ async function readItemSavesDataAsync() {
 }
 
 async function readItemSaveCounts() {
+  if (publicSaveCountsCache?.expires > Date.now()) return publicSaveCountsCache.value;
+  if (publicSaveCountsPromise?.generation === publicSaveCountsGeneration) return publicSaveCountsPromise.promise;
+  const generation = publicSaveCountsGeneration;
+  const promise = loadItemSaveCounts().then(value => {
+    // A read started before a successful save must not repopulate the cache
+    // with an older count after that save invalidates it.
+    if (generation === publicSaveCountsGeneration) {
+      publicSaveCountsCache = { value, expires: Date.now() + PUBLIC_SAVE_COUNTS_CACHE_MS };
+    }
+    return value;
+  }).finally(() => {
+    if (publicSaveCountsPromise?.promise === promise) publicSaveCountsPromise = null;
+  });
+  publicSaveCountsPromise = { generation, promise };
+  return promise;
+}
+
+async function loadItemSaveCounts() {
   if (isHybridStorageEnabled() && hasRedisConfig()) {
     try {
       const cached = await readUpstashJsonValue(SAVES_COUNT_CACHE);
