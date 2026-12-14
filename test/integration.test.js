@@ -14,6 +14,7 @@ const values = new Map([
 ]);
 let failNextAnalyticsRead = false;
 let suspendRedis = false;
+let failAccountExport = false;
 let sharedSnapshotReads = 0;
 let sharedSnapshot;
 let commitScript;
@@ -120,6 +121,14 @@ before(async () => {
       const chunks = [];
       for await (const chunk of req) chunks.push(chunk);
       const body = chunks.length ? JSON.parse(Buffer.concat(chunks)) : {};
+      if (req.method === 'GET' && url.searchParams.get('key')?.startsWith('like.')) {
+        if (failAccountExport) { res.statusCode = 503; return res.end('{}'); }
+        const prefix = url.searchParams.get('key').slice(5).replace(/\*$/, '');
+        const cursor = url.searchParams.get('and')?.slice(8, -1) || '';
+        const rows = [...durableRows].filter(([key]) => key.startsWith(prefix) && key > cursor)
+          .sort(([a], [b]) => a.localeCompare(b)).slice(0, 2).map(([key, row]) => ({ key, ...row }));
+        return res.end(JSON.stringify(rows));
+      }
       const key = req.method === 'POST' ? body.key : url.searchParams.get('key').slice(3);
       assert.ok(key.startsWith('preview:'));
       const row = durableRows.get(key);
@@ -978,4 +987,40 @@ test('opening balance is added to results once and preserves new period events',
   } finally {
     delete process.env.MUDHAKKIR_ANALYTICS_STORAGE; delete process.env.MUDHAKKIR_ANALYTICS_PERIOD_START; delete process.env.MUDHAKKIR_ANALYTICS_OPENING_BALANCE;
   }
+});
+
+
+test('admin backup includes encrypted accounts across pages and rejects incomplete exports', { skip: !hybrid }, async () => {
+ const prior = [...durableRows].filter(([k]) => k.startsWith('preview:library:'));
+ prior.forEach(([k]) => durableRows.delete(k));
+ process.env.MUDHAKKIR_ANALYTICS_STORAGE = 'supabase';
+ process.env.MUDHAKKIR_ANALYTICS_PERIOD_START = '2026-12-14';
+ try {
+  for (const id of ['comments', 'posts', 'post_votes', 'post_likes']) if (!durableRows.has('preview:' + id)) durableRows.set('preview:' + id, { value: id === 'posts' ? [] : {}, updated_at: new Date().toISOString() });
+  for(let i=0;i<3;i++) assert.equal((await post('/api/account/library', { operations:[{type:'save',itemId:catalog[0].id,id:'backup-save-'+i,at:Date.now()}] }, {'x-user-token':testUserToken('backup-'+i+'@example.invalid')})).status,200);
+  await annotationPost(testUserToken('backup-0@example.invalid'), [annotationOp('put','backup-highlight',exampleHighlight)]);
+  const legacyKey=accountStorageKey('legacy-backup@example.invalid');
+  const legacy={revision:1,favorites:{},history:[]};
+  durableRows.set(legacyKey,{value:legacy,updated_at:new Date().toISOString()});
+  const headers={'x-admin-password':'integration-test-password'};
+  const response=await fetch(base+'/api/admin/backup',{headers});
+  assert.equal(response.status,200);
+  assert.equal(response.headers.get('cache-control'),'no-store');
+  const exported=await response.json();
+  assert.equal(exported.schemaVersion,3);
+  assert.equal(exported.privateAccountState.dataScope,'preview');
+  assert.equal(exported.privateAccountState.records.length,5);
+  assert.equal(new Set(exported.privateAccountState.records.map(r=>r.key)).size,5);
+  assert.ok(exported.privateAccountState.records.every(r=>r.value.encryptionVersion===1));
+  const text=JSON.stringify(exported);
+  for(const privateValue of ['backup-0@example.invalid',exampleHighlight.t,process.env.SESSION_SECRET]) assert.equal(text.includes(privateValue),false);
+  assert.deepEqual(durableRows.get(legacyKey).value,legacy);
+  failAccountExport=true;
+  assert.equal((await fetch(base+'/api/admin/backup',{headers})).status,503);
+ } finally {
+  failAccountExport=false;
+  for(const k of [...durableRows.keys()]) if(k.startsWith('preview:library:')) durableRows.delete(k);
+  prior.forEach(([k,row])=>durableRows.set(k,row));
+  delete process.env.MUDHAKKIR_ANALYTICS_STORAGE; delete process.env.MUDHAKKIR_ANALYTICS_PERIOD_START;
+ }
 });
