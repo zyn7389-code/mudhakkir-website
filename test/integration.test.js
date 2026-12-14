@@ -1001,15 +1001,25 @@ test('opening balance is added to results once and preserves new period events',
 });
 
 
-test('admin backup includes encrypted accounts across pages and rejects incomplete exports', { skip: !hybrid }, async () => {
+test('admin backup restores encrypted libraries and reader state and rejects incomplete exports', { skip: !hybrid }, async () => {
  const prior = [...durableRows].filter(([k]) => k.startsWith('preview:library:'));
  prior.forEach(([k]) => durableRows.delete(k));
  process.env.MUDHAKKIR_ANALYTICS_STORAGE = 'supabase';
  process.env.MUDHAKKIR_ANALYTICS_PERIOD_START = '2026-12-14';
  try {
   for (const id of ['comments', 'posts', 'post_votes', 'post_likes']) if (!durableRows.has('preview:' + id)) durableRows.set('preview:' + id, { value: id === 'posts' ? [] : {}, updated_at: new Date().toISOString() });
-  for(let i=0;i<3;i++) assert.equal((await post('/api/account/library', { operations:[{type:'save',itemId:catalog[0].id,id:'backup-save-'+i,at:Date.now()}] }, {'x-user-token':testUserToken('backup-'+i+'@example.invalid')})).status,200);
-  await annotationPost(testUserToken('backup-0@example.invalid'), [annotationOp('put','backup-highlight',exampleHighlight)]);
+  const accounts = Array.from({length:3}, (_, i) => testUserToken('backup-'+i+'@example.invalid'));
+  for(let i=0;i<3;i++) assert.equal((await libraryPost(accounts[i], [
+   {type:'save',itemId:catalog[i].id,id:'backup-save-'+i,at:Date.now()},
+   {type:'read',itemId:catalog[i].id,id:'backup-read-'+i,at:Date.now()}
+  ])).status,200);
+  const readerRecords = [
+   exampleHighlight,
+   {id:'_md_bookmark_p65',kind:'bookmark',p:'p65',ts:Date.now()},
+   {id:'_md_note_p66',kind:'note',p:'p66',ts:Date.now(),t:'ملاحظة لاستعادة النسخة'},
+   {id:'_md_position',kind:'position',c:'c0',p:'p70',progress:{c0:0.7}}
+  ];
+  assert.equal((await annotationPost(accounts[0], readerRecords.map((value,i)=>annotationOp('put','backup-reader-'+i,value)))).status,200);
   const legacyKey=accountStorageKey('legacy-backup@example.invalid');
   const legacy={revision:1,favorites:{},history:[]};
   durableRows.set(legacyKey,{value:legacy,updated_at:new Date().toISOString()});
@@ -1026,6 +1036,21 @@ test('admin backup includes encrypted accounts across pages and rejects incomple
   const text=JSON.stringify(exported);
   for(const privateValue of ['backup-0@example.invalid',exampleHighlight.t,process.env.SESSION_SECRET]) assert.equal(text.includes(privateValue),false);
   assert.deepEqual(durableRows.get(legacyKey).value,legacy);
+  // Simulate losing only the isolated fake account table, then restore the
+  // exported ciphertext using the same scope and test encryption secret.
+  const librariesBefore = await Promise.all(accounts.map(async token => (await libraryGet(token)).json()));
+  const annotationsBefore = await (await annotationGet(accounts[0])).json();
+  for(const k of [...durableRows.keys()]) if(k.startsWith('preview:library:')) durableRows.delete(k);
+  for(const token of accounts) assert.deepEqual(await (await libraryGet(token)).json(),{revision:0,savedIds:[],history:[]});
+  assert.deepEqual((await (await annotationGet(accounts[0])).json()).highlights,[]);
+  const restoredRecords = JSON.parse(JSON.stringify(exported.privateAccountState.records));
+  for(const row of restoredRecords) durableRows.set(row.key,{value:row.value,updated_at:row.updated_at});
+  for(let i=0;i<accounts.length;i++) assert.deepEqual(await (await libraryGet(accounts[i])).json(),librariesBefore[i]);
+  assert.deepEqual(await (await annotationGet(accounts[0])).json(),annotationsBefore);
+  assert.equal(annotationsBefore.highlights.length,4);
+  assert.deepEqual(await (await libraryGet(testUserToken('legacy-backup@example.invalid'))).json(),{revision:1,savedIds:[],history:[]});
+  assert.deepEqual((await (await annotationGet(accounts[1])).json()).highlights,[]);
+  assert.deepEqual(await (await libraryGet(testUserToken('unrelated-restore@example.invalid'))).json(),{revision:0,savedIds:[],history:[]});
   const oldVotes = durableRows.get('preview:post_votes');
   durableRows.delete('preview:post_votes');
   const currentOnly = await fetch(base+'/api/admin/backup',{headers});
