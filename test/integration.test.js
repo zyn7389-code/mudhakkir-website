@@ -13,6 +13,7 @@ const values = new Map([
   ['mudhakkir:preview:analytics', JSON.stringify({ totalVisitors: 2, pageViews: 3 })],
 ]);
 let failNextAnalyticsRead = false;
+let suspendRedis = false;
 let sharedSnapshotReads = 0;
 let sharedSnapshot;
 let commitScript;
@@ -52,6 +53,10 @@ before(async () => {
     const key = command === 'EVAL' ? scriptKey : arg1;
     calls.push({ command, key });
     res.setHeader('Content-Type', 'application/json');
+    if (suspendRedis) {
+      res.statusCode = 403;
+      return res.end(JSON.stringify({ error: 'monthly bandwidth exceeded' }));
+    }
     if (command === 'GET' && key === 'mudhakkir:preview:analytics' && failNextAnalyticsRead) {
       failNextAnalyticsRead = false;
       res.statusCode = 503;
@@ -900,4 +905,29 @@ test('bookmarks and independent notes sync across devices and stale imports cann
   for (const bad of [{ ...note, t: 'x'.repeat(8001) }, { ...note, p: '__proto__' }, { ...bookmark, id: 'wrong' }]) {
     assert.equal((await annotationPost(token, [annotationOp('put', 'invalid-note', bad)])).status, 400);
   }
+});
+
+
+test('suspended Upstash is isolated from browsing and durable analytics', async () => {
+  try {
+    if (hybrid) {
+      process.env.MUDHAKKIR_ANALYTICS_STORAGE = 'supabase';
+      assert.equal((await post('/api/stats/track', { type: 'pageview', visitorId: 'durable-before-outage' })).status, 200);
+      assert.ok(durableRows.has('preview:analytics'));
+    }
+    delete process.env.MUDHAKKIR_ANALYTICS_STORAGE;
+    suspendRedis = true;
+    const before = calls.length;
+    assert.equal((await post('/api/stats/track', { type: 'pageview', visitorId: 'outage' })).status, 500);
+    for (let i = 0; i < 3; i++) assert.equal((await fetch(base + '/api/home')).status, 200);
+    assert.equal(calls.length, before + 1, 'breaker must stop repeated blocked Redis requests');
+    if (hybrid) {
+      const previous = durableRows.get('preview:analytics').value.pageViews;
+      process.env.MUDHAKKIR_ANALYTICS_STORAGE = 'supabase';
+      const responses = await Promise.all([1, 2].map(i => post('/api/stats/track', { type: 'pageview', visitorId: 'durable-after-' + i })));
+      assert.ok(responses.every(r => r.status === 200));
+      assert.equal(durableRows.get('preview:analytics').value.pageViews, previous + 2);
+      assert.equal(calls.length, before + 1);
+    }
+  } finally { delete process.env.MUDHAKKIR_ANALYTICS_STORAGE; suspendRedis = false; }
 });

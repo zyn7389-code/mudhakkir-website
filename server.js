@@ -1028,17 +1028,38 @@ async function writeItemSavesDataAsync(savesData) {
 }
 
 async function analyticsCommand(command) {
-  const res = await fetch(REDIS_REST_URL, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${REDIS_REST_TOKEN}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify(command)
-  });
-  if (!res.ok) throw new Error(`Redis analytics ${command[0]} failed: ${res.status}`);
-  const payload = await res.json();
+  const payload = await redisJsonCommand(command);
   if (!payload || payload.error || !Object.hasOwn(payload, 'result')) {
     throw new Error('Unexpected Redis analytics response');
   }
   return payload.result;
+}
+
+let redisUnavailableUntil = 0;
+let publicStatsCache = null;
+let publicStatsPromise = null;
+const PUBLIC_STATS_CACHE_MS = 60000;
+
+async function redisJsonCommand(command) {
+  if (Date.now() < redisUnavailableUntil) throw Object.assign(new Error('Upstash temporarily unavailable'), { statusCode: 503 });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const response = await fetch(REDIS_REST_URL, {
+      method: 'POST', signal: controller.signal,
+      headers: { Authorization: `Bearer ${REDIS_REST_TOKEN}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(command)
+    });
+    const payload = await response.json().catch(() => null);
+    if (!response.ok || !payload || payload.error) {
+      if ([401, 403, 429].includes(response.status) || /bandwidth|suspend|quota/i.test(String(payload?.error || ''))) {
+        redisUnavailableUntil = Date.now() + 5 * 60000;
+        console.warn('Upstash unavailable; requests paused for five minutes:', response.status);
+      }
+      throw Object.assign(new Error(`Upstash ${command[0]} failed: ${response.status}`), { statusCode: 503 });
+    }
+    return payload;
+  } finally { clearTimeout(timer); }
 }
 
 function statsFromSnapshot(raw) {
@@ -1050,17 +1071,44 @@ function statsFromSnapshot(raw) {
 }
 
 async function readStatsDataAsync({ strict = false } = {}) {
+  if (process.env.MUDHAKKIR_ANALYTICS_STORAGE === 'supabase') {
+    if (!strict && publicStatsCache?.expires > Date.now()) return publicStatsCache.value;
+    if (!strict && publicStatsPromise) return publicStatsPromise;
+    const read = async () => {
+      try {
+        const value = (await readDurableAnalytics()).value;
+        publicStatsCache = { value, expires: Date.now() + PUBLIC_STATS_CACHE_MS };
+        return value;
+      } catch (err) {
+        if (strict) throw err;
+        return publicStatsCache?.value || readStatsData();
+      }
+    };
+    if (strict) return read();
+    publicStatsPromise = read().finally(() => { publicStatsPromise = null; });
+    return publicStatsPromise;
+  }
   if (!hasRedisConfig()) {
     if (strict && IS_VERCEL) throw new Error('Persistent analytics storage is not configured');
     return readStatsData(strict);
   }
-  try {
-    return statsFromSnapshot(await analyticsCommand(['GET', STATS_REDIS_KEY]));
-  } catch (err) {
-    console.error('Redis read stats error:', err.message);
-    if (strict) throw err;
-    return readStatsData();
-  }
+  if (!strict && publicStatsCache?.expires > Date.now()) return publicStatsCache.value;
+  if (!strict && publicStatsPromise) return publicStatsPromise;
+  const read = async () => {
+    try {
+      const value = statsFromSnapshot(await analyticsCommand(['GET', STATS_REDIS_KEY]));
+      publicStatsCache = { value, expires: Date.now() + PUBLIC_STATS_CACHE_MS };
+      return value;
+    } catch (err) {
+      if (strict) throw err;
+      // An analytics outage must not break browsing, nor replace durable counts.
+      if (Date.now() >= redisUnavailableUntil) console.warn('Analytics read unavailable:', err.message);
+      return publicStatsCache?.value || readStatsData();
+    }
+  };
+  if (strict) return read();
+  publicStatsPromise = read().finally(() => { publicStatsPromise = null; });
+  return publicStatsPromise;
 }
 
 // Compare at the primary, and return the current bytes on conflict so that a
@@ -1075,6 +1123,18 @@ return {1}
 
 // apply() is synchronous and may be replayed. Return false to skip a write.
 async function updateStatsDataAsync(apply, snapshot) {
+  if (process.env.MUDHAKKIR_ANALYTICS_STORAGE === 'supabase') {
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const current = await readDurableAnalytics();
+      const value = normalizeStats(current.value);
+      if (apply(value) === false) return value;
+      if (await commitVersionedSupabaseState('analytics', current, value)) {
+        publicStatsCache = { value, expires: Date.now() + PUBLIC_STATS_CACHE_MS };
+        return value;
+      }
+    }
+    throw new Error('Too many concurrent analytics updates');
+  }
   if (!hasRedisConfig()) {
     if (IS_VERCEL) throw new Error('Persistent analytics storage is not configured');
     const stats = readStatsData(true);
@@ -1087,7 +1147,10 @@ async function updateStatsDataAsync(apply, snapshot) {
     if (apply(stats) === false) return stats;
     const version = raw === null ? 'missing' : crypto.createHash('sha1').update(raw).digest('hex');
     const reply = await analyticsCommand(['EVAL', COMMIT_STATS, 1, STATS_REDIS_KEY, version, JSON.stringify(stats)]);
-    if (Array.isArray(reply) && reply[0] === 1) return stats;
+    if (Array.isArray(reply) && reply[0] === 1) {
+      publicStatsCache = { value: stats, expires: Date.now() + PUBLIC_STATS_CACHE_MS };
+      return stats;
+    }
     if (!Array.isArray(reply) || reply[0] !== 0 || reply.length !== 2) throw new Error('Invalid analytics commit response');
     raw = reply[1];
   }
@@ -2141,6 +2204,27 @@ const STORAGE_MIGRATION_ITEMS = [
 
 function isHybridStorageEnabled() { return MUDHAKKIR_STORAGE_MODE === 'hybrid'; }
 function hasSupabaseStorageConfig() { return Boolean(SUPABASE_REST_URL && SUPABASE_SERVER_KEY); }
+
+async function readDurableAnalytics(attempt = 0) {
+  if (attempt >= 4) throw new Error('Analytics migration conflict');
+  if (!hasSupabaseStorageConfig()) throw new Error('Supabase analytics is not configured');
+  const query = new URLSearchParams({ key: `eq.${scopedStateId('analytics')}`, select: 'value,updated_at' });
+  const response = await fetch(`${SUPABASE_REST_URL}/rest/v1/${SUPABASE_STATE_TABLE}?${query}`, {
+    headers: getSupabaseRequestHeaders({ Accept: 'application/json' })
+  });
+  if (!response.ok) throw new Error(`Supabase analytics read failed: ${response.status}`);
+  const rows = await response.json();
+  if (!Array.isArray(rows) || rows.length > 1) throw new Error('Invalid analytics state');
+  if (rows.length) {
+    if (!Number.isFinite(Date.parse(rows[0].updated_at))) throw new Error('Invalid analytics version');
+    return { value: statsFromSnapshot(JSON.stringify(rows[0].value)), version: rows[0].updated_at };
+  }
+  // A missing durable row is seeded only from a successful Redis read.
+  // Never replace inaccessible historical data with zeroes or a local fallback.
+  const legacy = statsFromSnapshot(await analyticsCommand(['GET', STATS_REDIS_KEY]));
+  await commitVersionedSupabaseState('analytics', { version: null }, legacy);
+  return readDurableAnalytics(attempt + 1);
+}
 function getSupabaseRequestHeaders(extra = {}) {
   const headers = { apikey: SUPABASE_SERVER_KEY, ...extra };
   // New opaque sb_secret_* keys belong in apikey only; legacy service_role JWTs also accept Bearer.
@@ -2161,25 +2245,14 @@ function parseRedisJsonResult(payload) {
 
 async function readUpstashJsonValue(redisKey) {
   if (!hasRedisConfig()) return { found: false, value: null };
-  const res = await fetch(REDIS_REST_URL, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${REDIS_REST_TOKEN}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify(['GET', redisKey])
-  });
-  if (!res.ok) throw new Error(`Upstash GET ${redisKey} failed: ${res.status}`);
-  return parseRedisJsonResult(await res.json());
+  return parseRedisJsonResult(await redisJsonCommand(['GET', redisKey]));
 }
 
 async function writeUpstashJsonValue(redisKey, value, ttlSeconds = 0) {
   if (!hasRedisConfig()) return false;
   const command = ['SET', redisKey, JSON.stringify(value)];
   if (ttlSeconds > 0) command.push('EX', String(ttlSeconds));
-  const res = await fetch(REDIS_REST_URL, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${REDIS_REST_TOKEN}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify(command)
-  });
-  if (!res.ok) throw new Error(`Upstash SET ${redisKey} failed: ${res.status}`);
+  await redisJsonCommand(command);
   return true;
 }
 
@@ -3307,7 +3380,7 @@ app.get('/api/admin/backup', requireAdmin, async (req, res) => {
     }
 
     const [stats, comments, posts, postVotes, postLikes, itemSaves] = await Promise.all([
-      readStatsDataAsync(),
+      readStatsDataAsync({ strict: true }),
       readCommentsDataAsync(),
       readPostsDataAsync(),
       readPostVotesDataAsync(),
@@ -3370,7 +3443,7 @@ app.get('/api/admin/backup', requireAdmin, async (req, res) => {
     res.send(JSON.stringify(backupPayload, null, 2));
   } catch (err) {
     console.error('Admin backup error:', err);
-    res.status(500).json({ error: err.message || 'تعذر إنشاء النسخة الاحتياطية' });
+    res.status(503).json({ error: 'تعذر إنشاء نسخة كاملة من البيانات الحالية. مصدر بيانات غير متاح؛ حاول لاحقًا.' });
   }
 });
 
