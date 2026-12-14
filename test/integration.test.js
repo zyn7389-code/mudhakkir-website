@@ -931,3 +931,24 @@ test('suspended Upstash is isolated from browsing and durable analytics', async 
     }
   } finally { delete process.env.MUDHAKKIR_ANALYTICS_STORAGE; suspendRedis = false; }
 });
+
+
+test('a new analytics period starts without Redis and preserves all historical snapshots', { skip: !hybrid }, async () => {
+  const oldRedis = values.get('mudhakkir:preview:analytics');
+  const oldSupabase = JSON.stringify(durableRows.get('preview:analytics'));
+  const before = calls.length;
+  process.env.MUDHAKKIR_ANALYTICS_STORAGE = 'supabase';
+  process.env.MUDHAKKIR_ANALYTICS_PERIOD_START = '2026-12-14';
+  try {
+    const responses = await Promise.all([1, 2, 3].map(i => post('/api/stats/track', { type: 'pageview', visitorId: 'fresh-period-' + i })));
+    assert.ok(responses.every(r => r.status === 200));
+    assert.equal(durableRows.get('preview:analytics:period:2026-12-14').value.pageViews, 3);
+    assert.equal(values.get('mudhakkir:preview:analytics'), oldRedis);
+    assert.equal(JSON.stringify(durableRows.get('preview:analytics')), oldSupabase);
+    assert.equal(calls.length, before, 'the new period must never access suspended Redis');
+    const home = await (await fetch(base + '/api/home')).json();
+    assert.equal(home.stats.periodStartedAt, '2026-12-14');
+    assert.equal(home.stats.totalVisitors, 3);
+    assert.equal(home.stats.totalReadingHours, 0);
+  } finally { delete process.env.MUDHAKKIR_ANALYTICS_STORAGE; delete process.env.MUDHAKKIR_ANALYTICS_PERIOD_START; }
+});

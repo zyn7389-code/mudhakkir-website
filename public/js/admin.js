@@ -605,6 +605,11 @@ async function loadVisitorAnalytics() {
         const elTime = document.getElementById('admin-analytics-time');
         const elAvg = document.getElementById('admin-analytics-avg');
         const elViews = document.getElementById('admin-analytics-pageviews');
+        const periodLabel = document.getElementById('admin-analytics-period');
+        if (periodLabel) {
+            periodLabel.hidden = !data.periodStartedAt;
+            periodLabel.textContent = data.periodStartedAt ? 'فترة إحصائية جديدة منذ ' + new Date(data.periodStartedAt + 'T00:00:00+03:00').toLocaleDateString('ar-SA', { calendar: 'gregory' }) + '. بيانات Upstash السابقة محفوظة منفصلة ولم تُستبدل.' : '';
+        }
 
         if (elVisitors) elVisitors.textContent = toArabicNumerals(data.totalVisitors || 0);
         if (elRegistered) elRegistered.textContent = toArabicNumerals(data.registeredUsers || 0);

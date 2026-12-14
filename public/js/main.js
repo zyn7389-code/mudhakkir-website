@@ -43,7 +43,12 @@ function renderHomeStats(stats) {
     if (elVisitors) elVisitors.textContent = toArabicNumerals(stats.totalVisitors || 0);
     if (elMaterials) elMaterials.textContent = toArabicNumerals(stats.totalItems || 0);
     if (elSpeakers) elSpeakers.textContent = toArabicNumerals(stats.totalSpeakers || 0);
-    if (elHours) elHours.textContent = toArabicNumerals(stats.totalReadingHours || 1);
+    if (elHours) elHours.textContent = toArabicNumerals(stats.totalReadingHours || 0);
+    const periodLabel = document.getElementById('home-analytics-period');
+    if (periodLabel) {
+        periodLabel.hidden = !stats.periodStartedAt;
+        periodLabel.textContent = stats.periodStartedAt ? 'إحصاءات الزيارات والقراءة منذ ' + new Date(stats.periodStartedAt + 'T00:00:00+03:00').toLocaleDateString('ar-SA', { calendar: 'gregory' }) : '';
+    }
 }
 
 // === 1. عرض أحدث الإضافات ===

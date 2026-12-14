@@ -1128,7 +1128,7 @@ async function updateStatsDataAsync(apply, snapshot) {
       const current = await readDurableAnalytics();
       const value = normalizeStats(current.value);
       if (apply(value) === false) return value;
-      if (await commitVersionedSupabaseState('analytics', current, value)) {
+      if (await commitVersionedSupabaseState(analyticsStateId(), current, value)) {
         publicStatsCache = { value, expires: Date.now() + PUBLIC_STATS_CACHE_MS };
         return value;
       }
@@ -2205,10 +2205,20 @@ const STORAGE_MIGRATION_ITEMS = [
 function isHybridStorageEnabled() { return MUDHAKKIR_STORAGE_MODE === 'hybrid'; }
 function hasSupabaseStorageConfig() { return Boolean(SUPABASE_REST_URL && SUPABASE_SERVER_KEY); }
 
+function analyticsPeriodStart() {
+  const date = process.env.MUDHAKKIR_ANALYTICS_PERIOD_START || '';
+  if (!date) return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) !== date) throw new Error('Invalid analytics period');
+  return date;
+}
+function analyticsStateId() {
+  const date = analyticsPeriodStart();
+  return date ? 'analytics:period:' + date : 'analytics';
+}
 async function readDurableAnalytics(attempt = 0) {
   if (attempt >= 4) throw new Error('Analytics migration conflict');
   if (!hasSupabaseStorageConfig()) throw new Error('Supabase analytics is not configured');
-  const query = new URLSearchParams({ key: `eq.${scopedStateId('analytics')}`, select: 'value,updated_at' });
+  const query = new URLSearchParams({ key: `eq.${scopedStateId(analyticsStateId())}`, select: 'value,updated_at' });
   const response = await fetch(`${SUPABASE_REST_URL}/rest/v1/${SUPABASE_STATE_TABLE}?${query}`, {
     headers: getSupabaseRequestHeaders({ Accept: 'application/json' })
   });
@@ -2221,8 +2231,8 @@ async function readDurableAnalytics(attempt = 0) {
   }
   // A missing durable row is seeded only from a successful Redis read.
   // Never replace inaccessible historical data with zeroes or a local fallback.
-  const legacy = statsFromSnapshot(await analyticsCommand(['GET', STATS_REDIS_KEY]));
-  await commitVersionedSupabaseState('analytics', { version: null }, legacy);
+  const legacy = analyticsPeriodStart() ? normalizeStats(null) : statsFromSnapshot(await analyticsCommand(['GET', STATS_REDIS_KEY]));
+  await commitVersionedSupabaseState(analyticsStateId(), { version: null }, legacy);
   return readDurableAnalytics(attempt + 1);
 }
 function getSupabaseRequestHeaders(extra = {}) {
@@ -3419,7 +3429,7 @@ app.get('/api/admin/backup', requireAdmin, async (req, res) => {
       categories: Object.keys(categoriesMap).map((name) => ({ name, count: categoriesMap[name] })),
       speakers: Object.values(speakersMap),
       materials: files,
-      analytics: { ...stats, itemSaves: countItemSaves(itemSaves) },
+      analytics: { ...stats, periodStartedAt: analyticsPeriodStart(), itemSaves: countItemSaves(itemSaves) },
       settings: {
         adminConfig,
         github: {
@@ -3496,11 +3506,12 @@ app.get('/api/home', async (req, res) => {
     const latestItems = sorted.slice(0, 6);
     const featuredSeries = files.filter((f) => f.type === 'سلسلة' || f.featured);
 
-    const totalHours = Math.max(1, Math.round((stats.totalReadingSeconds || 0) / 3600));
+    const totalHours = Number(((stats.totalReadingSeconds || 0) / 3600).toFixed(1));
 
     res.set('Cache-Control', 'public, max-age=60, s-maxage=180, stale-while-revalidate=600');
     res.json({
       stats: {
+        periodStartedAt: analyticsPeriodStart(),
         totalItems: files.length,
         totalCategories: categories.length,
         totalSpeakers: speakersSet.size,
@@ -3745,6 +3756,7 @@ app.get('/api/stats/admin', requireAdmin, async (req, res) => {
       totalReadingSeconds: stats.totalReadingSeconds || 0,
       totalReadingHours: (stats.totalReadingSeconds / 3600).toFixed(1),
       avgMinutesPerVisitor,
+      periodStartedAt: analyticsPeriodStart(),
       pageViews: stats.pageViews || 0,
       totalSaves,
       itemSaves,
