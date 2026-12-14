@@ -2223,6 +2223,24 @@ function withAnalyticsOpeningBalance(stats) {
   if (!balance || ![balance.visitors, balance.pageViews, balance.readingSeconds].every(n => Number.isSafeInteger(n) && n >= 0)) {
     throw new Error('Invalid analytics opening balance');
   }
+  const materialViews = balance.materialViews === undefined ? {} : balance.materialViews;
+  if (!materialViews || typeof materialViews !== 'object' || Array.isArray(materialViews)) {
+    throw new Error('Invalid material view opening balance');
+  }
+  const materialsReadCount = { ...stats.materialsReadCount };
+  for (const [id, views] of Object.entries(materialViews)) {
+    if (!Number.isSafeInteger(views) || views < 0 || !/^[a-zA-Z0-9_-]{1,120}$/.test(id)) {
+      throw new Error('Invalid material view opening balance');
+    }
+    const material = getMaterialById(id);
+    // Keep balances for removed materials in configuration without listing them.
+    if (!material) continue;
+    materialsReadCount[id] = {
+      ...materialsReadCount[id],
+      title: material.title,
+      views: (Number(materialsReadCount[id]?.views) || 0) + views
+    };
+  }
   // Keep new events in the existing durable period. The historical balance is
   // a persistent configuration, added once to each result, never to stored events.
   return {
@@ -2230,6 +2248,7 @@ function withAnalyticsOpeningBalance(stats) {
     totalVisitors: stats.totalVisitors + balance.visitors,
     pageViews: stats.pageViews + balance.pageViews,
     totalReadingSeconds: stats.totalReadingSeconds + balance.readingSeconds,
+    materialsReadCount,
     openingBalance: { ...balance, source: 'owner-provided' }
   };
 }
