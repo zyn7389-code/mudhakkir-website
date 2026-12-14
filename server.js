@@ -5340,8 +5340,22 @@ app.put('/api/files/:id', requireAdmin, uploadMiddleware, async (req, res) => {
       return res.status(404).json({ error: 'المادة غير موجودة' });
     }
 
-    const current = files[index];
+    // Work on a copy: validation or upload failure must not mutate the live cache.
+    const current = { ...files[index] };
     const ghCreds = extractGitHubCreds(req);
+
+    const textFields = ['title', 'speaker', 'category', 'type', 'description', 'originalSourceUrl',
+      'youtubeUrl', 'reviewStatus', 'pdfUrl', 'htmlUrl', 'coverImage', 'coverUrl',
+      'speakerImage', 'speakerImageUrl', 'speakerBio'];
+    if (textFields.some((key) => (req.body || {})[key] !== undefined && typeof req.body[key] !== 'string')) {
+      return res.status(400).json({ error: 'حقول بيانات المادة يجب أن تكون نصوصًا' });
+    }
+    if (title !== undefined && !title.trim()) {
+      return res.status(400).json({ error: 'عنوان المادة مطلوب' });
+    }
+    if (IS_VERCEL && (!ghCreds.token || !ghCreds.owner || !ghCreds.repo)) {
+      return res.status(503).json({ error: 'تعذر حفظ التعديل: ربط GitHub غير مكتمل' });
+    }
 
     if (title !== undefined) current.title = title.trim();
     if (speaker !== undefined) current.speaker = speaker.trim();
@@ -5358,20 +5372,18 @@ app.put('/api/files/:id', requireAdmin, uploadMiddleware, async (req, res) => {
     }
     if (reviewStatus !== undefined) current.reviewStatus = reviewStatus.trim();
     if (featured !== undefined) current.featured = featured === true || featured === 'true';
-    if (pdfUrl !== undefined && (pdfUrl.trim() || !req.files)) {
+    if (pdfUrl !== undefined) {
       current.pdfUrl = pdfUrl.trim();
       current.pdfFile = pdfUrl.trim();
     }
-    if (htmlUrl !== undefined && (htmlUrl.trim() || !req.files)) {
+    if (htmlUrl !== undefined) {
       current.htmlUrl = htmlUrl.trim();
       current.htmlFile = htmlUrl.trim();
     }
     if (coverImage !== undefined || coverUrl !== undefined) {
       const incomingCover = (coverImage !== undefined ? coverImage : coverUrl).trim();
-      if (incomingCover || !req.files) {
-        current.coverImage = incomingCover;
-        if (current.coverUrl !== undefined) current.coverUrl = incomingCover;
-      }
+      current.coverImage = incomingCover;
+      if (current.coverUrl !== undefined) current.coverUrl = incomingCover;
     }
     if (speakerImage !== undefined || speakerImageUrl !== undefined) {
       current.speakerImage = (speakerImage !== undefined ? speakerImage : speakerImageUrl).trim();
@@ -5380,14 +5392,19 @@ app.put('/api/files/:id', requireAdmin, uploadMiddleware, async (req, res) => {
       current.speakerBio = speakerBio.trim();
     }
 
-    // استبدال ملف HTML التفاعلي أو صورة المتحدث إذا رُفع ملف جديد في نافذة التعديل (مع الحفاظ على id وعدّاد القراءات)
+    // استبدال الملفات مع الحفاظ على هوية المادة وعدّاد القراءات.
     if (req.files) {
-      const newHtml = (req.files.htmlFile && req.files.htmlFile[0]) || (req.files.file && req.files.file[0]);
-      if (newHtml) {
-        const uploaded = await processUploadedFile(newHtml, current.title || req.params.id, ghCreds);
-        current.htmlUrl = uploaded.value;
-        current.htmlFile = uploaded.value;
-        current.filename = uploaded.value || current.filename;
+      for (const field of ['htmlFile', 'pdfFile', 'file']) {
+        const replacement = req.files[field] && req.files[field][0];
+        if (!replacement) continue;
+        const uploaded = await processUploadedFile(replacement, current.title || req.params.id, ghCreds);
+        if (uploaded.isPdf) {
+          current.pdfUrl = uploaded.value;
+          current.pdfFile = uploaded.value;
+        } else {
+          current.htmlUrl = uploaded.value;
+          current.htmlFile = uploaded.value;
+        }
       }
       if (req.files.speakerPhotoFile && req.files.speakerPhotoFile[0]) {
         const uploadedSpeakerPath = await processUploadedPublicImage(req.files.speakerPhotoFile[0], 'speakers', current.speaker, ghCreds);
@@ -5401,10 +5418,13 @@ app.put('/api/files/:id', requireAdmin, uploadMiddleware, async (req, res) => {
       }
     }
 
+    if (htmlUrl !== undefined || pdfUrl !== undefined ||
+        (req.files && (req.files.htmlFile || req.files.pdfFile || req.files.file))) {
+      current.filename = current.htmlUrl || current.htmlFile || current.pdfUrl || current.pdfFile || '';
+    }
     current.updatedAt = new Date().toISOString();
 
     files[index] = current;
-    writeFilesData(files);
 
     // مزامنة مع GitHub
     let ghSync = null;
@@ -5426,6 +5446,13 @@ app.put('/api/files/:id', requireAdmin, uploadMiddleware, async (req, res) => {
           error: ghSync.error || 'فشل تحديث ملف data/files.json في مستودع GitHub',
           file: current,
         });
+      }
+    }
+
+    // GitHub sync commits the cache only on success. Local mode saves here instead.
+    if (!ghSync || !ghSync.success) {
+      if (!writeFilesData(files)) {
+        return res.status(500).json({ error: 'تعذر حفظ تعديلات المادة' });
       }
     }
 
