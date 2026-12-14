@@ -3331,15 +3331,48 @@ async function syncFilesJsonToGitHub({ owner, repo, token, branch, content, mess
 // ──────────────────────────────────────────────
 const fileFilter = (req, file, cb) => {
   const ext = path.extname(file.originalname).toLowerCase();
-  const isImageField = file.fieldname === 'speakerPhotoFile' || file.fieldname === 'coverFile';
-  if (isImageField && ['.jpg', '.jpeg', '.png', '.webp', '.gif'].includes(ext)) {
-    cb(null, true);
-  } else if (ext === '.html' || ext === '.htm' || ext === '.pdf') {
-    cb(null, true);
-  } else {
-    cb(new Error('نوع الملف غير مدعوم. يُسمح بملفات HTML و PDF والصور'), false);
-  }
+  const allowed = {
+    speakerPhotoFile: ['.jpg', '.jpeg', '.png', '.webp', '.gif'],
+    coverFile: ['.jpg', '.jpeg', '.png', '.webp', '.gif'],
+    htmlFile: ['.html', '.htm'],
+    pdfFile: ['.pdf'],
+    file: ['.html', '.htm', '.pdf']
+  };
+  if (allowed[file.fieldname]?.includes(ext)) return cb(null, true);
+  return cb(new Error('نوع الملف غير مناسب للحقل المحدد. اختر صورة لحقل الصورة، وHTML للتفاعلي، وPDF للتنزيل.'), false);
 };
+
+function uploadedFilePrefix(file) {
+  if (file.buffer) return file.buffer.subarray(0, 1024);
+  const descriptor = fs.openSync(file.path, 'r');
+  try {
+    const buffer = Buffer.alloc(1024);
+    const length = fs.readSync(descriptor, buffer, 0, buffer.length, 0);
+    return buffer.subarray(0, length);
+  } finally { fs.closeSync(descriptor); }
+}
+
+function validateUploadedBinary(file) {
+  const ext = path.extname(file.originalname || '').toLowerCase();
+  if (['.html', '.htm'].includes(ext)) return;
+  const bytes = uploadedFilePrefix(file);
+  const ascii = (start, end) => bytes.subarray(start, end).toString('ascii');
+  const valid = ext === '.pdf' ? ascii(0, 5) === '%PDF-'
+    : ext === '.png' ? bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))
+    : ['.jpg', '.jpeg'].includes(ext) ? bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff
+    : ext === '.gif' ? ['GIF87a', 'GIF89a'].includes(ascii(0, 6))
+    : ext === '.webp' ? ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WEBP'
+    : false;
+  if (!valid) throw new Error('محتوى الملف لا يطابق نوعه. اختر ملف صورة أو PDF مطابقًا لامتداده.');
+}
+
+function removeRejectedUploadFiles(files) {
+  const root = path.resolve(UPLOADS_DIR) + path.sep;
+  for (const file of files) {
+    if (!file.path || !path.resolve(file.path).startsWith(root)) continue;
+    try { fs.unlinkSync(file.path); } catch {}
+  }
+}
 
 const storage = IS_VERCEL
   ? multer.memoryStorage()
@@ -3381,6 +3414,12 @@ const uploadMiddleware = (req, res, next) => {
     if (err) {
       console.error('Multer upload error:', err);
       return res.status(400).json({ error: err.message || 'فشل معالجة الملف المرفوع' });
+    }
+    const files = Object.values(req.files || {}).flat();
+    try { files.forEach(validateUploadedBinary); }
+    catch (error) {
+      removeRejectedUploadFiles(files);
+      return res.status(400).json({ error: error.message || 'تعذر التحقق من محتوى الملف' });
     }
     return next();
   });
