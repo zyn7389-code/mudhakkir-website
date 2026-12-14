@@ -1076,7 +1076,7 @@ async function readStatsDataAsync({ strict = false } = {}) {
     if (!strict && publicStatsPromise) return publicStatsPromise;
     const read = async () => {
       try {
-        const value = (await readDurableAnalytics()).value;
+        const value = withAnalyticsOpeningBalance((await readDurableAnalytics()).value);
         publicStatsCache = { value, expires: Date.now() + PUBLIC_STATS_CACHE_MS };
         return value;
       } catch (err) {
@@ -1127,10 +1127,11 @@ async function updateStatsDataAsync(apply, snapshot) {
     for (let attempt = 0; attempt < 8; attempt++) {
       const current = await readDurableAnalytics();
       const value = normalizeStats(current.value);
-      if (apply(value) === false) return value;
+      if (apply(value) === false) return withAnalyticsOpeningBalance(value);
       if (await commitVersionedSupabaseState(analyticsStateId(), current, value)) {
-        publicStatsCache = { value, expires: Date.now() + PUBLIC_STATS_CACHE_MS };
-        return value;
+        const displayed = withAnalyticsOpeningBalance(value);
+        publicStatsCache = { value: displayed, expires: Date.now() + PUBLIC_STATS_CACHE_MS };
+        return displayed;
       }
     }
     throw new Error('Too many concurrent analytics updates');
@@ -2214,6 +2215,23 @@ function analyticsPeriodStart() {
 function analyticsStateId() {
   const date = analyticsPeriodStart();
   return date ? 'analytics:period:' + date : 'analytics';
+}
+function withAnalyticsOpeningBalance(stats) {
+  const configured = process.env.MUDHAKKIR_ANALYTICS_OPENING_BALANCE;
+  if (!configured) return stats;
+  const balance = JSON.parse(configured);
+  if (!balance || ![balance.visitors, balance.pageViews, balance.readingSeconds].every(n => Number.isSafeInteger(n) && n >= 0)) {
+    throw new Error('Invalid analytics opening balance');
+  }
+  // Keep new events in the existing durable period. The historical balance is
+  // a persistent configuration, added once to each result, never to stored events.
+  return {
+    ...stats,
+    totalVisitors: stats.totalVisitors + balance.visitors,
+    pageViews: stats.pageViews + balance.pageViews,
+    totalReadingSeconds: stats.totalReadingSeconds + balance.readingSeconds,
+    openingBalance: { ...balance, source: 'owner-provided' }
+  };
 }
 async function readDurableAnalytics(attempt = 0) {
   if (attempt >= 4) throw new Error('Analytics migration conflict');
@@ -3512,6 +3530,7 @@ app.get('/api/home', async (req, res) => {
     res.json({
       stats: {
         periodStartedAt: analyticsPeriodStart(),
+        openingBalance: stats.openingBalance || null,
         totalItems: files.length,
         totalCategories: categories.length,
         totalSpeakers: speakersSet.size,
@@ -3757,6 +3776,7 @@ app.get('/api/stats/admin', requireAdmin, async (req, res) => {
       totalReadingHours: (stats.totalReadingSeconds / 3600).toFixed(1),
       avgMinutesPerVisitor,
       periodStartedAt: analyticsPeriodStart(),
+      openingBalance: stats.openingBalance || null,
       pageViews: stats.pageViews || 0,
       totalSaves,
       itemSaves,

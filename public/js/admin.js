@@ -608,7 +608,7 @@ async function loadVisitorAnalytics() {
         const periodLabel = document.getElementById('admin-analytics-period');
         if (periodLabel) {
             periodLabel.hidden = !data.periodStartedAt;
-            periodLabel.textContent = data.periodStartedAt ? 'فترة إحصائية جديدة منذ ' + new Date(data.periodStartedAt + 'T00:00:00+03:00').toLocaleDateString('ar-SA', { calendar: 'gregory' }) + '. بيانات Upstash السابقة محفوظة منفصلة ولم تُستبدل.' : '';
+            periodLabel.textContent = data.periodStartedAt ? (data.openingBalance ? 'تشمل الرصيد الافتتاحي الذي حدده مدير الموقع، مع الإحصاءات المسجلة منذ ' : 'فترة إحصائية جديدة منذ ') + new Date(data.periodStartedAt + 'T00:00:00+03:00').toLocaleDateString('ar-SA', { calendar: 'gregory' }) + '. بيانات Upstash السابقة محفوظة منفصلة.' : '';
         }
 
         if (elVisitors) elVisitors.textContent = toArabicNumerals(data.totalVisitors || 0);

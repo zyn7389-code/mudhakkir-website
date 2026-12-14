@@ -47,7 +47,7 @@ function renderHomeStats(stats) {
     const periodLabel = document.getElementById('home-analytics-period');
     if (periodLabel) {
         periodLabel.hidden = !stats.periodStartedAt;
-        periodLabel.textContent = stats.periodStartedAt ? 'إحصاءات الزيارات والقراءة منذ ' + new Date(stats.periodStartedAt + 'T00:00:00+03:00').toLocaleDateString('ar-SA', { calendar: 'gregory' }) : '';
+        periodLabel.textContent = stats.periodStartedAt ? (stats.openingBalance ? 'تشمل الرصيد السابق، وتُحدَّث منذ ' : 'إحصاءات الزيارات والقراءة منذ ') + new Date(stats.periodStartedAt + 'T00:00:00+03:00').toLocaleDateString('ar-SA', { calendar: 'gregory' }) : '';
     }
 }
 
