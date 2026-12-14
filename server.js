@@ -2725,6 +2725,52 @@ function accountLibraryId(email) {
   return 'library:' + crypto.createHmac('sha256', SESSION_SECRET).update('account-library:' + email).digest('hex');
 }
 
+async function exportPrivateAccountState() {
+  const records = [];
+  function include(key, stored, updatedAt = null) {
+    const prefix = DATA_SCOPE === 'production' ? '' : DATA_SCOPE + ':';
+    if (!key.startsWith(prefix)) throw new Error('Unexpected backup data scope');
+    const id = key.slice(prefix.length);
+    if (!/^library:[a-f0-9]{64}(?::annotations:[a-f0-9]{64})?$/.test(id)) throw new Error('Invalid account backup key');
+    const validate = id.includes(':annotations:') ? validDocumentAnnotations : validAccountLibrary;
+    const opened = openPrivateAccountState(id, stored, validate);
+    records.push({ key, value: opened.needsEncryption ? sealAccountLibrary(id, opened.value) : stored, updated_at: updatedAt });
+  }
+  if (isHybridStorageEnabled()) {
+    let cursor = '';
+    for (;;) {
+      const query = new URLSearchParams({ key: 'like.' + scopedStateId('library:') + '*', select: 'key,value,updated_at', order: 'key.asc', limit: '200' });
+      if (cursor) query.set('and', '(key.gt.' + cursor + ')');
+      const response = await fetch(`${SUPABASE_REST_URL}/rest/v1/${SUPABASE_STATE_TABLE}?${query}`, { headers: getSupabaseRequestHeaders({ Accept: 'application/json' }) });
+      if (!response.ok) throw new Error('Account synchronization backup unavailable');
+      const rows = await response.json();
+      if (!Array.isArray(rows)) throw new Error('Invalid account backup response');
+      for (const row of rows) {
+        if (typeof row.key !== 'string' || row.key <= cursor || !Number.isFinite(Date.parse(row.updated_at))) throw new Error('Invalid account backup cursor');
+        include(row.key, row.value, row.updated_at);
+        cursor = row.key;
+      }
+      if (!rows.length) break;
+    }
+  } else if (hasRedisConfig()) {
+    let cursor = '0';
+    const seen = new Set();
+    do {
+      const scan = await analyticsCommand(['SCAN', cursor, 'MATCH', REDIS_KEY_PREFIX + ':library:*', 'COUNT', 200]);
+      if (!Array.isArray(scan) || !Array.isArray(scan[1])) throw new Error('Invalid account backup scan');
+      cursor = String(scan[0]);
+      for (const redisKey of scan[1]) {
+        if (seen.has(redisKey)) continue;
+        seen.add(redisKey);
+        const raw = await analyticsCommand(['GET', redisKey]);
+        if (raw === null) continue;
+        include(scopedStateId(redisKey.slice(REDIS_KEY_PREFIX.length + 1)), JSON.parse(raw));
+      }
+    } while (cursor !== '0');
+  } else if (IS_VERCEL) throw new Error('Account synchronization storage unavailable');
+  return { encryptionVersion: 1, dataScope: DATA_SCOPE, requiresOriginalSessionSecret: true, records };
+}
+
 async function readPrivateAccountState(stateId, empty, open) {
   if (isHybridStorageEnabled()) {
     if (!hasSupabaseStorageConfig()) throw new Error('Account library storage unavailable');
@@ -3407,13 +3453,14 @@ app.get('/api/admin/backup', requireAdmin, async (req, res) => {
       }
     }
 
-    const [stats, comments, posts, postVotes, postLikes, itemSaves] = await Promise.all([
+    const [stats, comments, posts, postVotes, postLikes, itemSaves, privateAccountState] = await Promise.all([
       readStatsDataAsync({ strict: true }),
       readCommentsDataAsync(),
       readPostsDataAsync(),
       readPostVotesDataAsync(),
       readPostLikesDataAsync(),
       readItemSavesDataAsync(),
+      exportPrivateAccountState(),
     ]);
     const adminConfig = readAdminConfig();
     const ghCfg = readGitHubConfig();
@@ -3440,7 +3487,7 @@ app.get('/api/admin/backup', requireAdmin, async (req, res) => {
     const today = new Date().toISOString().slice(0, 10);
     const backupPayload = {
       app: 'mudhakkir',
-      schemaVersion: 2,
+      schemaVersion: 3,
       storageMode: MUDHAKKIR_STORAGE_MODE,
       exportedAt: new Date().toISOString(),
       totalMaterials: files.length,
@@ -3463,6 +3510,7 @@ app.get('/api/admin/backup', requireAdmin, async (req, res) => {
       postVotes,
       postLikes,
       itemSaves,
+      privateAccountState,
     };
 
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
