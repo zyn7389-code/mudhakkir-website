@@ -629,11 +629,14 @@
                 <div class="form-grid-2">
                     <div class="form-group">
                         <label>رابط ملف PDF (Google Drive أو رابط مباشر)</label>
-                        <input type="url" id="edit-pdf-url" class="form-input" placeholder="https://drive.google.com/file/d/.../view">
+                        <input type="text" inputmode="url" id="edit-pdf-url" class="form-input" placeholder="https://drive.google.com/file/d/.../view">
+                        <label for="edit-pdf-file">أو استبدال ملف PDF من جهازك</label>
+                        <input type="file" id="edit-pdf-file" class="form-input" accept=".pdf" style="margin-top: 6px; padding: 6px; font-size: 0.84rem;">
+                        <small class="form-hint">اختيار ملف جديد يستبدل ملف التنزيل عند حفظ التعديلات، ويبقى الملف التفاعلي كما هو.</small>
                     </div>
                     <div class="form-group">
                         <label>تبديل الملف التفاعلي HTML (برابط Drive/مباشر أو برفع ملف جديد)</label>
-                        <input type="url" id="edit-html-url" class="form-input" placeholder="https://drive.google.com/file/d/... أو رابط مباشر">
+                        <input type="text" inputmode="url" id="edit-html-url" class="form-input" placeholder="https://drive.google.com/file/d/... أو رابط مباشر">
                         <input type="file" id="edit-html-file" class="form-input" accept=".html,.htm" style="margin-top: 6px; padding: 6px; font-size: 0.84rem;">
                         <small class="form-hint">💡 للملفات الصغيرة: اختر ملف HTML من جهازك ليُرفع إلى GitHub ويحل محل القديم؛ أو عدّل رابط Google Drive أعلاه مباشرة.</small>
                     </div>
@@ -651,7 +654,7 @@
                         <label>رابط صورة الغلاف (Google Drive أو مباشر)</label>
                         <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
                             <img id="edit-cover-preview" alt="معاينة الغلاف" class="hidden" style="width: 36px; height: 50px; object-fit: contain; border-radius: 4px; border: 1px solid var(--gold); background: #fff; flex-shrink: 0;">
-                            <input type="url" id="edit-cover-url" class="form-input" placeholder="https://drive.google.com/file/d/... أو رابط صورة" style="flex: 1; min-width: 160px;">
+                            <input type="text" inputmode="url" id="edit-cover-url" class="form-input" placeholder="https://drive.google.com/file/d/... أو رابط صورة" style="flex: 1; min-width: 160px;">
                             <input type="file" id="edit-cover-pdf-extract" accept=".pdf" class="hidden">
                             <button type="button" id="btn-edit-extract-cover" class="btn btn-outline btn-sm" title="اختر ملف PDF من جهازك لاستخراج صفحته الأولى كغلاف A4 فقط" style="white-space: nowrap;">📄 استخراج الصفحة الأولى كغلاف A4</button>
                         </div>
@@ -661,7 +664,7 @@
                         <label>رابط صورة المقدّم (Google Drive أو مباشر)</label>
                         <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
                             <img id="edit-speaker-photo-preview" src="assets/default-speaker.svg" alt="معاينة صورة المقدّم" referrerpolicy="no-referrer" class="hidden" style="width: 36px; height: 36px; border-radius: 50%; object-fit: cover; border: 1.5px solid var(--gold); flex-shrink: 0;">
-                            <input type="url" id="edit-speaker-image-url" class="form-input" placeholder="https://drive.google.com/file/d/... أو رابط صورة المقدّم" style="flex: 1; min-width: 180px;">
+                            <input type="text" inputmode="url" id="edit-speaker-image-url" class="form-input" placeholder="https://drive.google.com/file/d/... أو رابط صورة المقدّم" style="flex: 1; min-width: 180px;">
                             <button type="button" id="btn-edit-fetch-speaker-photo" class="btn btn-outline btn-sm" title="جلب صورة المقدّم أو الانتقال لصورة أخرى" style="white-space: nowrap;">🔍 جلب الصورة / صورة أخرى</button>
                             <input type="file" id="edit-speaker-photo-file" accept="image/*" class="hidden">
                             <button type="button" id="btn-edit-upload-speaker-photo" class="btn btn-outline btn-sm" title="رفع صورة المتحدث من جهازك إلى المستودع" style="white-space: nowrap;">📤 رفع صورة من الجهاز</button>
@@ -702,6 +705,6 @@
 
     <script src="js/common.js?v=20261214-reading-position"></script>
     <script src="js/promo-card-designer.js"></script>
-    <script src="js/admin.js?v=20261214-backup-coverage"></script>
+    <script src="js/admin.js?v=20261214-material-edit"></script>
 </body>
 </html>

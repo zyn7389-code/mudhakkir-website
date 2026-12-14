@@ -64,6 +64,7 @@ const editSource = document.getElementById('edit-source');
 const editYoutubeUrl = document.getElementById('edit-youtube-url');
 const editDesc = document.getElementById('edit-desc');
 const editPdfUrl = document.getElementById('edit-pdf-url');
+const editPdfFile = document.getElementById('edit-pdf-file');
 const editHtmlUrl = document.getElementById('edit-html-url');
 const editHtmlFile = document.getElementById('edit-html-file');
 const editCoverUrl = document.getElementById('edit-cover-url');
@@ -928,6 +929,7 @@ function setupEditModal() {
             const ghHeaders = getGitHubHeaders();
 
             const newHtmlFile = editHtmlFile && editHtmlFile.files ? editHtmlFile.files[0] : null;
+            const newPdfFile = editPdfFile && editPdfFile.files ? editPdfFile.files[0] : null;
             const editSpeakerPhotoInput = document.getElementById('edit-speaker-photo-file');
             const newSpeakerPhotoFile = editSpeakerPhotoInput && editSpeakerPhotoInput.files ? editSpeakerPhotoInput.files[0] : null;
             const payload = {
@@ -948,10 +950,11 @@ function setupEditModal() {
 
             try {
                 let fetchOptions;
-                if (newHtmlFile || newSpeakerPhotoFile || extractedEditCoverFile) {
+                if (newHtmlFile || newPdfFile || newSpeakerPhotoFile || extractedEditCoverFile) {
                     const formData = new FormData();
                     Object.entries(payload).forEach(([k, v]) => formData.append(k, v));
                     if (newHtmlFile) formData.append('htmlFile', newHtmlFile);
+                    if (newPdfFile) formData.append('pdfFile', newPdfFile);
                     if (newSpeakerPhotoFile) formData.append('speakerPhotoFile', newSpeakerPhotoFile);
                     if (extractedEditCoverFile) formData.append('coverFile', extractedEditCoverFile);
                     fetchOptions = {
@@ -1007,6 +1010,7 @@ window.openEditModal = function(id) {
     if (editPdfUrl) editPdfUrl.value = item.pdfUrl || item.pdfFile || '';
     if (editHtmlUrl) editHtmlUrl.value = item.htmlUrl || item.htmlFile || '';
     if (editHtmlFile) editHtmlFile.value = '';
+    if (editPdfFile) editPdfFile.value = '';
     const editSpeakerPhotoFileEl = document.getElementById('edit-speaker-photo-file');
     if (editSpeakerPhotoFileEl) editSpeakerPhotoFileEl.value = '';
     extractedEditCoverFile = null;
