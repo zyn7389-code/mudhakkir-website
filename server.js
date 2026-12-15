@@ -1375,6 +1375,71 @@ async function writeCommentsDataAsync(data) {
   }
 }
 
+// Comments are stored as one document. Compare versions before writing so two
+// simultaneous submissions or deletions cannot overwrite each other.
+async function readCommentsSnapshot() {
+  if (isHybridStorageEnabled()) {
+    if (!hasSupabaseStorageConfig()) throw new Error('Supabase comments storage unavailable');
+    const query = new URLSearchParams({ key: `eq.${scopedStateId('comments')}`, select: 'value,updated_at' });
+    const response = await fetch(`${SUPABASE_REST_URL}/rest/v1/${SUPABASE_STATE_TABLE}?${query}`, {
+      headers: getSupabaseRequestHeaders({ Accept: 'application/json' })
+    });
+    if (!response.ok) throw new Error(`Supabase comments read failed: ${response.status}`);
+    const rows = await response.json();
+    if (!Array.isArray(rows) || rows.length > 1) throw new Error('Invalid comments snapshot');
+    if (rows.length) {
+      if (!Number.isFinite(Date.parse(rows[0].updated_at))) throw new Error('Invalid comments version');
+      return { value: validateCommentsSnapshot(rows[0].value), version: rows[0].updated_at };
+    }
+    const legacy = await readUpstashJsonValue(COMMENTS_REDIS_KEY);
+    return { value: legacy.found ? validateCommentsSnapshot(legacy.value) : {}, version: null };
+  }
+  if (hasRedisConfig()) {
+    const raw = await analyticsCommand(['GET', COMMENTS_REDIS_KEY]);
+    return { value: raw === null ? {} : validateCommentsSnapshot(JSON.parse(raw)), raw };
+  }
+  if (IS_VERCEL) throw new Error('Persistent comments storage unavailable');
+  return { value: validateCommentsSnapshot(readCommentsData()), local: true };
+}
+
+function validateCommentsSnapshot(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.values(value).some(list => !Array.isArray(list))) {
+    throw new Error('Invalid comments data');
+  }
+  return value;
+}
+
+async function mutateComments(apply) {
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const snapshot = await readCommentsSnapshot();
+    const value = validateCommentsSnapshot(snapshot.value);
+    if (apply(value) === false) return false;
+    if (snapshot.local) {
+      if (!writeCommentsData(value)) throw new Error('Local comments write failed');
+      return true;
+    }
+    if (isHybridStorageEnabled()) {
+      const version = await commitVersionedSupabaseState('comments', snapshot, value);
+      if (version) {
+        if (hasRedisConfig()) {
+          try {
+            await analyticsCommand(['EVAL', REFRESH_SAVES_COPY, 3, `${REDIS_KEY_PREFIX}:comments-copy-version`,
+              COMMENTS_REDIS_KEY, HYBRID_CACHE_PREFIX + 'comments', String(Date.parse(version)),
+              JSON.stringify(value), JSON.stringify(value), String(HYBRID_CACHE_TTL_SECONDS)]);
+          } catch (err) { console.warn('Comments copy refresh failed:', err.message); }
+        }
+        return true;
+      }
+    } else {
+      const version = snapshot.raw === null ? 'missing' : crypto.createHash('sha1').update(snapshot.raw).digest('hex');
+      const result = await analyticsCommand(['EVAL', COMMIT_STATS, 1, COMMENTS_REDIS_KEY, version, JSON.stringify(value)]);
+      if (Array.isArray(result) && result[0] === 1) return true;
+      if (!Array.isArray(result) || result[0] !== 0) throw new Error('Invalid comments commit result');
+    }
+  }
+  throw new Error('Too many concurrent comments updates');
+}
+
 /** قراءة المنشورات من Upstash Redis (مع نسخة احتياطية في الذاكرة) */
 async function readPostsDataAsync() {
   if (!hasRedisConfig()) {
@@ -4813,12 +4878,10 @@ app.post('/api/comments/:itemId', checkCommentRateLimit, async (req, res) => {
       createdAt: new Date().toISOString()
     };
 
-    const commentsData = await readCommentsDataAsync();
-    if (!Array.isArray(commentsData[itemId])) {
-      commentsData[itemId] = [];
-    }
-    commentsData[itemId].unshift(newComment);
-    const saved = await writeCommentsDataAsync(commentsData);
+    const saved = await mutateComments(commentsData => {
+      if (!Array.isArray(commentsData[itemId])) commentsData[itemId] = [];
+      commentsData[itemId].unshift(newComment);
+    });
     if (!saved) {
       return res.status(500).json({ error: 'تعذر حفظ التعليق في قاعدة البيانات' });
     }
@@ -4850,21 +4913,14 @@ app.delete('/api/comments/:itemId/:commentId', requireAdmin, async (req, res) =>
   try {
     const itemId = String(req.params.itemId || '').trim();
     const commentId = String(req.params.commentId || '').trim();
-    const commentsData = await readCommentsDataAsync();
-    if (!Array.isArray(commentsData[itemId])) {
-      return res.status(404).json({ error: 'المادة غير موجودة' });
-    }
-
-    const initialLength = commentsData[itemId].length;
-    commentsData[itemId] = commentsData[itemId].filter(c => c.id !== commentId);
-
-    if (commentsData[itemId].length === initialLength) {
-      return res.status(404).json({ error: 'التعليق غير موجود' });
-    }
-
-    const saved = await writeCommentsDataAsync(commentsData);
+    const saved = await mutateComments(commentsData => {
+      if (!Array.isArray(commentsData[itemId])) return false;
+      const filtered = commentsData[itemId].filter(c => c.id !== commentId);
+      if (filtered.length === commentsData[itemId].length) return false;
+      commentsData[itemId] = filtered;
+    });
     if (!saved) {
-      return res.status(500).json({ error: 'تعذر حفظ التعديل بعد حذف التعليق' });
+      return res.status(404).json({ error: 'التعليق غير موجود' });
     }
     res.json({ success: true, message: 'تم حذف التعليق بنجاح' });
   } catch (err) {
