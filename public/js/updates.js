@@ -88,7 +88,7 @@ async function fetchUpdatesPosts() {
     if (!grid) return;
 
     try {
-        const res = await fetch('/api/posts', { cache: 'no-store' });
+        const res = await fetch('/api/posts');
         if (!res.ok) throw new Error('تعذر جلب المستجدات');
         const data = await res.json();
         allUpdatesPosts = Array.isArray(data) ? data : [];

@@ -5859,9 +5859,9 @@ app.get('/api/posts', async (req, res) => {
   try {
     const posts = await readPostsDataAsync();
     const sorted = sortPostsList(posts.filter(post => post.published !== false)).map(sanitizePublicPost).filter(Boolean);
-    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
-    res.setHeader('Pragma', 'no-cache');
-    res.setHeader('Expires', '0');
+    // Public content can be shared briefly at the edge. Admin reads use a
+    // separate authenticated route, and browsers revalidate on each visit.
+    res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=15');
     res.json(sorted);
   } catch (err) {
     console.error('GET /api/posts error:', err);
