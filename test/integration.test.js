@@ -936,10 +936,17 @@ test('all local interactive files receive the reader annotation bridge without c
   const vm = require('node:vm');
   const files = catalog.filter(item => typeof item.htmlFile === 'string' && !item.htmlFile.startsWith('http') && item.htmlFile.endsWith('.html'));
   assert.ok(files.length >= 5);
+  let optimizedFontDocuments = 0;
   for (const item of files) {
     const res = await fetch(base + '/uploads/' + item.htmlFile + '?annotationSync=20261214-3');
     assert.equal(res.status, 200);
     const html = await res.text();
+    const original = fs.readFileSync(path.join(__dirname, '../uploads', item.htmlFile), 'utf8');
+    if (original.includes('data:font/otf;base64') && html.includes("format('woff2')")) {
+      assert.ok(html.includes('/fonts/thmanyahseriftext-Regular.woff2'));
+      assert.ok(html.length < original.length - 300000, item.title);
+      optimizedFontDocuments++;
+    }
     assert.ok(html.includes('/js/annotation-sync.js?v=20261214-3'), item.title);
     assert.ok(html.includes('window.MudhakkirAnnotations.connect(' + JSON.stringify('upload:' + item.htmlFile)));
     assert.ok(html.includes('mdAnnotations.capture(st.hl,st.bk,st.nt)'));
@@ -948,6 +955,11 @@ test('all local interactive files receive the reader annotation bridge without c
     assert.ok(embedded);
     assert.doesNotThrow(() => new vm.Script(embedded), item.title);
   }
+  assert.ok(optimizedFontDocuments > 0, 'at least one interactive document reuses compressed shared fonts');
+  const fontResponse = await fetch(base + '/fonts/thmanyahseriftext-Regular.woff2');
+  assert.equal(fontResponse.status, 200);
+  assert.match(fontResponse.headers.get('content-type') || '', /font\/woff2/);
+  assert.equal((await fontResponse.arrayBuffer()).byteLength, fs.statSync(path.join(__dirname, '../public/fonts/thmanyahseriftext-Regular.woff2')).size);
 });
 
 test('document highlights sync for the same account and document, with encryption and revision-protected removal', async () => {

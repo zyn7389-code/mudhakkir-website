@@ -598,9 +598,8 @@ app.use(express.static(PUBLIC_DIR, {
   }
 }));
 // Interactive materials sometimes embed the same three OTF font files as
-// base64 data URIs in every HTML document. Reuse the already-served shared
-// font assets instead, keeping the material appearance while avoiding
-// retransmitting ~735 KB of font binaries with each document response.
+// base64 data URIs in every HTML document. Reuse compressed shared fonts
+// while keeping OTF as a fallback for browsers without WOFF2 support.
 const SHARED_FONT_BY_SHA256 = new Map();
 [
   'thmanyahseriftext-Regular.otf',
@@ -649,10 +648,12 @@ app.use('/uploads', (req, res, next) => {
 
   fs.readFile(resolvedPath, 'utf8', (err, html) => {
     if (err) return next(err.code === 'ENOENT' ? undefined : err);
-    const optimizedHtml = html.replace(/url\((['"]?)data:font\/[^,;]+;base64,([A-Za-z0-9+/=]+)\1\)/gi, (match, quote, encodedFont) => {
+    const optimizedHtml = html.replace(/url\((['"]?)data:font\/[^,;]+;base64,([A-Za-z0-9+/=]+)\1\)(?:\s*format\([^)]*\))?/gi, (match, quote, encodedFont) => {
       const digest = crypto.createHash('sha256').update(Buffer.from(encodedFont, 'base64')).digest('hex');
       const sharedFont = SHARED_FONT_BY_SHA256.get(digest);
-      return sharedFont ? `url('/fonts/${sharedFont}')` : match;
+      return sharedFont
+        ? `url('/fonts/${sharedFont.replace(/\.otf$/, '.woff2')}') format('woff2'), url('/fonts/${sharedFont}') format('opentype')`
+        : match;
     });
 
     res.type('html');
