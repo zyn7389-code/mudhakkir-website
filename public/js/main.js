@@ -23,6 +23,7 @@ async function fetchHomeData() {
         renderLatestItems(data.latestItems || []);
         renderCategories(data.categories || []);
         renderFeaturedSeries(data.featuredSeries || []);
+        startHomeCounterUpdates();
     } catch (error) {
         console.error('خطأ في تحميل بيانات الرئيسية:', error);
         renderHomeStats({});
@@ -34,16 +35,83 @@ async function fetchHomeData() {
 }
 
 // === عرض إحصائيات الصفحة الرئيسية وعداد الزوار ===
+function renderCounter(element, value) {
+    if (!element) return;
+    const numeric = Number(value);
+    const number = Number.isFinite(numeric) ? Math.max(0, Math.floor(numeric)) : 0;
+    const digits = toArabicNumerals(number).split('');
+    element.setAttribute('role', 'img');
+    element.setAttribute('aria-label', toArabicNumerals(number));
+    element.dir = 'ltr';
+    const previous = element.dataset.counterReady ? Array.from(element.children) : [];
+    const slots = digits.map((digit, index) => {
+        const oldIndex = index - (digits.length - previous.length);
+        const slot = previous[oldIndex] || document.createElement('span');
+        slot.className = 'counter-digit';
+        slot.setAttribute('aria-hidden', 'true');
+        if (slot.dataset.digit === digit) return slot;
+        const oldDigit = slot.dataset.digit;
+        slot.dataset.digit = digit;
+        const current = document.createElement('span');
+        current.className = 'counter-digit-current';
+        current.textContent = digit;
+        slot.replaceChildren(current);
+        if (oldDigit && !(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) {
+            const outgoing = document.createElement('span');
+            outgoing.className = 'counter-digit-outgoing';
+            outgoing.textContent = oldDigit;
+            slot.prepend(outgoing);
+            slot.classList.add('is-flipping');
+            clearTimeout(slot.flipTimer);
+            slot.flipTimer = setTimeout(() => {
+                outgoing.remove();
+                slot.classList.remove('is-flipping');
+            }, 500);
+        }
+        return slot;
+    });
+    element.replaceChildren(...slots);
+    element.dataset.counterReady = '1';
+}
+
+// Refresh only while the counters are visible.
+let homeCountersStarted = false;
+function startHomeCounterUpdates() {
+    if (homeCountersStarted) return;
+    homeCountersStarted = true;
+    const banner = document.querySelector('.hero-stats-banner');
+    let visible = !('IntersectionObserver' in window);
+    let lastRefresh = Date.now();
+    const interval = 5 * 60 * 1000;
+    async function refresh() {
+        if (document.hidden || !visible || Date.now() - lastRefresh < interval) return;
+        lastRefresh = Date.now();
+        try {
+            const response = await fetch('/api/home/stats');
+            if (response.ok) renderHomeStats(await response.json());
+        } catch {}
+    }
+    if (banner && 'IntersectionObserver' in window) {
+        const observer = new IntersectionObserver(entries => {
+            visible = entries[0].isIntersecting;
+            if (visible) refresh();
+        });
+        observer.observe(banner);
+    }
+    setInterval(refresh, interval);
+    document.addEventListener('visibilitychange', refresh);
+}
+
 function renderHomeStats(stats) {
     const elVisitors = document.getElementById('home-total-visitors');
     const elMaterials = document.getElementById('home-total-materials');
     const elSpeakers = document.getElementById('home-total-speakers');
     const elHours = document.getElementById('home-reading-hours');
 
-    if (elVisitors) elVisitors.textContent = toArabicNumerals(stats.totalVisitors || 0);
-    if (elMaterials) elMaterials.textContent = toArabicNumerals(stats.totalItems || 0);
-    if (elSpeakers) elSpeakers.textContent = toArabicNumerals(stats.totalSpeakers || 0);
-    if (elHours) elHours.textContent = toArabicNumerals(stats.totalReadingHours || 0);
+    renderCounter(elVisitors, stats.totalVisitors);
+    renderCounter(elMaterials, stats.totalItems);
+    renderCounter(elSpeakers, stats.totalSpeakers);
+    renderCounter(elHours, Math.floor((Number(stats.totalReadingSeconds) || 0) / 3600));
 }
 
 // === 1. عرض أحدث الإضافات ===
