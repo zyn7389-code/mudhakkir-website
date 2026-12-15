@@ -62,6 +62,7 @@ const ADMIN_CONFIG_FILE = path.join(__dirname, 'data', 'admin_config.json');
 const GITHUB_CONFIG_FILE = path.join(__dirname, 'data', 'github_config.json');
 const UPLOADS_DIR = path.join(__dirname, 'uploads');
 const { buildMediaInventory } = require('./backup-media');
+const { compactHomeItem } = require('./home-data');
 const PUBLIC_DIR = path.join(__dirname, 'public');
 
 // إنشاء المجلدات والملفات المحلية عند التشغيل خارج بيئة Vercel للقراءة فقط
@@ -3801,6 +3802,7 @@ app.get('/api/home', async (req, res) => {
     const sorted = [...files].sort((a, b) => new Date(b.uploadDate) - new Date(a.uploadDate));
     const latestItems = sorted.slice(0, 6);
     const featuredSeries = files.filter((f) => f.type === 'سلسلة' || f.featured);
+    const compact = req.query.compact === '1';
 
     const totalHours = Number(((stats.totalReadingSeconds || 0) / 3600).toFixed(1));
 
@@ -3820,8 +3822,8 @@ app.get('/api/home', async (req, res) => {
         pageViews: stats.pageViews || 0,
       },
       categories,
-      latestItems,
-      featuredSeries,
+      latestItems: compact ? latestItems.map(item => compactHomeItem(item)) : latestItems,
+      featuredSeries: compact ? featuredSeries.map(item => compactHomeItem(item, true)) : featuredSeries,
     });
   } catch (err) {
     console.error('Home API error:', err);
