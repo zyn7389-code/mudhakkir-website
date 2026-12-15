@@ -154,14 +154,15 @@ function buildUpdateCardHtml(post) {
     const typeMeta = {
         working: { label: `${getUiSvgIcon('wrench')} قيد العمل`, cls: 'post-badge-working' },
         teaser: { label: `${getUiSvgIcon('sparkle')} قريبًا`, cls: 'post-badge-teaser' },
+        completed: { label: `${getUiSvgIcon('check')} اكتملت`, cls: 'post-badge-completed' },
         poll: { label: `${getUiSvgIcon('chart')} استفتاء`, cls: 'post-badge-poll' }
     };
     const meta = typeMeta[post.type] || typeMeta.working;
     const pinBadge = post.pinned ? `<span class="post-badge post-badge-pinned">${getUiSvgIcon('pin')} مثبّت</span>` : '';
-    const dateText = formatArabicDate(post.createdAt);
+    const dateText = `${post.type === 'completed' ? 'اكتملت في ' : ''}${formatArabicDate(post.completedAt || post.createdAt)}`;
 
     let mediaHtml = '';
-    if ((post.type === 'teaser' || post.type === 'working') && post.imageUrl && isSafePostImageDisplayUrl(post.imageUrl)) {
+    if ((post.type === 'teaser' || post.type === 'working' || post.type === 'completed') && post.imageUrl && isSafePostImageDisplayUrl(post.imageUrl)) {
         mediaHtml = `
             <div class="post-card-media">
                 <img src="${escapeHtml(post.imageUrl)}" alt="${escapeHtml(post.title)}" loading="lazy" referrerpolicy="no-referrer">
@@ -351,6 +352,7 @@ function buildFormattedPostShareText(post, shareUrl) {
     const typeLabels = {
         working: '🛠️ قيد العمل',
         teaser: '✨ قريبًا',
+        completed: '✅ اكتملت',
         poll: '📊 استفتاء'
     };
     const badge = typeLabels[post.type] || '📢 مستجد';
