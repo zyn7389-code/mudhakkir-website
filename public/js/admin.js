@@ -1581,6 +1581,48 @@ function setupPostsManager() {
         btnRefreshPosts.addEventListener('click', loadAdminPosts);
     }
 
+    document.getElementById('btn-preview-post')?.addEventListener('click', () => {
+        const preview = document.getElementById('post-preview');
+        if (!preview) return;
+        preview.replaceChildren();
+        const title = document.createElement('h3');
+        title.className = 'post-card-title';
+        title.textContent = document.getElementById('post-title')?.value.trim() || 'عنوان المستجد';
+        const body = document.createElement('p');
+        body.className = 'post-card-body';
+        body.textContent = document.getElementById('post-body')?.value.trim() || '';
+        const label = document.createElement('span');
+        label.className = 'post-badge';
+        label.textContent = ({ working: 'قيد العمل', teaser: 'قريبًا', poll: 'استفتاء' })[postTypeSelect.value];
+        preview.append(label, title, body);
+        const imageUrl = document.getElementById('post-image-url')?.value.trim();
+        if (postTypeSelect.value !== 'poll' && imageUrl && (/^https:\/\//i.test(imageUrl) || /^\/(?!\/)/.test(imageUrl) || /^data:image\/(jpeg|webp);base64,/i.test(imageUrl))) {
+            const image = document.createElement('img');
+            image.src = imageUrl;
+            image.alt = title.textContent;
+            image.style.cssText = 'max-width: 100%; max-height: 320px; object-fit: contain;';
+            preview.append(image);
+        }
+        if (postTypeSelect.value === 'working' && document.getElementById('post-progress')?.value) {
+            const progress = document.createElement('p');
+            progress.textContent = `نسبة الإنجاز: ${document.getElementById('post-progress').value}٪`;
+            preview.append(progress);
+        }
+        if (postTypeSelect.value === 'poll') {
+            const options = document.createElement('div');
+            options.className = 'poll-options';
+            document.querySelectorAll('#post-options-list input[type="text"]').forEach(input => {
+                const option = document.createElement('div');
+                option.className = 'poll-option-btn';
+                option.textContent = input.value.trim() || 'خيار فارغ';
+                options.append(option);
+            });
+            preview.append(options);
+        }
+        preview.classList.remove('hidden');
+        preview.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
+
     postForm.addEventListener('submit', async (e) => {
         e.preventDefault();
         const editId = (document.getElementById('post-edit-id')?.value || '').trim();
@@ -1596,7 +1638,10 @@ function setupPostsManager() {
         const pinned = Boolean(document.getElementById('post-pinned')?.checked);
         const pollClosed = Boolean(document.getElementById('post-poll-closed')?.checked);
 
-        const payload = { type, title, body, pinned };
+        const published = document.getElementById('post-published')?.value === 'true';
+        const payload = { type, title, body, pinned, published,
+            featured: published && Boolean(document.getElementById('post-featured')?.checked),
+            materialId: document.getElementById('post-material-id')?.value || '' };
         if (type === 'working') {
             payload.progress = progressRaw === '' ? null : Number(progressRaw);
             payload.imageUrl = imageUrl;
@@ -1647,7 +1692,7 @@ function setupPostsManager() {
             if (!res.ok) {
                 throw new Error(data.error || 'تعذر حفظ المنشور');
             }
-            showToast(editId ? 'تم تحديث المنشور بنجاح' : 'تم نشر المنشور بنجاح', 'success');
+            showToast(published ? 'تم نشر المنشور بنجاح' : 'تم حفظ المسودة بنجاح', 'success');
             resetPostForm();
             await loadAdminPosts();
         } catch (err) {
@@ -1747,7 +1792,13 @@ function resetPostForm() {
     const btnCancel = document.getElementById('btn-cancel-post-edit');
     if (btnCancel) btnCancel.classList.add('hidden');
     const btnSave = document.getElementById('btn-save-post');
-    if (btnSave) btnSave.textContent = '🚀 نشر المنشور';
+    if (btnSave) btnSave.textContent = 'حفظ المسودة';
+    const preview = document.getElementById('post-preview');
+    if (preview) preview.classList.add('hidden');
+    const published = document.getElementById('post-published');
+    if (published) published.value = 'false';
+    const featured = document.getElementById('post-featured');
+    if (featured) featured.checked = false;
     const postMediaKindEl = document.getElementById('post-media-kind');
     if (postMediaKindEl) {
         postMediaKindEl.value = 'general';
@@ -1800,12 +1851,18 @@ function fillPostFormForEdit(post) {
     updatePostCoverPreview(post.imageUrl || '');
     setPostCoverStatus('');
     if (pinnedEl) pinnedEl.checked = Boolean(post.pinned);
+    const publishedEl = document.getElementById('post-published');
+    if (publishedEl) publishedEl.value = post.published === false ? 'false' : 'true';
+    const featuredEl = document.getElementById('post-featured');
+    if (featuredEl) featuredEl.checked = Boolean(post.featured);
+    const materialEl = document.getElementById('post-material-id');
+    if (materialEl) materialEl.value = post.materialId || '';
     if (closedEl) closedEl.checked = Boolean(post.pollClosed);
     if (post.type === 'poll') {
         renderPollOptionInputs(post.options || []);
     }
     if (btnCancel) btnCancel.classList.remove('hidden');
-    if (btnSave) btnSave.textContent = '💾 حفظ التعديلات';
+    if (btnSave) btnSave.textContent = 'حفظ التعديلات';
 
     document.getElementById('updates-management-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
@@ -1833,10 +1890,17 @@ async function loadAdminPosts() {
     const listEl = document.getElementById('admin-posts-list');
     if (!listEl) return;
     try {
-        const res = await fetch('/api/posts', { cache: 'no-store' });
+        const res = await fetch('/api/admin/posts', { headers: getAdminAuthHeaders(), cache: 'no-store' });
         if (!res.ok) throw new Error('تعذر جلب المستجدات');
         const posts = await res.json();
         cachedAdminPosts = Array.isArray(posts) ? posts : [];
+        const materials = document.getElementById('post-material-id');
+        if (materials) {
+            const selected = materials.value;
+            materials.replaceChildren(new Option('بلا مادة مرتبطة', ''));
+            cachedAdminFiles.forEach(item => materials.add(new Option(item.title || item.id, item.id)));
+            materials.value = selected;
+        }
         renderAdminPosts(cachedAdminPosts);
     } catch (err) {
         listEl.innerHTML = `<p style="color: var(--text-muted);">تعذر تحميل المستجدات حالياً.</p>`;
@@ -1860,6 +1924,8 @@ function renderAdminPosts(posts) {
     listEl.innerHTML = posts.map(post => {
         const badgeLabel = typeLabels[post.type] || `${getUiSvgIcon('sparkle')} مستجد`;
         const pinBadge = post.pinned ? `<span class="badge-tag" style="border-color: var(--gold); color: var(--gold);">${getUiSvgIcon('pin')} مثبّت</span>` : '';
+        const draftBadge = post.published === false ? '<span class="badge-tag">مسودة خاصة</span>' : '';
+        const featuredBadge = post.featured ? '<span class="badge-tag">في الرئيسية</span>' : '';
         const closedBadge = (post.type === 'poll' && post.pollClosed) ? `<span class="badge-tag" style="color: #ff8585; border-color: rgba(231, 76, 60, 0.4);">${getUiSvgIcon('lock')} مغلق</span>` : '';
         const progressHtml = (post.type === 'working' && typeof post.progress === 'number')
             ? `<div style="margin-top: 6px; font-size: 0.85rem; color: var(--gold);">نسبة الإنجاز: ${toArabicNumerals(post.progress)}٪</div>`
@@ -1880,6 +1946,8 @@ function renderAdminPosts(posts) {
                         <div style="display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px;">
                             <span class="badge-tag">${badgeLabel}</span>
                             ${pinBadge}
+                            ${draftBadge}
+                            ${featuredBadge}
                             ${closedBadge}
                         </div>
                         <h5 style="margin: 0 0 4px; color: var(--text); font-size: 1rem;">${escapeHtml(post.title)}</h5>

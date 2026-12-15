@@ -515,7 +515,7 @@ app.get(['/updates', '/updates.html'], async (req, res, next) => {
     }
 
     const posts = await readPostsDataAsync();
-    const post = posts.find(p => p && p.id === postId);
+    const post = posts.find(p => p && p.id === postId && p.published !== false);
     if (!post) {
       return res.send(html);
     }
@@ -5601,9 +5601,10 @@ function isSafePostImageUrl(rawUrl) {
 
 const ALLOWED_POST_MEDIA_KINDS = new Set(['general', 'lecture', 'series']);
 
-function sanitizePublicPost(post) {
+function sanitizePublicPost(post, forAdmin = false) {
   if (!post || typeof post !== 'object') return null;
   const mediaKind = ALLOWED_POST_MEDIA_KINDS.has(post.mediaKind) ? post.mediaKind : 'general';
+  const imageUrl = String(post.imageUrl || '');
   return {
     id: String(post.id || ''),
     type: ALLOWED_POST_TYPES.has(post.type) ? post.type : 'working',
@@ -5614,7 +5615,9 @@ function sanitizePublicPost(post) {
     duration: String(post.duration || ''),
     episodesCount: String(post.episodesCount || ''),
     progress: (post.type === 'working' && typeof post.progress === 'number') ? post.progress : null,
-    imageUrl: (post.type === 'teaser' || post.type === 'working') ? String(post.imageUrl || '') : '',
+    imageUrl: (post.type === 'teaser' || post.type === 'working')
+      ? (!forAdmin && /^data:image\//i.test(imageUrl) ? `/api/posts/${encodeURIComponent(post.id)}/image` : imageUrl)
+      : '',
     options: post.type === 'poll' && Array.isArray(post.options)
       ? post.options.map(opt => ({
           id: String(opt.id || ''),
@@ -5624,6 +5627,8 @@ function sanitizePublicPost(post) {
       : [],
     pollClosed: Boolean(post.pollClosed),
     pinned: Boolean(post.pinned),
+    featured: Boolean(post.featured),
+    materialId: String(post.materialId || ''),
     likes: Math.max(0, Number(post.likes) || 0),
     createdAt: String(post.createdAt || new Date().toISOString())
   };
@@ -5713,6 +5718,12 @@ function validateAndBuildPost(rawBody, existingPost = null) {
     ? Boolean(input.pollClosed !== undefined ? input.pollClosed : (existingPost ? existingPost.pollClosed : false))
     : false;
   const pinned = Boolean(input.pinned !== undefined ? input.pinned : (existingPost ? existingPost.pinned : false));
+  const published = input.published !== undefined ? input.published === true : (existingPost ? existingPost.published !== false : true);
+  const featured = input.featured !== undefined ? input.featured === true : (existingPost ? Boolean(existingPost.featured) : false);
+  const materialId = input.materialId !== undefined ? input.materialId : (existingPost ? existingPost.materialId || '' : '');
+  if (typeof materialId !== 'string' || (materialId && !getMaterialById(materialId))) {
+    return { error: 'المادة المرتبطة غير موجودة في المكتبة' };
+  }
 
   return {
     post: {
@@ -5729,6 +5740,9 @@ function validateAndBuildPost(rawBody, existingPost = null) {
       options,
       pollClosed,
       pinned,
+      published,
+      featured: published && featured,
+      materialId,
       likes: existingPost ? Math.max(0, Number(existingPost.likes) || 0) : 0,
       createdAt: existingPost ? existingPost.createdAt : new Date().toISOString()
     }
@@ -5752,7 +5766,7 @@ app.get('/api/posts/:id/image', async (req, res) => {
     if (!id) return sendFallbackLogo();
 
     const posts = await readPostsDataAsync();
-    const post = posts.find(p => p && p.id === id);
+    const post = posts.find(p => p && p.id === id && p.published !== false);
     if (!post || !post.imageUrl || typeof post.imageUrl !== 'string') {
       return sendFallbackLogo();
     }
@@ -5835,7 +5849,7 @@ app.get('/api/posts/:id/image', async (req, res) => {
 app.get('/api/posts', async (req, res) => {
   try {
     const posts = await readPostsDataAsync();
-    const sorted = sortPostsList(posts).map(sanitizePublicPost).filter(Boolean);
+    const sorted = sortPostsList(posts.filter(post => post.published !== false)).map(sanitizePublicPost).filter(Boolean);
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
     res.setHeader('Pragma', 'no-cache');
     res.setHeader('Expires', '0');
@@ -5843,6 +5857,16 @@ app.get('/api/posts', async (req, res) => {
   } catch (err) {
     console.error('GET /api/posts error:', err);
     res.status(500).json({ error: 'تعذر جلب المستجدات' });
+  }
+});
+
+app.get('/api/admin/posts', requireAdmin, async (req, res) => {
+  try {
+    const posts = await readPostsDataAsync();
+    res.json(sortPostsList(posts).map(post => ({ ...sanitizePublicPost(post, true), published: post.published !== false })));
+  } catch (err) {
+    console.error('GET /api/admin/posts error:', err);
+    res.status(500).json({ error: 'تعذر جلب المنشورات' });
   }
 });
 
@@ -5854,6 +5878,7 @@ app.post('/api/admin/posts', requireAdmin, async (req, res) => {
       return res.status(400).json({ error: result.error });
     }
     const posts = await readPostsDataAsync();
+    if (result.post.featured) posts.forEach(post => { post.featured = false; });
     posts.unshift(result.post);
     const saved = await writePostsDataAsync(posts);
     if (!saved && hasRedisConfig()) {
@@ -5879,6 +5904,7 @@ app.put('/api/admin/posts/:id', requireAdmin, async (req, res) => {
     if (result.error) {
       return res.status(400).json({ error: result.error });
     }
+    if (result.post.featured) posts.forEach(post => { post.featured = false; });
     posts[idx] = result.post;
     const saved = await writePostsDataAsync(posts);
     if (!saved && hasRedisConfig()) {
@@ -5932,7 +5958,7 @@ app.post('/api/posts/:id/vote', checkVoteRateLimit, async (req, res) => {
 
     const posts = await readPostsDataAsync();
     const idx = posts.findIndex(p => p.id === id);
-    if (idx === -1) {
+    if (idx === -1 || posts[idx].published === false) {
       return res.status(404).json({ error: 'الاستفتاء غير موجود' });
     }
 
@@ -6217,7 +6243,7 @@ app.post('/api/posts/:id/like', checkVoteRateLimit, async (req, res) => {
     const id = String(req.params.id || '').trim();
     const posts = await readPostsDataAsync();
     const idx = posts.findIndex(p => p.id === id);
-    if (idx === -1) {
+    if (idx === -1 || posts[idx].published === false) {
       return res.status(404).json({ error: 'المنشور غير موجود' });
     }
 

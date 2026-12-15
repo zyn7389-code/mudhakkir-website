@@ -148,6 +148,11 @@ before(async () => {
       }
       const key = req.method === 'POST' ? body.key : url.searchParams.get('key').slice(3);
       assert.ok(key.startsWith('preview:'));
+      if (req.method === 'POST' && ['preview:posts', 'preview:post_votes', 'preview:post_likes'].includes(key) &&
+          req.headers.prefer?.includes('merge-duplicates')) {
+        durableRows.set(key, { value: body.value, updated_at: body.updated_at });
+        return res.end('');
+      }
       const row = durableRows.get(key);
       if (req.method === 'GET') {
         if (key === 'preview:item_saves' && failNextSaveRead) {
@@ -202,6 +207,56 @@ before(async () => {
   const app = require('../server');
   appServer = await start(http.createServer(app));
   base = 'http://127.0.0.1:' + appServer.address().port;
+});
+
+test('draft updates stay private and one published update is selected for the home page', async () => {
+  const headers = { 'x-admin-password': 'integration-test-password' };
+  const ids = [];
+  const admin = (route, method, body) => fetch(base + route, {
+    method, headers: { ...headers, 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body)
+  });
+  try {
+    const first = await admin('/api/admin/posts', 'POST', {
+      type: 'working', title: 'مسودة تجريبية', body: 'محتوى خاص', published: false,
+      featured: true, imageUrl: '/assets/logo.jpg', materialId: catalog[0].id
+    });
+    assert.equal(first.status, 201);
+    const draft = (await first.json()).post;
+    ids.push(draft.id);
+    assert.equal(draft.featured, false);
+    assert.equal((await (await fetch(base + '/api/posts')).json()).some(p => p.id === draft.id), false);
+    assert.equal((await fetch(base + `/api/posts/${draft.id}/image`)).headers.get('content-type'), 'image/jpeg');
+    assert.equal((await post(`/api/posts/${draft.id}/like`, {})).status, 404);
+    const privateList = await admin('/api/admin/posts', 'GET');
+    assert.equal(privateList.status, 200);
+    assert.equal((await privateList.json()).find(p => p.id === draft.id).published, false);
+    assert.equal((await fetch(base + '/api/admin/posts')).status, 401);
+
+    const published = await admin('/api/admin/posts', 'POST', {
+      type: 'teaser', title: 'خبر منشور', body: 'جاهز للعرض', published: true,
+      featured: true, materialId: catalog[0].id, imageUrl: 'data:image/jpeg;base64,/9j/2Q=='
+    });
+    assert.equal(published.status, 201);
+    const live = (await published.json()).post;
+    ids.push(live.id);
+    assert.equal(live.featured, true);
+    assert.equal(live.materialId, catalog[0].id);
+    assert.equal((await (await fetch(base + '/api/posts')).json()).find(p => p.id === live.id).imageUrl, `/api/posts/${live.id}/image`);
+    assert.equal((await (await admin('/api/admin/posts', 'GET')).json()).find(p => p.id === live.id).imageUrl, 'data:image/jpeg;base64,/9j/2Q==');
+    assert.equal((await fetch(base + `/api/posts/${live.id}/image`)).status, 200);
+
+    const invalidLink = await admin(`/api/admin/posts/${live.id}`, 'PUT', { materialId: 'not-a-material' });
+    assert.equal(invalidLink.status, 400);
+    const publishedDraft = await admin(`/api/admin/posts/${draft.id}`, 'PUT', { published: true, featured: true });
+    assert.equal(publishedDraft.status, 200);
+    const publicPosts = await (await fetch(base + '/api/posts')).json();
+    assert.equal(publicPosts.filter(p => p.featured).length, 1);
+    assert.equal(publicPosts.find(p => p.id === draft.id).featured, true);
+    assert.equal(publicPosts.find(p => p.id === live.id).featured, false);
+  } finally {
+    for (const id of ids) await admin(`/api/admin/posts/${id}`, 'DELETE');
+  }
 });
 
 after(async () => {
