@@ -303,7 +303,7 @@ app.use((req, res, next) => {
     res.header('Access-Control-Allow-Origin', '*');
   }
   res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-  res.header('Access-Control-Allow-Headers', 'Content-Type, x-admin-password, x-admin-token, x-user-token, Authorization, x-github-token, x-github-owner, x-github-repo');
+  res.header('Access-Control-Allow-Headers', 'Content-Type, x-admin-password, x-admin-token, x-user-token, Authorization, x-github-token, x-github-owner, x-github-repo, x-material-revision');
   res.header('X-Content-Type-Options', 'nosniff');
   res.header('X-Frame-Options', 'SAMEORIGIN');
   res.header('Referrer-Policy', 'strict-origin-when-cross-origin');
@@ -3327,6 +3327,50 @@ async function uploadFileToGitHub({ owner, repo, token, branch, repoPath, base64
 }
 
 /** مزامنة ملف data/files.json مباشرة مع مستودع GitHub مع قراءة أحدث نسخة و sha أولاً */
+function materialRevision(material) {
+  return crypto.createHash('sha256').update(stableJson(material)).digest('hex');
+}
+
+function materialConflict() {
+  const error = new Error('تغيرت المادة منذ فتحها. حدّث القائمة وراجع التعديلات قبل الحفظ.');
+  error.statusCode = 409;
+  return error;
+}
+
+async function readGitHubCatalog({ owner, repo, token, branch }) {
+  const apiUrl = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/data/files.json`;
+  const headers = {
+    'User-Agent': 'Mudhakkir-Website-AutoSync',
+    Authorization: `Bearer ${token}`,
+    Accept: 'application/vnd.github+json',
+    'Content-Type': 'application/json',
+    'Cache-Control': 'no-cache'
+  };
+  const response = await fetch(`${apiUrl}?ref=${encodeURIComponent(branch || 'main')}`, { method: 'GET', headers, cache: 'no-store' });
+  if (!response.ok) throw new Error(`GitHub catalog read failed (${response.status})`);
+  const data = await response.json();
+  if (!data.sha || typeof data.content !== 'string') throw new Error('Invalid GitHub catalog response');
+  const files = JSON.parse(Buffer.from(data.content, 'base64').toString('utf8'));
+  if (!Array.isArray(files)) throw new Error('Invalid GitHub catalog');
+  return { files, sha: data.sha, apiUrl, headers };
+}
+
+app.get('/api/admin/materials', requireAdmin, async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    const creds = extractGitHubCreds(req);
+    const connected = Boolean(creds.owner && creds.repo && creds.token);
+    if (IS_VERCEL && !connected) return res.status(503).json({ error: 'ربط GitHub غير مكتمل' });
+    const files = connected ? (await readGitHubCatalog(creds)).files : readFilesData();
+    const stats = await readStatsDataAsync();
+    const enriched = attachReadCounts(files, stats);
+    res.json(enriched.map((file, index) => ({ ...file, editRevision: materialRevision(files[index]) })));
+  } catch (err) {
+    console.error('Admin catalog read failed:', err.message);
+    res.status(503).json({ error: 'تعذر جلب أحدث نسخة من المواد' });
+  }
+});
+
 async function syncFilesJsonToGitHub({ owner, repo, token, branch, content, message, transformLatest }) {
   const envFallback = extractGitHubCreds({});
   const finalOwner = owner || envFallback.owner;
@@ -3339,61 +3383,29 @@ async function syncFilesJsonToGitHub({ owner, repo, token, branch, content, mess
   }
 
   try {
-    const filePath = 'data/files.json';
-    const branchQuery = finalBranch ? `?ref=${encodeURIComponent(finalBranch)}` : '';
-    const apiUrl = `https://api.github.com/repos/${encodeURIComponent(finalOwner)}/${encodeURIComponent(finalRepo)}/contents/${filePath}`;
-    const headers = {
-      'User-Agent': 'Mudhakkir-Website-AutoSync',
-      'Authorization': `Bearer ${finalToken}`,
-      'Accept': 'application/vnd.github+json',
-      'Content-Type': 'application/json',
-    };
-
-    let sha = null;
-    let finalArray = Array.isArray(content) ? content : [];
-
-    const getRes = await fetch(`${apiUrl}${branchQuery}`, { method: 'GET', headers });
-    if (getRes.ok) {
-      const parsed = await getRes.json().catch(() => null);
-      if (parsed) {
-        sha = parsed.sha || null;
-        if (typeof transformLatest === 'function' && parsed.content) {
-          try {
-            const decoded = Buffer.from(parsed.content, 'base64').toString('utf-8');
-            const latestParsed = JSON.parse(decoded);
-            if (Array.isArray(latestParsed)) {
-              finalArray = transformLatest(latestParsed);
-            }
-          } catch {}
-        }
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const latest = await readGitHubCatalog({ owner: finalOwner, repo: finalRepo, token: finalToken, branch: finalBranch });
+      const finalArray = typeof transformLatest === 'function' ? transformLatest(latest.files) : content;
+      if (!Array.isArray(finalArray)) throw new Error('Invalid catalog update');
+      const payload = {
+        message: message || 'تحديث تلقائي لمكتبة مُذَكِّر',
+        content: Buffer.from(JSON.stringify(finalArray, null, 2)).toString('base64'),
+        sha: latest.sha,
+        branch: finalBranch
+      };
+      const putRes = await fetch(latest.apiUrl, {
+        method: 'PUT', headers: latest.headers, body: JSON.stringify(payload)
+      });
+      if (putRes.ok) {
+        writeFilesData(finalArray);
+        return { success: true, statusCode: putRes.status };
       }
-    } else if (getRes.status !== 404) {
-      const errText = await getRes.text().catch(() => '');
-      return { success: false, statusCode: getRes.status, error: `GitHub GET data/files.json (${getRes.status}): ${errText}` };
+      if (putRes.status === 409) continue;
+      return { success: false, statusCode: putRes.status, error: 'تعذر حفظ فهرس المواد في GitHub' };
     }
-
-    const contentBase64 = Buffer.from(JSON.stringify(finalArray, null, 2), 'utf-8').toString('base64');
-    const payload = {
-      message: message || 'تحديث تلقائي لمكتبة مُذَكِّر',
-      content: contentBase64,
-    };
-    if (sha) payload.sha = sha;
-    if (finalBranch) payload.branch = finalBranch;
-
-    const putRes = await fetch(apiUrl, {
-      method: 'PUT',
-      headers,
-      body: JSON.stringify(payload),
-    });
-
-    if (putRes.ok) {
-      writeFilesData(finalArray);
-      return { success: true, statusCode: putRes.status };
-    }
-    const putErr = await putRes.text().catch(() => '');
-    return { success: false, statusCode: putRes.status, error: `GitHub PUT data/files.json (${putRes.status}): ${putErr}` };
+    return { success: false, statusCode: 409, error: 'تغير فهرس المواد أثناء الحفظ. حدّث القائمة وحاول مجددًا.' };
   } catch (err) {
-    return { success: false, error: err.message };
+    return { success: false, statusCode: err.statusCode || 502, error: err.message };
   }
 }
 
@@ -5293,6 +5305,11 @@ app.post('/api/upload', requireAdmin, uploadMiddleware, async (req, res) => {
       return res.status(400).json({ error: 'عنوان المادة مطلوب' });
     }
 
+    const configuredCreds = extractGitHubCreds(req);
+    if (IS_VERCEL && !(configuredCreds.token && configuredCreds.owner && configuredCreds.repo)) {
+      return res.status(503).json({ error: 'تعذر حفظ المادة: ربط GitHub غير مكتمل' });
+    }
+
     const ytCheck = validateYoutubeUrl(youtubeUrl);
     if (!ytCheck.valid) {
       return res.status(400).json({ error: ytCheck.error });
@@ -5361,7 +5378,6 @@ app.post('/api/upload', requireAdmin, uploadMiddleware, async (req, res) => {
 
     const files = readFilesData();
     files.unshift(fileEntry);
-    writeFilesData(files);
 
     // مزامنة تلقائية مع مستودع GitHub
     let ghSync = null;
@@ -5372,13 +5388,14 @@ app.post('/api/upload', requireAdmin, uploadMiddleware, async (req, res) => {
         message: `إضافة مادة: ${fileEntry.title}`,
         transformLatest: (latest) => [fileEntry, ...latest.filter((item) => item.id !== fileEntry.id)],
       });
-      if (!ghSync.success && IS_VERCEL) {
-        return res.status(502).json({
+      if (!ghSync.success) {
+        return res.status(ghSync.statusCode === 409 ? 409 : 502).json({
           error: ghSync.error || 'فشل تحديث ملف data/files.json في مستودع GitHub',
           file: fileEntry,
         });
       }
     }
+    if (!ghSync && !writeFilesData(files)) return res.status(500).json({ error: 'تعذر حفظ المادة' });
 
     res.status(201).json({
       message: (ghSync && ghSync.success)
@@ -5418,7 +5435,10 @@ app.put('/api/files/:id', requireAdmin, uploadMiddleware, async (req, res) => {
       speakerBio,
     } = req.body || {};
 
-    const files = readFilesData();
+    const ghCreds = extractGitHubCreds(req);
+    const connected = Boolean(ghCreds.token && ghCreds.owner && ghCreds.repo);
+    if (IS_VERCEL && !connected) return res.status(503).json({ error: 'ربط GitHub غير مكتمل' });
+    const files = connected ? (await readGitHubCatalog(ghCreds)).files : readFilesData();
     const index = files.findIndex((f) => f.id === req.params.id);
 
     if (index === -1) {
@@ -5427,7 +5447,8 @@ app.put('/api/files/:id', requireAdmin, uploadMiddleware, async (req, res) => {
 
     // Work on a copy: validation or upload failure must not mutate the live cache.
     const current = { ...files[index] };
-    const ghCreds = extractGitHubCreds(req);
+    const baseRevision = req.body?.baseRevision || materialRevision(files[index]);
+    if (baseRevision !== materialRevision(files[index])) return res.status(409).json({ error: materialConflict().message });
 
     const textFields = ['title', 'speaker', 'category', 'type', 'description', 'originalSourceUrl',
       'youtubeUrl', 'reviewStatus', 'pdfUrl', 'htmlUrl', 'coverImage', 'coverUrl',
@@ -5520,14 +5541,14 @@ app.put('/api/files/:id', requireAdmin, uploadMiddleware, async (req, res) => {
         message: `تعديل مادة: ${current.title}`,
         transformLatest: (latest) => {
           const idx = latest.findIndex((f) => f.id === req.params.id);
-          if (idx === -1) return [current, ...latest];
+          if (idx === -1 || materialRevision(latest[idx]) !== baseRevision) throw materialConflict();
           const updated = [...latest];
           updated[idx] = current;
           return updated;
         },
       });
-      if (!ghSync.success && IS_VERCEL) {
-        return res.status(502).json({
+      if (!ghSync.success) {
+        return res.status(ghSync.statusCode === 409 ? 409 : 502).json({
           error: ghSync.error || 'فشل تحديث ملف data/files.json في مستودع GitHub',
           file: current,
         });
@@ -5560,21 +5581,45 @@ app.put('/api/files/:id', requireAdmin, uploadMiddleware, async (req, res) => {
  */
 app.delete('/api/files/:id', requireAdmin, async (req, res) => {
   try {
-    const files = readFilesData();
+    const ghCreds = extractGitHubCreds(req);
+    const connected = Boolean(ghCreds.token && ghCreds.owner && ghCreds.repo);
+    if (IS_VERCEL && !connected) return res.status(503).json({ error: 'ربط GitHub غير مكتمل' });
+    const files = connected ? (await readGitHubCatalog(ghCreds)).files : readFilesData();
     const index = files.findIndex((f) => f.id === req.params.id);
 
     if (index === -1) {
       return res.status(404).json({ error: 'المادة غير موجودة' });
     }
 
-    const [removed] = files.splice(index, 1);
+    const removed = files[index];
+    const revision = req.get('x-material-revision') || materialRevision(removed);
+    if (revision !== materialRevision(removed)) return res.status(409).json({ error: materialConflict().message });
+    files.splice(index, 1);
+
+    let ghSync = null;
+    if (connected) {
+      ghSync = await syncFilesJsonToGitHub({
+        ...ghCreds,
+        content: files,
+        message: `حذف مادة: ${removed.title}`,
+        transformLatest: latest => {
+          const current = latest.find(f => f.id === req.params.id);
+          if (!current || materialRevision(current) !== revision) throw materialConflict();
+          return latest.filter(f => f.id !== req.params.id);
+        }
+      });
+      if (!ghSync.success) return res.status(ghSync.statusCode === 409 ? 409 : 502).json({ error: ghSync.error });
+    } else if (!writeFilesData(files)) {
+      return res.status(500).json({ error: 'تعذر حفظ حذف المادة' });
+    }
 
     // حذف الملفات المحلية إن كانت موجودة في uploads (خارج بيئة Vercel للقراءة فقط)
     if (!IS_VERCEL) {
       [removed.htmlFile, removed.pdfFile, removed.filename].forEach((file) => {
-        if (file && !file.startsWith('http://') && !file.startsWith('https://')) {
+        if (typeof file === 'string' && /^(?:\/uploads\/|uploads\/)?[A-Za-z0-9_.-]+$/.test(file)) {
           try {
             const safeName = path.basename(file);
+            if (files.some(item => JSON.stringify(item).includes(safeName))) return;
             const fullPath = path.join(UPLOADS_DIR, safeName);
             if (fs.existsSync(fullPath)) {
               fs.unlinkSync(fullPath);
@@ -5584,26 +5629,6 @@ app.delete('/api/files/:id', requireAdmin, async (req, res) => {
           }
         }
       });
-    }
-
-    writeFilesData(files);
-
-    // مزامنة مع GitHub
-    const ghCreds = extractGitHubCreds(req);
-    let ghSync = null;
-    if (ghCreds.token && ghCreds.owner && ghCreds.repo) {
-      ghSync = await syncFilesJsonToGitHub({
-        ...ghCreds,
-        content: files,
-        message: `حذف مادة: ${removed.title}`,
-        transformLatest: (latest) => latest.filter((f) => f.id !== req.params.id),
-      });
-      if (!ghSync.success && IS_VERCEL) {
-        return res.status(502).json({
-          error: ghSync.error || 'فشل تحديث ملف data/files.json في مستودع GitHub بعد الحذف',
-          file: removed,
-        });
-      }
     }
 
     res.json({

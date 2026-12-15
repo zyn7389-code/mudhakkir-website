@@ -549,8 +549,12 @@ async function loadAdminData() {
     try {
         const [homeRes, filesRes] = await Promise.all([
             fetch('/api/home'),
-            fetch('/api/files')
+            fetch('/api/admin/materials', { headers: { ...getAdminAuthHeaders(), ...getGitHubHeaders() }, cache: 'no-store' })
         ]);
+        if (!filesRes.ok) {
+            const error = await filesRes.json().catch(() => ({}));
+            throw new Error(error.error || 'تعذر تحميل أحدث نسخة من المواد');
+        }
         const homeData = await homeRes.json();
         const files = await filesRes.json();
         cachedAdminFiles = files;
@@ -584,7 +588,7 @@ async function loadAdminData() {
         }
     } catch (e) {
         console.error('Error loading admin data:', e);
-        showToast('فشل في تحميل بيانات المواد', 'error');
+        showToast(e.message || 'فشل في تحميل بيانات المواد', 'error');
     }
 }
 
@@ -933,6 +937,7 @@ function setupEditModal() {
             const editSpeakerPhotoInput = document.getElementById('edit-speaker-photo-file');
             const newSpeakerPhotoFile = editSpeakerPhotoInput && editSpeakerPhotoInput.files ? editSpeakerPhotoInput.files[0] : null;
             const payload = {
+                baseRevision: editingMaterialRevision,
                 title: editTitle.value.trim(),
                 speaker: editSpeaker.value.trim(),
                 category: editCategory.value.trim(),
@@ -994,9 +999,11 @@ function setupEditModal() {
     }
 }
 
+let editingMaterialRevision = '';
 window.openEditModal = function(id) {
     const item = cachedAdminFiles.find(f => f.id === id);
     if (!item) return;
+    editingMaterialRevision = item.editRevision || '';
 
     editId.value = item.id;
     editTitle.value = item.title || '';
@@ -1289,7 +1296,8 @@ window.deleteMaterial = async function(id, title) {
             method: 'DELETE',
             headers: {
                 ...getAdminAuthHeaders(),
-                ...ghHeaders
+                ...ghHeaders,
+                'x-material-revision': cachedAdminFiles.find(item => item.id === id)?.editRevision || ''
             }
         });
 
