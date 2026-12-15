@@ -11,6 +11,7 @@ let failMetadata = false;
 let failMedia = false;
 let cacheWrites = 0;
 let remoteWrites = 0;
+let onMetadataPut = null;
 let server, base;
 const adminHeaders = { 'x-admin-password': 'material-edit-test-only' };
 
@@ -50,6 +51,12 @@ before(async () => {
         : Response.json({}, { status: 404 });
     }
     assert.equal(options.method, 'PUT');
+    if (metadata && onMetadataPut) {
+      const hook = onMetadataPut;
+      onMetadataPut = null;
+      hook();
+      return Response.json({ error: 'SHA conflict' }, { status: 409 });
+    }
     if ((metadata && failMetadata) || (!metadata && failMedia)) {
       return Response.json({ error: 'simulated GitHub failure' }, { status: 503 });
     }
@@ -167,4 +174,34 @@ test('updating a cover accepts explicit link removal without changing the materi
   assert.equal(file.filename, 'old.html');
   assert.equal(file.id, item.id);
   assert.deepEqual(remoteCatalog.find(material => material.id === item.id), file);
+});
+
+test('a conflicting edit is rejected without overwriting the newer material', async () => {
+  const response = await fetch(base + '/api/admin/materials', { headers: adminHeaders });
+  assert.equal(response.status, 200);
+  const material = (await response.json()).find(f => f.id === item.id);
+  const previous = remoteCatalog.find(f => f.id === item.id);
+  remoteCatalog = remoteCatalog.map(f => f.id === item.id ? { ...f, title: 'newer title' } : f);
+  assert.equal((await edit({ title: 'stale title', baseRevision: material.editRevision })).status, 409);
+  const deleted = await fetch(base + '/api/files/' + item.id, {
+    method: 'DELETE', headers: { ...adminHeaders, 'x-material-revision': material.editRevision }
+  });
+  assert.equal(deleted.status, 409);
+  assert.equal(remoteCatalog.find(f => f.id === item.id).title, 'newer title');
+  remoteCatalog = remoteCatalog.map(f => f.id === item.id ? previous : f);
+});
+
+test('retry preserves changes to other materials and rejects changes to the same material', async () => {
+  const other = remoteCatalog.find(f => f.id !== item.id);
+  assert.ok(other);
+  onMetadataPut = () => {
+    remoteCatalog = remoteCatalog.map(f => f.id === other.id ? { ...f, title: 'other concurrent edit' } : f);
+  };
+  assert.equal((await edit({ title: 'safe retry' })).status, 200);
+  assert.equal(remoteCatalog.find(f => f.id === other.id).title, 'other concurrent edit');
+  onMetadataPut = () => {
+    remoteCatalog = remoteCatalog.map(f => f.id === item.id ? { ...f, title: 'same concurrent edit' } : f);
+  };
+  assert.equal((await edit({ title: 'must not overwrite' })).status, 409);
+  assert.equal(remoteCatalog.find(f => f.id === item.id).title, 'same concurrent edit');
 });
