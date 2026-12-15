@@ -225,11 +225,14 @@ test('draft updates stay private and one published update is selected for the ho
     const draft = (await first.json()).post;
     ids.push(draft.id);
     assert.equal(draft.featured, false);
-    assert.equal((await (await fetch(base + '/api/posts')).json()).some(p => p.id === draft.id), false);
+    const publicList = await fetch(base + '/api/posts');
+    assert.match(publicList.headers.get('cache-control') || '', /public, max-age=0, s-maxage=15/);
+    assert.equal((await publicList.json()).some(p => p.id === draft.id), false);
     assert.equal((await fetch(base + `/api/posts/${draft.id}/image`)).headers.get('content-type'), 'image/jpeg');
     assert.equal((await post(`/api/posts/${draft.id}/like`, {})).status, 404);
     const privateList = await admin('/api/admin/posts', 'GET');
     assert.equal(privateList.status, 200);
+    assert.match(privateList.headers.get('cache-control') || '', /no-store/);
     assert.equal((await privateList.json()).find(p => p.id === draft.id).published, false);
     assert.equal((await fetch(base + '/api/admin/posts')).status, 401);
 

@@ -346,7 +346,7 @@ async function fetchHomeFeaturedPost() {
     if (!section || !container) return;
 
     try {
-        const res = await fetch('/api/posts', { cache: 'no-store' });
+        const res = await fetch('/api/posts');
         if (!res.ok) return;
         const posts = await res.json();
         if (!Array.isArray(posts) || posts.length === 0) {
