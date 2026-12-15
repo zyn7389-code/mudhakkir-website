@@ -15,7 +15,7 @@ document.addEventListener('DOMContentLoaded', () => {
 // === جلب بيانات الصفحة الرئيسية ===
 async function fetchHomeData() {
     try {
-        const response = await fetch('/api/home');
+        const response = await fetch('/api/home?compact=1');
         if (!response.ok) throw new Error('فشل في جلب بيانات الصفحة الرئيسية');
         const data = await response.json();
 

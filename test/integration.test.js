@@ -332,6 +332,22 @@ test('preview reports its isolated scope and does not read production analytics'
   assert.ok(calls.every(call => call.key.startsWith('mudhakkir:preview:')));
 });
 
+test('compact homepage preserves card links and leaves the full API available', async () => {
+  const full = await (await fetch(base + '/api/home')).json();
+  const response = await fetch(base + '/api/home?compact=1');
+  assert.equal(response.status, 200);
+  const compact = await response.json();
+  assert.deepEqual(compact.latestItems.map(item => item.id), full.latestItems.map(item => item.id));
+  assert.deepEqual(compact.featuredSeries.map(item => item.id), full.featuredSeries.map(item => item.id));
+  for (let i = 0; i < full.latestItems.length; i++) {
+    const original = full.latestItems[i];
+    const card = compact.latestItems[i];
+    assert.equal(card.htmlUrl, original.htmlUrl || original.htmlFile || (original.type === 'html' ? original.filename : '') || '');
+    assert.equal(card.pdfUrl, original.pdfUrl || original.pdfFile || (original.type === 'pdf' ? original.filename : '') || '');
+    assert.equal(card.speakerBio, undefined);
+  }
+});
+
 test('Arabic search works with unmarked title and rejects repeated malformed query', async () => {
   const item = catalog.find(x => x.id && x.title && /[\u0640\u064B-\u065F]/u.test(x.title)) || catalog.find(x => x.id && x.title);
   assert.ok(item, 'catalog must contain one searchable material');
