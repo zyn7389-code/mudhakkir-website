@@ -1336,3 +1336,17 @@ test('admin backup restores encrypted libraries and reader state and rejects inc
   delete process.env.MUDHAKKIR_ANALYTICS_STORAGE; delete process.env.MUDHAKKIR_ANALYTICS_PERIOD_START;
  }
 });
+
+
+test('local PDF redirect ignores untrusted host and forwarded protocol', async () => {
+  const catalog = await (await fetch(base + '/api/files')).json();
+  const item = catalog.find(file => String(file.pdfUrl || file.pdfFile || '').startsWith('/pdfs/'));
+  assert.ok(item, 'fixture must include a local PDF');
+  const response = await fetch(base + '/api/proxy-pdf/' + encodeURIComponent(item.id), {
+    headers: { host: 'attacker.example', 'x-forwarded-proto': 'https' },
+    redirect: 'manual'
+  });
+  assert.equal(response.status, 302);
+  assert.match(response.headers.get('location'), /^\/pdfs\//);
+  assert.ok(!response.headers.get('location').includes('attacker.example'));
+});
