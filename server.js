@@ -63,6 +63,7 @@ const GITHUB_CONFIG_FILE = path.join(__dirname, 'data', 'github_config.json');
 const UPLOADS_DIR = path.join(__dirname, 'uploads');
 const { buildMediaInventory } = require('./backup-media');
 const { compactHomeItem } = require('./home-data');
+const { getRateWindow } = require('./rate-window');
 const PUBLIC_DIR = path.join(__dirname, 'public');
 
 // إنشاء المجلدات والملفات المحلية عند التشغيل خارج بيئة Vercel للقراءة فقط
@@ -4868,16 +4869,11 @@ function checkCommentRateLimit(req, res, next) {
   const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown').split(',')[0].trim();
   const now = Date.now();
   const windowMs = 10 * 60 * 1000;
-  const entry = commentAttempts.get(ip) || { count: 0, resetAt: now + windowMs };
-  if (now > entry.resetAt) {
-    entry.count = 0;
-    entry.resetAt = now + windowMs;
-  }
+  const entry = getRateWindow(commentAttempts, ip, now, windowMs, 4096);
   if (entry.count >= 10) {
     return res.status(429).json({ error: 'تم إرسال تعليقات كثيرة جداً، يرجى الانتظار قليلاً ثم المحاولة مجدداً' });
   }
   entry.count += 1;
-  commentAttempts.set(ip, entry);
   next();
 }
 
