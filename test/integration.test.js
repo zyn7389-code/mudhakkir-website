@@ -962,6 +962,28 @@ test('all local interactive files receive the reader annotation bridge without c
   assert.equal((await fontResponse.arrayBuffer()).byteLength, fs.statSync(path.join(__dirname, '../public/fonts/thmanyahseriftext-Regular.woff2')).size);
 });
 
+test('Drive interactive HTML reuses shared fonts without changing its reader content', async () => {
+  const driveItem = catalog.find(item => typeof item.htmlUrl === 'string' && item.htmlUrl.includes('drive.google.com/file/d/'));
+  const fileId = driveItem.htmlUrl.match(/\/file\/d\/([A-Za-z0-9_-]+)/)[1];
+  const original = fs.readFileSync(path.join(__dirname, '../uploads', registeredLocalDocument.htmlFile), 'utf8');
+  assert.ok(original.includes('data:font/otf;base64'));
+  const realFetch = global.fetch;
+  global.fetch = (url, options) => typeof url === 'string' && url.startsWith('https://drive.google.com/uc?')
+    ? Promise.resolve(new Response(original, { headers: { 'Content-Type': 'text/html' } }))
+    : realFetch(url, options);
+  try {
+    const res = await realFetch(base + '/api/render-html/' + fileId);
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    assert.ok(html.length < original.length - 300000);
+    assert.ok(html.includes("/fonts/thmanyahseriftext-Regular.woff2"));
+    assert.ok(html.includes('window.MudhakkirAnnotations.connect(' + JSON.stringify('drive:' + fileId)));
+    assert.ok(html.includes('mdAnnotations.capture(st.hl,st.bk,st.nt)'));
+  } finally {
+    global.fetch = realFetch;
+  }
+});
+
 test('document highlights sync for the same account and document, with encryption and revision-protected removal', async () => {
   const token = testUserToken('annotations@example.invalid');
   const secondDevice = testUserToken('annotations@example.invalid', Date.now() + 7200000);
