@@ -3778,6 +3778,23 @@ function attachReadCounts(filesList, stats) {
  * GET /api/home
  * بيانات الصفحة الرئيسية: الإحصاءات، المجالات، أحدث الإضافات، والسلاسل
  */
+app.get('/api/home/stats', async (req, res) => {
+  try {
+    const stats = await readStatsDataAsync();
+    const files = getAllMaterials();
+    res.set('Cache-Control', 'public, max-age=30, s-maxage=60, stale-while-revalidate=30');
+    res.json({
+      totalVisitors: stats.totalVisitors || 0,
+      totalItems: files.length,
+      totalSpeakers: new Set(files.map(file => file.speaker).filter(Boolean)).size,
+      totalReadingSeconds: stats.totalReadingSeconds || 0
+    });
+  } catch (err) {
+    console.error('Home counters error:', err.message);
+    res.status(503).json({ error: 'تعذر تحديث العدادات' });
+  }
+});
+
 app.get('/api/home', async (req, res) => {
   try {
     const stats = await readStatsDataAsync();
