@@ -598,29 +598,35 @@ app.use(express.static(PUBLIC_DIR, {
     }
   }
 }));
-// Interactive materials sometimes embed the same three OTF font files as
-// base64 data URIs in every HTML document. Reuse compressed shared fonts
-// while keeping OTF as a fallback for browsers without WOFF2 support.
+// Recognize only the project's exact font files. Other embedded fonts stay intact.
 const SHARED_FONT_BY_SHA256 = new Map();
 [
   'thmanyahseriftext-Regular.otf',
   'thmanyahseriftext-Bold.otf',
   'thmanyahserifdisplay-Bold.otf'
 ].forEach((fontName) => {
-  const fontPath = path.join(PUBLIC_DIR, 'fonts', fontName);
-  if (fs.existsSync(fontPath)) {
+  const compressedName = fontName.replace(/\.otf$/, '.woff2');
+  const compressedPath = path.join(PUBLIC_DIR, 'fonts', compressedName);
+  if (!fs.existsSync(compressedPath)) return;
+  const compressed = fs.readFileSync(compressedPath);
+  if (compressed.toString('ascii', 0, 4) !== 'wOF2') return;
+  const font = { originalName: fontName, compressedName, compressed };
+  for (const name of [fontName, compressedName]) {
+    const fontPath = path.join(PUBLIC_DIR, 'fonts', name);
+    if (!fs.existsSync(fontPath)) continue;
     const digest = crypto.createHash('sha256').update(fs.readFileSync(fontPath)).digest('hex');
-    SHARED_FONT_BY_SHA256.set(digest, fontName);
+    SHARED_FONT_BY_SHA256.set(digest, font);
   }
 });
 
-function replaceEmbeddedSharedFonts(html) {
+function replaceEmbeddedSharedFonts(html, forUpload = false) {
   return html.replace(/url\((['"]?)data:font\/[^,;]+;base64,([A-Za-z0-9+/=]+)\1\)(?:\s*format\([^)]*\))?/gi, (match, quote, encodedFont) => {
     const digest = crypto.createHash('sha256').update(Buffer.from(encodedFont, 'base64')).digest('hex');
-    const sharedFont = SHARED_FONT_BY_SHA256.get(digest);
-    return sharedFont
-      ? `url('/fonts/${sharedFont.replace(/\.otf$/, '.woff2')}') format('woff2'), url('/fonts/${sharedFont}') format('opentype')`
-      : match;
+    const font = SHARED_FONT_BY_SHA256.get(digest);
+    if (!font) return match;
+    // Uploaded HTML remains usable offline with the compressed font embedded.
+    if (forUpload) return `url('data:font/woff2;base64,${font.compressed.toString('base64')}') format('woff2')`;
+    return `url('/fonts/${font.compressedName}') format('woff2'), url('/fonts/${font.originalName}') format('opentype')`;
   });
 }
 
@@ -5204,6 +5210,17 @@ app.post('/api/github-test', requireAdmin, (req, res) => {
 /** معالجة ملف مرفوع عبر Multer (من الذاكرة إلى GitHub على Vercel أو من القرص محلياً) */
 async function processUploadedFile(f, titleLabel, ghCreds) {
   const ext = path.extname(f.originalname || '').toLowerCase();
+  if (['.html', '.htm'].includes(ext)) {
+    const original = f.buffer || (f.path ? await fs.promises.readFile(f.path) : null);
+    if (original) {
+      const html = original.toString('utf8');
+      const optimized = replaceEmbeddedSharedFonts(html, true);
+      if (optimized !== html) {
+        if (f.buffer) f.buffer = Buffer.from(optimized, 'utf8');
+        else await fs.promises.writeFile(f.path, optimized, 'utf8');
+      }
+    }
+  }
   if (f.buffer) {
     if (!ghCreds.token || !ghCreds.owner || !ghCreds.repo) {
       throw new Error('رفع الملفات المباشر على Vercel يتطلب ضبط متغيرات GitHub (GITHUB_TOKEN, GITHUB_OWNER, GITHUB_REPO)');

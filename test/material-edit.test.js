@@ -11,6 +11,7 @@ let failMetadata = false;
 let failMedia = false;
 let cacheWrites = 0;
 let remoteWrites = 0;
+let lastMediaContent = null;
 let onMetadataPut = null;
 let server, base;
 const adminHeaders = { 'x-admin-password': 'material-edit-test-only' };
@@ -62,6 +63,7 @@ before(async () => {
     }
     remoteWrites++;
     if (metadata) remoteCatalog = JSON.parse(Buffer.from(JSON.parse(options.body).content, 'base64').toString());
+    else lastMediaContent = Buffer.from(JSON.parse(options.body).content, 'base64');
     return Response.json({ commit: { sha: 'fixture-new-sha' } });
   });
   server = http.createServer(require('../server'));
@@ -204,4 +206,17 @@ test('retry preserves changes to other materials and rejects changes to the same
   };
   assert.equal((await edit({ title: 'must not overwrite' })).status, 409);
   assert.equal(remoteCatalog.find(f => f.id === item.id).title, 'same concurrent edit');
+});
+
+test('uploaded interactive HTML embeds compressed project fonts and preserves other content', async () => {
+  const otf = fs.readFileSync(path.join(__dirname, '../public/fonts/thmanyahseriftext-Regular.otf'));
+  const woff = fs.readFileSync(path.join(__dirname, '../public/fonts/thmanyahseriftext-Regular.woff2'));
+  const html = `<style>@font-face{font-family:test;src:url('data:font/otf;base64,${otf.toString('base64')}') format('opentype')} .other{src:url('data:font/otf;base64,YWJj')}</style><script>window.readerWorks=true</script>`;
+  assert.equal((await upload('htmlFile', 'reader.html', html)).status, 200);
+  const saved = lastMediaContent.toString('utf8');
+  assert.ok(saved.includes('data:font/woff2;base64,' + woff.toString('base64')));
+  assert.ok(!saved.includes(otf.toString('base64')));
+  assert.ok(saved.includes('data:font/otf;base64,YWJj'));
+  assert.ok(saved.includes('window.readerWorks=true'));
+  assert.ok(Buffer.byteLength(saved) < Buffer.byteLength(html));
 });
