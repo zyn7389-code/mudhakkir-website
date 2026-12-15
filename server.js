@@ -61,6 +61,7 @@ const COMMENTS_FILE = path.join(__dirname, 'data', 'comments.json');
 const ADMIN_CONFIG_FILE = path.join(__dirname, 'data', 'admin_config.json');
 const GITHUB_CONFIG_FILE = path.join(__dirname, 'data', 'github_config.json');
 const UPLOADS_DIR = path.join(__dirname, 'uploads');
+const { buildMediaInventory } = require('./backup-media');
 const PUBLIC_DIR = path.join(__dirname, 'public');
 
 // إنشاء المجلدات والملفات المحلية عند التشغيل خارج بيئة Vercel للقراءة فقط
@@ -3598,13 +3599,23 @@ app.get('/api/admin/backup', requireAdmin, async (req, res) => {
   try {
     let files = readFilesData();
     const ghCreds = extractGitHubCreds(req);
+    let repositorySnapshot = { status: 'unavailable' };
 
     // جلب أحدث نسخة من data/files.json من GitHub إن توفرت بيانات الربط
-    if (ghCreds.token && ghCreds.owner && ghCreds.repo) {
+    if (ghCreds.token && /^[A-Za-z0-9_.-]+$/.test(ghCreds.owner) && /^[A-Za-z0-9_.-]+$/.test(ghCreds.repo)) {
       try {
-        const branchQuery = ghCreds.branch ? `?ref=${encodeURIComponent(ghCreds.branch)}` : '';
+        const repoApi = `https://api.github.com/repos/${encodeURIComponent(ghCreds.owner)}/${encodeURIComponent(ghCreds.repo)}`;
+        const headers = {
+          'User-Agent': 'Mudhakkir-Website-Backup',
+          'Authorization': `Bearer ${ghCreds.token}`,
+          'Accept': 'application/vnd.github+json',
+        };
+        const commitRes = await fetch(`${repoApi}/commits/${encodeURIComponent(ghCreds.branch || 'main')}`, { headers });
+        const commit = commitRes.ok ? await commitRes.json() : null;
+        if (!commit || !/^[a-f0-9]{40}$/i.test(commit.sha || '')) throw new Error('Repository snapshot unavailable');
+        const branchQuery = `?ref=${commit.sha}`;
         const ghRes = await fetch(
-          `https://api.github.com/repos/${encodeURIComponent(ghCreds.owner)}/${encodeURIComponent(ghCreds.repo)}/contents/data/files.json${branchQuery}`,
+          `${repoApi}/contents/data/files.json${branchQuery}`,
           {
             method: 'GET',
             headers: {
@@ -3621,6 +3632,13 @@ app.get('/api/admin/backup', requireAdmin, async (req, res) => {
             const parsed = JSON.parse(decoded);
             if (Array.isArray(parsed)) {
               files = parsed;
+              repositorySnapshot = {
+                status: 'pinned',
+                owner: ghCreds.owner,
+                repo: ghCreds.repo,
+                commit: commit.sha,
+                archiveUrl: `https://github.com/${ghCreds.owner}/${ghCreds.repo}/archive/${commit.sha}.zip`
+              };
             }
           }
         }
@@ -3697,6 +3715,12 @@ app.get('/api/admin/backup', requireAdmin, async (req, res) => {
       postLikes,
       itemSaves,
       privateAccountState,
+      mediaBackup: {
+        repositorySnapshot,
+        references: buildMediaInventory(files),
+        includesMediaBytes: false,
+        note: 'أرشيف GitHub يشمل الملفات الموجودة في المستودع عند الإصدار المحدد. احتفظ بنسخة مستقلة من ملفات Drive والمصادر الخارجية.'
+      },
       backupCoverage: { currentProvider: isHybridStorageEnabled() ? 'supabase' : 'redis', unavailableLegacyState: unavailableLegacyState.sort(), includesSourceCodeOrMediaBytes: false },
     };
 

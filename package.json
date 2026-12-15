@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node server.js",
-    "test": "node --test test/integration.test.js test/material-edit.test.js"
+    "test": "node --test test/integration.test.js test/material-edit.test.js test/backup-media.test.js"
   },
   "keywords": [
     "mudhakkir",
