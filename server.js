@@ -613,6 +613,16 @@ const SHARED_FONT_BY_SHA256 = new Map();
   }
 });
 
+function replaceEmbeddedSharedFonts(html) {
+  return html.replace(/url\((['"]?)data:font\/[^,;]+;base64,([A-Za-z0-9+/=]+)\1\)(?:\s*format\([^)]*\))?/gi, (match, quote, encodedFont) => {
+    const digest = crypto.createHash('sha256').update(Buffer.from(encodedFont, 'base64')).digest('hex');
+    const sharedFont = SHARED_FONT_BY_SHA256.get(digest);
+    return sharedFont
+      ? `url('/fonts/${sharedFont.replace(/\.otf$/, '.woff2')}') format('woff2'), url('/fonts/${sharedFont}') format('opentype')`
+      : match;
+  });
+}
+
 // All currently published interactive files use the same reader template.
 // Patch its known lifecycle points so the original selection, colors,
 // paragraph offsets and rendering logic remain intact.
@@ -648,13 +658,7 @@ app.use('/uploads', (req, res, next) => {
 
   fs.readFile(resolvedPath, 'utf8', (err, html) => {
     if (err) return next(err.code === 'ENOENT' ? undefined : err);
-    const optimizedHtml = html.replace(/url\((['"]?)data:font\/[^,;]+;base64,([A-Za-z0-9+/=]+)\1\)(?:\s*format\([^)]*\))?/gi, (match, quote, encodedFont) => {
-      const digest = crypto.createHash('sha256').update(Buffer.from(encodedFont, 'base64')).digest('hex');
-      const sharedFont = SHARED_FONT_BY_SHA256.get(digest);
-      return sharedFont
-        ? `url('/fonts/${sharedFont.replace(/\.otf$/, '.woff2')}') format('woff2'), url('/fonts/${sharedFont}') format('opentype')`
-        : match;
-    });
+    const optimizedHtml = replaceEmbeddedSharedFonts(html);
 
     res.type('html');
     res.setHeader('Cache-Control', 'public, max-age=31536000, s-maxage=31536000, immutable');
@@ -4696,7 +4700,7 @@ app.get('/api/render-html/:fileId', async (req, res) => {
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
-    res.send(attachReaderAnnotationBridge(htmlContent, 'drive:' + fileId));
+    res.send(attachReaderAnnotationBridge(replaceEmbeddedSharedFonts(htmlContent), 'drive:' + fileId));
   } catch (err) {
     console.error('Error rendering Drive HTML:', err.message);
     if (err.name === 'TimeoutError' || err.name === 'AbortError') return res.status(504).send('انتهت مهلة جلب الملف، يرجى المحاولة لاحقًا');
