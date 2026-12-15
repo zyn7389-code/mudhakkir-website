@@ -5,6 +5,29 @@
 // رابط التواصل والإبلاغ عن الأخطاء عبر واتساب
 const WHATSAPP_FEEDBACK_URL = 'https://wa.me/967770213958';
 
+// Fetch the interactive document only when its preview enters the viewport
+// or the reader explicitly requests the contents.
+function deferReaderPreview(frame, url, onStart) {
+    let started = false;
+    let observer;
+    const start = () => {
+        if (started) return;
+        started = true;
+        if (observer) observer.disconnect();
+        frame.src = url;
+        if (onStart) onStart();
+    };
+    frame.addEventListener('request-reader-preview', start, { once: true });
+    if ('IntersectionObserver' in window) {
+        observer = new IntersectionObserver(entries => {
+            if (entries.some(entry => entry.isIntersecting)) start();
+        });
+        observer.observe(frame);
+    } else {
+        start();
+    }
+}
+
 document.addEventListener('DOMContentLoaded', async () => {
     const params = new URLSearchParams(window.location.search);
     const itemId = params.get('id');
@@ -301,13 +324,12 @@ function renderItem(item) {
         fullscreenBtn.removeAttribute('target');
         fullscreenBtn.onclick = () => recordReadHistory(item.id, item.title);
         if (safeInteractiveIframeSrc) {
-            readerIframe.src = safeInteractiveIframeSrc;
             if (readerTitle) readerTitle.textContent = 'معاينة المطالعة التفاعلية داخل الموقع';
             readerSection.style.display = 'block';
+            deferReaderPreview(readerIframe, safeInteractiveIframeSrc, () => recordReadHistory(item.id, item.title));
         } else {
             readerSection.style.display = 'none';
         }
-        recordReadHistory(item.id, item.title);
     } else {
         interactiveBtn.style.display = 'none';
         readerSection.style.display = 'none';
@@ -860,10 +882,12 @@ function initProfessionalReader(item, isInteractiveHtml) {
     }
 
     function toggleToc() {
+        if (readerIframe) readerIframe.dispatchEvent(new Event('request-reader-preview'));
         if (tocPanel) tocPanel.classList.toggle('hidden');
     }
     if (btnToggleToc) btnToggleToc.addEventListener('click', toggleToc);
     if (btnTbToc) btnTbToc.addEventListener('click', () => {
+        if (readerIframe) readerIframe.dispatchEvent(new Event('request-reader-preview'));
         if (tocPanel) {
             tocPanel.classList.remove('hidden');
             tocPanel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
