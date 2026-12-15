@@ -275,6 +275,31 @@ test('draft updates stay private and one published update is selected for the ho
   }
 });
 
+test('concurrent votes and likes preserve counts and reject duplicate votes', async () => {
+  const created = await fetch(base + '/api/admin/posts', {
+    method: 'POST', headers: { 'x-admin-password': 'integration-test-password', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ type: 'poll', title: 'استفتاء تجريبي', published: true, options: ['الأول', 'الثاني'] })
+  });
+  assert.equal(created.status, 201);
+  const poll = (await created.json()).post;
+  try {
+    const headers = { 'x-forwarded-for': '198.51.100.47' };
+    const vote = visitorId => post(`/api/posts/${poll.id}/vote`, { visitorId, optionId: poll.options[0].id }, headers);
+    const votes = await Promise.all([vote('visitor_test_01'), vote('visitor_test_02'), vote('visitor_test_01')]);
+    assert.deepEqual(votes.map(r => r.status).sort(), [200, 200, 409]);
+    const likes = await Promise.all(['visitor_test_01', 'visitor_test_02'].map(visitorId =>
+      post(`/api/posts/${poll.id}/like`, { visitorId }, headers)));
+    assert.ok(likes.every(r => r.status === 200));
+    const saved = (await (await fetch(base + '/api/posts')).json()).find(p => p.id === poll.id);
+    assert.equal(saved.options[0].votes, 2);
+    assert.equal(saved.likes, 2);
+    assert.equal('_voters' in saved, false);
+    assert.equal('_likers' in saved, false);
+  } finally {
+    await fetch(base + `/api/admin/posts/${poll.id}`, { method: 'DELETE', headers: { 'x-admin-password': 'integration-test-password' } });
+  }
+});
+
 after(async () => {
   await stop(appServer);
   await stop(redisServer);
