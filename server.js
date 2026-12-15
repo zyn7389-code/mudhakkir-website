@@ -5537,7 +5537,7 @@ app.delete('/api/files/:id', requireAdmin, async (req, res) => {
 // ──────────────────────────────────────────────
 // مسارات المستجدات والاستفتاءات (Posts & Polls)
 // ──────────────────────────────────────────────
-const ALLOWED_POST_TYPES = new Set(['working', 'teaser', 'poll']);
+const ALLOWED_POST_TYPES = new Set(['working', 'teaser', 'completed', 'poll']);
 const voteAttempts = new Map();
 
 function checkVoteRateLimit(req, res, next) {
@@ -5615,7 +5615,7 @@ function sanitizePublicPost(post, forAdmin = false) {
     duration: String(post.duration || ''),
     episodesCount: String(post.episodesCount || ''),
     progress: (post.type === 'working' && typeof post.progress === 'number') ? post.progress : null,
-    imageUrl: (post.type === 'teaser' || post.type === 'working')
+    imageUrl: (post.type === 'teaser' || post.type === 'working' || post.type === 'completed')
       ? (!forAdmin && /^data:image\//i.test(imageUrl) ? `/api/posts/${encodeURIComponent(post.id)}/image` : imageUrl)
       : '',
     options: post.type === 'poll' && Array.isArray(post.options)
@@ -5630,7 +5630,8 @@ function sanitizePublicPost(post, forAdmin = false) {
     featured: Boolean(post.featured),
     materialId: String(post.materialId || ''),
     likes: Math.max(0, Number(post.likes) || 0),
-    createdAt: String(post.createdAt || new Date().toISOString())
+    createdAt: String(post.createdAt || new Date().toISOString()),
+    completedAt: post.type === 'completed' ? String(post.completedAt || '') : ''
   };
 }
 
@@ -5638,7 +5639,7 @@ function sortPostsList(posts) {
   return [...posts].sort((a, b) => {
     const pinDiff = (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0);
     if (pinDiff !== 0) return pinDiff;
-    return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+    return new Date(b.completedAt || b.createdAt).getTime() - new Date(a.completedAt || a.createdAt).getTime();
   });
 }
 
@@ -5646,7 +5647,7 @@ function validateAndBuildPost(rawBody, existingPost = null) {
   const input = rawBody && typeof rawBody === 'object' ? rawBody : {};
   const type = typeof input.type === 'string' ? input.type.trim() : (existingPost ? existingPost.type : '');
   if (!ALLOWED_POST_TYPES.has(type)) {
-    return { error: 'نوع المنشور غير صالح (يجب أن يكون working أو teaser أو poll)' };
+    return { error: 'نوع المنشور غير صالح' };
   }
 
   const title = typeof input.title === 'string' ? input.title.trim() : (existingPost ? existingPost.title : '');
@@ -5670,7 +5671,7 @@ function validateAndBuildPost(rawBody, existingPost = null) {
   }
 
   let imageUrl = '';
-  if (type === 'teaser' || type === 'working') {
+  if (type === 'teaser' || type === 'working' || type === 'completed') {
     const rawImg = input.imageUrl !== undefined ? input.imageUrl : (existingPost ? existingPost.imageUrl : '');
     const imgCheck = isSafePostImageUrl(rawImg);
     if (!imgCheck.valid) {
@@ -5744,7 +5745,10 @@ function validateAndBuildPost(rawBody, existingPost = null) {
       featured: published && featured,
       materialId,
       likes: existingPost ? Math.max(0, Number(existingPost.likes) || 0) : 0,
-      createdAt: existingPost ? existingPost.createdAt : new Date().toISOString()
+      createdAt: existingPost ? existingPost.createdAt : new Date().toISOString(),
+      completedAt: type === 'completed'
+        ? (existingPost?.type === 'completed' && existingPost.completedAt ? existingPost.completedAt : new Date().toISOString())
+        : ''
     }
   };
 }

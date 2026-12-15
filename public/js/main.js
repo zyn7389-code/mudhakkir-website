@@ -370,13 +370,14 @@ function renderHomeFeaturedPost() {
     const typeMeta = {
         working: { label: `${getUiSvgIcon('wrench')} قيد العمل`, cls: 'post-badge-working' },
         teaser: { label: `${getUiSvgIcon('sparkle')} قريبًا`, cls: 'post-badge-teaser' },
+        completed: { label: `${getUiSvgIcon('check')} اكتملت`, cls: 'post-badge-completed' },
         poll: { label: `${getUiSvgIcon('chart')} استفتاء`, cls: 'post-badge-poll' }
     };
     const meta = typeMeta[post.type] || typeMeta.working;
     const pinBadge = post.pinned ? `<span class="post-badge post-badge-pinned">${getUiSvgIcon('pin')} مثبّت</span>` : '';
 
     let mediaHtml = '';
-    if ((post.type === 'teaser' || post.type === 'working') && post.imageUrl && isSafeHomePostImageUrl(post.imageUrl)) {
+    if ((post.type === 'teaser' || post.type === 'working' || post.type === 'completed') && post.imageUrl && isSafeHomePostImageUrl(post.imageUrl)) {
         mediaHtml = `
             <div class="post-card-media">
                 <img src="${escapeHtml(post.imageUrl)}" alt="${escapeHtml(post.title)}" loading="lazy" referrerpolicy="no-referrer">
@@ -463,7 +464,7 @@ function renderHomeFeaturedPost() {
                     <span class="post-badge ${meta.cls}">${meta.label}</span>
                     ${pinBadge}
                 </div>
-                <span class="post-card-date">${escapeHtml(formatArabicDate(post.createdAt))}</span>
+                <span class="post-card-date">${post.type === 'completed' ? 'اكتملت في ' : ''}${escapeHtml(formatArabicDate(post.completedAt || post.createdAt))}</span>
             </div>
             <h3 class="post-card-title">${escapeHtml(post.title)}</h3>
             ${post.body ? `<p class="post-card-body">${escapeHtml(post.body)}</p>` : ''}
@@ -546,6 +547,7 @@ function renderHomeFeaturedPost() {
             const typeLabels = {
                 working: '🛠️ قيد العمل',
                 teaser: '✨ قريبًا',
+                completed: '✅ اكتملت',
                 poll: '📊 استفتاء'
             };
             const badge = typeLabels[post.type] || '📢 مستجد';

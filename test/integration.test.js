@@ -246,6 +246,19 @@ test('draft updates stay private and one published update is selected for the ho
     assert.equal((await (await admin('/api/admin/posts', 'GET')).json()).find(p => p.id === live.id).imageUrl, 'data:image/jpeg;base64,/9j/2Q==');
     assert.equal((await fetch(base + `/api/posts/${live.id}/image`)).status, 200);
 
+    const completedResponse = await admin(`/api/admin/posts/${live.id}`, 'PUT', { type: 'completed', body: 'اكتمل إعداد المحاضرة' });
+    assert.equal(completedResponse.status, 200);
+    const completed = (await completedResponse.json()).post;
+    assert.equal(completed.id, live.id);
+    assert.equal(completed.type, 'completed');
+    assert.equal(completed.createdAt, live.createdAt);
+    assert.ok(Date.parse(completed.completedAt) >= Date.parse(live.createdAt));
+    assert.equal(completed.imageUrl, `/api/posts/${live.id}/image`);
+    assert.equal((await (await fetch(base + '/api/posts')).json()).find(p => p.id === live.id).body, 'اكتمل إعداد المحاضرة');
+    const revisedResponse = await admin(`/api/admin/posts/${live.id}`, 'PUT', { title: 'خبر الإتمام' });
+    assert.equal(revisedResponse.status, 200);
+    assert.equal((await revisedResponse.json()).post.completedAt, completed.completedAt);
+
     const invalidLink = await admin(`/api/admin/posts/${live.id}`, 'PUT', { materialId: 'not-a-material' });
     assert.equal(invalidLink.status, 400);
     const publishedDraft = await admin(`/api/admin/posts/${draft.id}`, 'PUT', { published: true, featured: true });

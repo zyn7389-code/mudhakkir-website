@@ -171,7 +171,13 @@
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
 
-        if (type === 'poll') {
+        if (type === 'completed') {
+            ctx.beginPath();
+            ctx.moveTo(cx - 10, cy);
+            ctx.lineTo(cx - 2, cy + 8);
+            ctx.lineTo(cx + 12, cy - 9);
+            ctx.stroke();
+        } else if (type === 'poll') {
             ctx.beginPath();
             ctx.moveTo(cx - 8, cy + 9);
             ctx.lineTo(cx - 8, cy + 1);
@@ -549,6 +555,7 @@
         const headlineMap = {
             teaser: 'قريبًا على موقع مُذَكِّر.',
             working: 'قيد العمل على موقع مُذَكِّر.',
+            completed: 'اكتمل العمل على هذه المادة.',
             poll: 'استفتاء مكتبة مُذَكِّر'
         };
         const headlineText = headlineMap[post.type] || headlineMap.working;

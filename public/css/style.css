@@ -3880,6 +3880,12 @@ mark.mudhakkir-highlight {
     border-color: rgba(155, 89, 182, 0.5);
 }
 
+.post-badge-completed {
+    background: rgba(35, 135, 85, 0.2);
+    color: #a9efc4;
+    border-color: rgba(90, 198, 132, 0.6);
+}
+
 .post-badge-poll {
     background: rgba(74, 14, 46, 0.7);
     color: #ffd970;

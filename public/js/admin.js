@@ -1593,7 +1593,7 @@ function setupPostsManager() {
         body.textContent = document.getElementById('post-body')?.value.trim() || '';
         const label = document.createElement('span');
         label.className = 'post-badge';
-        label.textContent = ({ working: 'قيد العمل', teaser: 'قريبًا', poll: 'استفتاء' })[postTypeSelect.value];
+        label.textContent = ({ working: 'قيد العمل', teaser: 'قريبًا', completed: 'اكتملت', poll: 'استفتاء' })[postTypeSelect.value];
         preview.append(label, title, body);
         const imageUrl = document.getElementById('post-image-url')?.value.trim();
         if (postTypeSelect.value !== 'poll' && imageUrl && (/^https:\/\//i.test(imageUrl) || /^\/(?!\/)/.test(imageUrl) || /^data:image\/(jpeg|webp);base64,/i.test(imageUrl))) {
@@ -1649,7 +1649,7 @@ function setupPostsManager() {
             payload.speaker = speaker;
             payload.duration = duration;
             payload.episodesCount = episodesCount;
-        } else if (type === 'teaser') {
+        } else if (type === 'teaser' || type === 'completed') {
             payload.imageUrl = imageUrl;
             payload.mediaKind = mediaKind;
             payload.speaker = speaker;
@@ -1713,6 +1713,12 @@ function setupPostsManager() {
 
             if (action === 'edit') {
                 fillPostFormForEdit(post);
+            } else if (action === 'complete') {
+                fillPostFormForEdit(post);
+                postTypeSelect.value = 'completed';
+                postTypeSelect.dispatchEvent(new Event('change'));
+                showToast('راجع نص الإعلان ثم اضغط حفظ التعديلات لنشر الإتمام', 'success');
+                document.getElementById('post-body')?.focus({ preventScroll: true });
             } else if (action === 'toggle-pin') {
                 await quickUpdatePost(post, { ...post, pinned: !post.pinned }, post.pinned ? 'تم إلغاء التثبيت' : 'تم التثبيت في الأعلى');
             } else if (action === 'toggle-poll') {
@@ -1918,6 +1924,7 @@ function renderAdminPosts(posts) {
     const typeLabels = {
         working: `${getUiSvgIcon('wrench')} قيد العمل`,
         teaser: `${getUiSvgIcon('sparkle')} تشويق وقريبًا`,
+        completed: `${getUiSvgIcon('check')} اكتملت`,
         poll: `${getUiSvgIcon('chart')} استفتاء`
     };
 
@@ -1938,6 +1945,9 @@ function renderAdminPosts(posts) {
         const togglePollBtn = post.type === 'poll'
             ? `<button type="button" class="btn btn-outline btn-sm" data-action="toggle-poll" data-post-id="${escapeHtml(post.id)}">${post.pollClosed ? `${getUiSvgIcon('unlock')} فتح التصويت` : `${getUiSvgIcon('lock')} إغلاق التصويت`}</button>`
             : '';
+        const completeBtn = post.type === 'working' || post.type === 'teaser'
+            ? `<button type="button" class="btn btn-outline btn-sm" data-action="complete" data-post-id="${escapeHtml(post.id)}">${getUiSvgIcon('check')} إعلان الإتمام</button>`
+            : '';
 
         return `
             <div class="updates-admin-item" style="background: rgba(0,0,0,0.22); border: 1px solid var(--border); border-radius: 10px; padding: 14px; margin-bottom: 10px;">
@@ -1957,6 +1967,7 @@ function renderAdminPosts(posts) {
                     </div>
                     <div style="display: flex; gap: 6px; flex-wrap: wrap;">
                         <button type="button" class="btn btn-outline btn-sm" data-action="edit" data-post-id="${escapeHtml(post.id)}">${getUiSvgIcon('edit')} تعديل</button>
+                        ${completeBtn}
                         <button type="button" class="btn btn-outline btn-sm" data-action="toggle-pin" data-post-id="${escapeHtml(post.id)}">${post.pinned ? 'إلغاء التثبيت' : `${getUiSvgIcon('pin')} تثبيت`}</button>
                         ${togglePollBtn}
                         <button type="button" class="btn btn-danger btn-sm" data-action="delete" data-post-id="${escapeHtml(post.id)}">${getUiSvgIcon('trash')} حذف</button>
