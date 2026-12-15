@@ -205,6 +205,7 @@ function buildUpdateCardHtml(post) {
             </div>
             <h2 class="post-card-title">${escapeHtml(post.title)}</h2>
             ${post.body ? `<p class="post-card-body">${escapeHtml(post.body)}</p>` : ''}
+            ${post.materialId ? `<a class="btn btn-outline btn-sm" href="item.html?id=${encodeURIComponent(post.materialId)}">فتح المادة في المكتبة</a>` : ''}
             ${mediaHtml}
             ${progressHtml}
             ${pollHtml}

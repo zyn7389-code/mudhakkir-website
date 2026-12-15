@@ -353,7 +353,8 @@ async function fetchHomeFeaturedPost() {
             section.classList.add('hidden');
             return;
         }
-        homeFeaturedPostData = posts[0];
+        homeFeaturedPostData = posts.find(post => post.featured) ||
+            [...posts].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))[0];
         renderHomeFeaturedPost();
         section.classList.remove('hidden');
     } catch {
@@ -466,6 +467,7 @@ function renderHomeFeaturedPost() {
             </div>
             <h3 class="post-card-title">${escapeHtml(post.title)}</h3>
             ${post.body ? `<p class="post-card-body">${escapeHtml(post.body)}</p>` : ''}
+            ${post.materialId ? `<a class="btn btn-outline btn-sm" href="item.html?id=${encodeURIComponent(post.materialId)}">فتح المادة في المكتبة</a>` : ''}
             ${mediaHtml}
             ${progressHtml}
             ${pollHtml}
