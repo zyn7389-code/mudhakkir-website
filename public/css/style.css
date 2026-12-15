@@ -3918,14 +3918,11 @@ mark.mudhakkir-highlight {
     overflow: hidden;
     border: 1px solid var(--border);
     background: #12060b;
-    max-height: 280px;
 }
 
 .post-card-media img {
     width: 100%;
     height: auto;
-    max-height: 280px;
-    object-fit: cover;
     display: block;
 }
 
