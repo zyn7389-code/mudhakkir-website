@@ -5662,6 +5662,77 @@ function isSafePostImageUrl(rawUrl) {
 
 const ALLOWED_POST_MEDIA_KINDS = new Set(['general', 'lecture', 'series']);
 
+// Keep post content and engagement in the same versioned document so an
+// administrator edit cannot overwrite a concurrent vote or like.
+async function readPostStateSnapshot(stateId, redisKey, empty) {
+  if (isHybridStorageEnabled()) {
+    if (!hasSupabaseStorageConfig()) throw new Error('Supabase post storage unavailable');
+    const query = new URLSearchParams({ key: `eq.${scopedStateId(stateId)}`, select: 'value,updated_at' });
+    const response = await fetch(`${SUPABASE_REST_URL}/rest/v1/${SUPABASE_STATE_TABLE}?${query}`, {
+      headers: getSupabaseRequestHeaders({ Accept: 'application/json' })
+    });
+    if (!response.ok) throw new Error('Post storage read failed');
+    const rows = await response.json();
+    if (!Array.isArray(rows) || rows.length > 1) throw new Error('Invalid post snapshot');
+    if (rows.length) {
+      if (!Number.isFinite(Date.parse(rows[0].updated_at))) throw new Error('Invalid post version');
+      return { value: rows[0].value, version: rows[0].updated_at };
+    }
+    const legacy = await readUpstashJsonValue(redisKey);
+    return { value: legacy.found ? legacy.value : empty, version: null };
+  }
+  if (hasRedisConfig()) {
+    const raw = await analyticsCommand(['GET', redisKey]);
+    return { value: raw === null ? empty : JSON.parse(raw), raw };
+  }
+  if (IS_VERCEL) throw new Error('Persistent post storage unavailable');
+  const local = stateId === 'posts' ? memoryPosts : stateId === 'post_votes' ? memoryPostVotes : memoryPostLikes;
+  return { value: JSON.parse(JSON.stringify(local)), local: true };
+}
+
+async function mutatePosts(apply) {
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const snapshot = await readPostStateSnapshot('posts', POSTS_REDIS_KEY, []);
+    if (!Array.isArray(snapshot.value)) throw new Error('Invalid posts data');
+    const result = await apply(snapshot.value);
+    if (result?.unchanged) return result;
+    if (snapshot.local) {
+      memoryPosts = snapshot.value;
+      return result;
+    }
+    if (isHybridStorageEnabled()) {
+      const version = await commitVersionedSupabaseState('posts', snapshot, snapshot.value);
+      if (!version) continue;
+      if (hasRedisConfig()) {
+        try {
+          await analyticsCommand(['EVAL', REFRESH_SAVES_COPY, 3, `${REDIS_KEY_PREFIX}:posts-copy-version`,
+            POSTS_REDIS_KEY, HYBRID_CACHE_PREFIX + 'posts', String(Date.parse(version)),
+            JSON.stringify(snapshot.value), JSON.stringify(snapshot.value), String(HYBRID_CACHE_TTL_SECONDS)]);
+        } catch (err) { console.warn('Posts copy refresh failed:', err.message); }
+      }
+      return result;
+    }
+    const version = snapshot.raw === null ? 'missing' : crypto.createHash('sha1').update(snapshot.raw).digest('hex');
+    const reply = await analyticsCommand(['EVAL', COMMIT_STATS, 1, POSTS_REDIS_KEY, version, JSON.stringify(snapshot.value)]);
+    if (Array.isArray(reply) && reply[0] === 1) return result;
+    if (!Array.isArray(reply) || reply[0] !== 0) throw new Error('Invalid posts commit');
+  }
+  throw new Error('Too many concurrent post updates');
+}
+
+async function loadPostParticipants(post, kind) {
+  const field = kind === 'vote' ? '_voters' : '_likers';
+  if (!Array.isArray(post[field])) {
+    const snapshot = await readPostStateSnapshot(kind === 'vote' ? 'post_votes' : 'post_likes',
+      kind === 'vote' ? POST_VOTES_REDIS_KEY : POST_LIKES_REDIS_KEY, {});
+    if (!snapshot.value || typeof snapshot.value !== 'object' || Array.isArray(snapshot.value)) throw new Error('Invalid participants');
+    const existing = snapshot.value[post.id];
+    if (existing !== undefined && !Array.isArray(existing)) throw new Error('Invalid participant list');
+    post[field] = existing ? [...existing] : [];
+  }
+  return post[field];
+}
+
 function sanitizePublicPost(post, forAdmin = false) {
   if (!post || typeof post !== 'object') return null;
   const mediaKind = ALLOWED_POST_MEDIA_KINDS.has(post.mediaKind) ? post.mediaKind : 'general';
@@ -5914,7 +5985,7 @@ app.get('/api/posts/:id/image', async (req, res) => {
 app.get('/api/posts', async (req, res) => {
   try {
     const posts = await readPostsDataAsync();
-    const sorted = sortPostsList(posts.filter(post => post.published !== false)).map(sanitizePublicPost).filter(Boolean);
+    const sorted = sortPostsList(posts.filter(post => post.published !== false)).map(post => sanitizePublicPost(post)).filter(Boolean);
     // Public content can be shared briefly at the edge. Admin reads use a
     // separate authenticated route, and browsers revalidate on each visit.
     res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=15');
@@ -5942,13 +6013,12 @@ app.post('/api/admin/posts', requireAdmin, async (req, res) => {
     if (result.error) {
       return res.status(400).json({ error: result.error });
     }
-    const posts = await readPostsDataAsync();
-    if (result.post.featured) posts.forEach(post => { post.featured = false; });
-    posts.unshift(result.post);
-    const saved = await writePostsDataAsync(posts);
-    if (!saved && hasRedisConfig()) {
-      return res.status(500).json({ error: 'تعذر حفظ المنشور في قاعدة البيانات' });
-    }
+    result.post._voters = [];
+    result.post._likers = [];
+    await mutatePosts(posts => {
+      if (result.post.featured) posts.forEach(post => { post.featured = false; });
+      posts.unshift(result.post);
+    });
     res.status(201).json({ success: true, post: sanitizePublicPost(result.post) });
   } catch (err) {
     console.error('POST /api/admin/posts error:', err);
@@ -5960,21 +6030,17 @@ app.post('/api/admin/posts', requireAdmin, async (req, res) => {
 app.put('/api/admin/posts/:id', requireAdmin, async (req, res) => {
   try {
     const id = String(req.params.id || '').trim();
-    const posts = await readPostsDataAsync();
-    const idx = posts.findIndex(p => p.id === id);
-    if (idx === -1) {
-      return res.status(404).json({ error: 'المنشور غير موجود' });
-    }
-    const result = validateAndBuildPost(req.body, posts[idx]);
-    if (result.error) {
-      return res.status(400).json({ error: result.error });
-    }
-    if (result.post.featured) posts.forEach(post => { post.featured = false; });
-    posts[idx] = result.post;
-    const saved = await writePostsDataAsync(posts);
-    if (!saved && hasRedisConfig()) {
-      return res.status(500).json({ error: 'تعذر حفظ تعديل المنشور' });
-    }
+    const result = await mutatePosts(posts => {
+      const idx = posts.findIndex(p => p.id === id);
+      if (idx === -1) return { unchanged: true, status: 404, error: 'المنشور غير موجود' };
+      const built = validateAndBuildPost(req.body, posts[idx]);
+      if (built.error) return { unchanged: true, status: 400, error: built.error };
+      for (const field of ['_voters', '_likers']) if (Array.isArray(posts[idx][field])) built.post[field] = posts[idx][field];
+      if (built.post.featured) posts.forEach(post => { post.featured = false; });
+      posts[idx] = built.post;
+      return built;
+    });
+    if (result.error) return res.status(result.status).json({ error: result.error });
     res.json({ success: true, post: sanitizePublicPost(result.post) });
   } catch (err) {
     console.error('PUT /api/admin/posts/:id error:', err);
@@ -5986,24 +6052,14 @@ app.put('/api/admin/posts/:id', requireAdmin, async (req, res) => {
 app.delete('/api/admin/posts/:id', requireAdmin, async (req, res) => {
   try {
     const id = String(req.params.id || '').trim();
-    const posts = await readPostsDataAsync();
-    const filtered = posts.filter(p => p.id !== id);
-    if (filtered.length === posts.length) {
+    const removed = await mutatePosts(posts => {
+      const idx = posts.findIndex(p => p.id === id);
+      if (idx === -1) return { unchanged: true };
+      posts.splice(idx, 1);
+      return { removed: true };
+    });
+    if (!removed.removed) {
       return res.status(404).json({ error: 'المنشور غير موجود' });
-    }
-    const saved = await writePostsDataAsync(filtered);
-    if (!saved && hasRedisConfig()) {
-      return res.status(500).json({ error: 'تعذر حذف المنشور من قاعدة البيانات' });
-    }
-    const votesData = await readPostVotesDataAsync();
-    if (votesData[id]) {
-      delete votesData[id];
-      await writePostVotesDataAsync(votesData);
-    }
-    const likesData = await readPostLikesDataAsync();
-    if (likesData[id]) {
-      delete likesData[id];
-      await writePostLikesDataAsync(likesData);
     }
     res.json({ success: true, message: 'تم حذف المنشور بنجاح' });
   } catch (err) {
@@ -6021,57 +6077,32 @@ app.post('/api/posts/:id/vote', checkVoteRateLimit, async (req, res) => {
       return res.status(400).json({ error: 'يرجى اختيار أحد خيارات الاستفتاء' });
     }
 
-    const posts = await readPostsDataAsync();
-    const idx = posts.findIndex(p => p.id === id);
-    if (idx === -1 || posts[idx].published === false) {
-      return res.status(404).json({ error: 'الاستفتاء غير موجود' });
-    }
-
-    const post = posts[idx];
-    if (post.type !== 'poll') {
-      return res.status(400).json({ error: 'هذا المنشور ليس استفتاءً' });
-    }
-    if (post.pollClosed) {
-      return res.status(403).json({ error: 'تم إغلاق التصويت في هذا الاستفتاء' });
-    }
-
-    const optIdx = Array.isArray(post.options) ? post.options.findIndex(o => o.id === optionId) : -1;
-    if (optIdx === -1) {
-      return res.status(400).json({ error: 'خيار التصويت غير صالح' });
-    }
-
     const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown').split(',')[0].trim();
     const rawVisitorId = (req.body && typeof req.body.visitorId === 'string') ? req.body.visitorId.trim().slice(0, 80) : '';
     const cleanVisitorId = /^[A-Za-z0-9_-]{8,80}$/.test(rawVisitorId) ? rawVisitorId : '';
     const actorKey = cleanVisitorId || ip;
     const voterFingerprint = crypto.createHmac('sha256', SESSION_SECRET).update(`${actorKey}:${id}`).digest('hex');
 
-    const votesData = await readPostVotesDataAsync();
-    const votersList = Array.isArray(votesData[id]) ? votesData[id] : [];
-    if (votersList.includes(voterFingerprint)) {
-      return res.status(409).json({
-        error: 'لقد قمت بالتصويت في هذا الاستفتاء مسبقاً',
-        alreadyVoted: true,
-        post: sanitizePublicPost(post)
-      });
-    }
-
-    post.options[optIdx].votes = (Number(post.options[optIdx].votes) || 0) + 1;
-    votersList.push(voterFingerprint);
-    votesData[id] = votersList;
-
-    const [postsSaved, votesSaved] = await Promise.all([
-      writePostsDataAsync(posts),
-      writePostVotesDataAsync(votesData)
-    ]);
-    if ((!postsSaved || !votesSaved) && hasRedisConfig()) {
-      return res.status(500).json({ error: 'تعذر تسجيل الصوت، يرجى المحاولة مجدداً' });
-    }
+    const result = await mutatePosts(async posts => {
+      const post = posts.find(p => p.id === id && p.published !== false);
+      if (!post) return { unchanged: true, status: 404, error: 'الاستفتاء غير موجود' };
+      if (post.type !== 'poll') return { unchanged: true, status: 400, error: 'هذا المنشور ليس استفتاءً' };
+      if (post.pollClosed) return { unchanged: true, status: 403, error: 'تم إغلاق التصويت في هذا الاستفتاء' };
+      const option = Array.isArray(post.options) && post.options.find(o => o.id === optionId);
+      if (!option) return { unchanged: true, status: 400, error: 'خيار التصويت غير صالح' };
+      const voters = await loadPostParticipants(post, 'vote');
+      if (voters.includes(voterFingerprint)) return { unchanged: true, status: 409, alreadyVoted: true,
+        error: 'لقد قمت بالتصويت في هذا الاستفتاء مسبقاً', post: sanitizePublicPost(post) };
+      voters.push(voterFingerprint);
+      option.votes = (Number(option.votes) || 0) + 1;
+      return { post: sanitizePublicPost(post) };
+    });
+    if (result.error) return res.status(result.status).json(result);
 
     res.json({
       success: true,
       votedOptionId: optionId,
-      post: sanitizePublicPost(post)
+      post: result.post
     });
   } catch (err) {
     console.error('POST /api/posts/:id/vote error:', err);
@@ -6306,47 +6337,25 @@ app.get('/api/admin/proxy-yt-thumb', requireAdmin, async (req, res) => {
 app.post('/api/posts/:id/like', checkVoteRateLimit, async (req, res) => {
   try {
     const id = String(req.params.id || '').trim();
-    const posts = await readPostsDataAsync();
-    const idx = posts.findIndex(p => p.id === id);
-    if (idx === -1 || posts[idx].published === false) {
-      return res.status(404).json({ error: 'المنشور غير موجود' });
-    }
-
-    const post = posts[idx];
     const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown').split(',')[0].trim();
     const rawVisitorId = (req.body && typeof req.body.visitorId === 'string') ? req.body.visitorId.trim().slice(0, 80) : '';
     const cleanVisitorId = /^[A-Za-z0-9_-]{8,80}$/.test(rawVisitorId) ? rawVisitorId : '';
     const actorKey = cleanVisitorId || ip;
     const likerFingerprint = crypto.createHmac('sha256', SESSION_SECRET).update(`${actorKey}:${id}:like`).digest('hex');
 
-    const likesData = await readPostLikesDataAsync();
-    const likersList = Array.isArray(likesData[id]) ? likesData[id] : [];
-    const existingIdx = likersList.indexOf(likerFingerprint);
-
-    let liked = false;
-    let currentLikes = Math.max(0, Number(post.likes) || 0);
-    if (existingIdx !== -1) {
-      likersList.splice(existingIdx, 1);
-      currentLikes = Math.max(0, currentLikes - 1);
-      liked = false;
-    } else {
-      likersList.push(likerFingerprint);
-      currentLikes = currentLikes + 1;
-      liked = true;
-    }
-
-    post.likes = currentLikes;
-    likesData[id] = likersList;
-
-    const [postsSaved, likesSaved] = await Promise.all([
-      writePostsDataAsync(posts),
-      writePostLikesDataAsync(likesData)
-    ]);
-    if ((!postsSaved || !likesSaved) && hasRedisConfig()) {
-      return res.status(500).json({ error: 'تعذر حفظ التفاعل، يرجى المحاولة مجدداً' });
-    }
-
-    res.json({ liked, likes: currentLikes });
+    const result = await mutatePosts(async posts => {
+      const post = posts.find(p => p.id === id && p.published !== false);
+      if (!post) return { unchanged: true, error: 'المنشور غير موجود' };
+      const likers = await loadPostParticipants(post, 'like');
+      const existing = likers.indexOf(likerFingerprint);
+      const liked = existing === -1;
+      if (liked) likers.push(likerFingerprint);
+      else likers.splice(existing, 1);
+      post.likes = Math.max(0, (Number(post.likes) || 0) + (liked ? 1 : -1));
+      return { liked, likes: post.likes };
+    });
+    if (result.error) return res.status(404).json({ error: result.error });
+    res.json(result);
   } catch (err) {
     console.error('POST /api/posts/:id/like error:', err);
     res.status(500).json({ error: 'حدث خطأ أثناء تسجيل الإعجاب' });
