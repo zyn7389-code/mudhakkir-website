@@ -4603,8 +4603,7 @@ app.get('/api/proxy-pdf/:id', (req, res) => {
       const webPath = localPublicPath
         ? path.relative(PUBLIC_DIR, localPublicPath).replace(/\\/g, '/')
         : (cleanRel.startsWith('pdfs/') ? cleanRel : `pdfs/${baseName}`);
-      const proto = req.headers['x-forwarded-proto'] || req.protocol || 'https';
-      targetUrl = `${proto}://${req.headers.host}/${webPath.split('/').map(encodeURIComponent).join('/')}`;
+      targetUrl = '/' + webPath.split('/').map(encodeURIComponent).join('/');
     }
 
     res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=3600');
