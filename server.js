@@ -328,10 +328,12 @@ app.get('/service-worker.js', (req, res) => {
 });
 
 function getRequestBaseUrl(req) {
-  const protoRaw = req.headers['x-forwarded-proto'] || req.protocol || 'https';
-  const proto = String(protoRaw).split(',')[0].trim() || 'https';
-  const host = req.headers.host || 'mudhakkir-website-o58u.vercel.app';
-  return `${proto}://${host}`;
+  if (isProduction) return 'https://mudhakkir-website-o58u.vercel.app';
+  const preview = String(process.env.VERCEL_URL || '').trim().toLowerCase();
+  if (IS_VERCEL && /^[a-z0-9-]+\.vercel\.app$/.test(preview)) return 'https://' + preview;
+  const host = String(req.headers.host || '');
+  if (!IS_VERCEL && /^(?:localhost|127\.0\.0\.1)(?::[0-9]{1,5})?$/.test(host)) return 'http://' + host;
+  return 'https://mudhakkir-website-o58u.vercel.app';
 }
 
 app.get('/robots.txt', (req, res) => {
@@ -462,9 +464,7 @@ app.get(['/item.html', '/item'], (req, res, next) => {
       return res.status(404).send(html);
     }
 
-    const proto = req.headers['x-forwarded-proto'] || req.protocol || 'https';
-    const host = req.headers.host || 'mudhakkir-website-o58u.vercel.app';
-    const origin = `${proto}://${host}`;
+    const origin = getRequestBaseUrl(req);
 
     const rawTitle = `${item.title || 'مادة علمية'}${item.speaker ? ` — ${item.speaker}` : ''} | مُذَكِّر`;
     const rawDesc = (item.description || 'اطّلع على التفريغ العلمي المراجَع والمفهرس بصيغتي PDF والملف التفاعلي في مكتبة مُذَكِّر.')
@@ -523,9 +523,7 @@ app.get(['/updates', '/updates.html'], async (req, res, next) => {
       return res.send(html);
     }
 
-    const proto = req.headers['x-forwarded-proto'] || req.protocol || 'https';
-    const host = req.headers.host || 'mudhakkir-website-o58u.vercel.app';
-    const origin = `${proto}://${host}`;
+    const origin = getRequestBaseUrl(req);
 
     const rawTitle = `${post.title || 'مستجد'} | مُذَكِّر`;
     let rawDesc = typeof post.body === 'string' ? post.body.replace(/\s+/g, ' ').trim() : '';

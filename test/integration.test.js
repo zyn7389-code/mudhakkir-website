@@ -1350,3 +1350,18 @@ test('local PDF redirect ignores untrusted host and forwarded protocol', async (
   assert.match(response.headers.get('location'), /^\/pdfs\//);
   assert.ok(!response.headers.get('location').includes('attacker.example'));
 });
+
+test('sharing metadata and sitemap do not trust request host headers', async () => {
+  const headers = { host: 'attacker.example', 'x-forwarded-proto': 'https' };
+  const item = catalog.find(file => file.id);
+  const page = await fetch(base + '/item.html?id=' + encodeURIComponent(item.id), { headers });
+  assert.equal(page.status, 200);
+  const html = await page.text();
+  assert.doesNotMatch(html, /attacker\.example/);
+  assert.match(html, /https:\/\/mudhakkir-website-o58u\.vercel\.app\/item\.html/);
+  for (const route of ['/robots.txt', '/sitemap.xml']) {
+    const response = await fetch(base + route, { headers });
+    assert.equal(response.status, 200);
+    assert.doesNotMatch(await response.text(), /attacker\.example/);
+  }
+});
