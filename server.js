@@ -786,7 +786,7 @@ function attachReaderAnnotationBridge(html, documentRef) {
   if (![start, storage, initial, save].every(anchor => html.includes(anchor)) || !end.test(html)) return html;
 
   return html
-    .replace(start, '<script src="/js/annotation-sync.js?v=20261214-3"></script>' + start)
+    .replace(start, '<script src="/js/annotation-sync.js?v=20261214-3"></script><script defer data-reader src="/js/wird.js?v=1"></script>' + start)
     .replace(storage, 'var mdAnnotations=null;function ls(k,v){try{if(v===undefined)return JSON.parse(localStorage.getItem(k));if(k===KEY&&mdAnnotations&&v===st){mdAnnotations.captureReading(st.last,st.p);v=mdAnnotations.legacyStorageValue(v)}localStorage.setItem(k,JSON.stringify(v))}catch(e){return null}}')
     .replace(initial, initial + 'if(window.MudhakkirAnnotations){mdAnnotations=window.MudhakkirAnnotations.connect(' +
       JSON.stringify(documentRef) + ',st.hl,st.bk||{},st.nt||{},{last:st.last,p:st.p});Object.assign(st,mdAnnotations.initialState())}')
