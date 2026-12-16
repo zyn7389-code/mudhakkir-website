@@ -118,3 +118,24 @@ test('a temporary item API failure keeps the visitor on the material page', asyn
   assert.match(notice, /أعد تحميل الصفحة/);
   assert.equal(window.location.href, '/item.html?id=example');
 });
+
+test('scrolling past Drive does not load it and explicit actions share one preview', () => {
+  const button = new EventTarget();
+  button.remove = () => {};
+  const frame = new EventTarget();
+  frame.parentElement = {};
+  frame.before = el => assert.equal(el, button);
+  const context = vm.createContext({
+    window: {}, document: { addEventListener() {}, createElement: () => button }
+  });
+  vm.runInContext(script, context);
+  let starts = 0;
+  context.deferReaderPreview(frame, '/api/render-html/doc?v=1', () => starts++);
+  assert.equal(frame.hidden, true);
+  assert.equal(frame.src, undefined);
+  button.dispatchEvent(new Event('click'));
+  frame.dispatchEvent(new Event('request-reader-preview'));
+  assert.equal(frame.hidden, false);
+  assert.equal(frame.src, '/api/render-html/doc?v=1');
+  assert.equal(starts, 1);
+});

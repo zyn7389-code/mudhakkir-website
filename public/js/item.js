@@ -5,8 +5,7 @@
 // رابط التواصل والإبلاغ عن الأخطاء عبر واتساب
 const WHATSAPP_FEEDBACK_URL = 'https://wa.me/967770213958';
 
-// Fetch the interactive document only when its preview enters the viewport
-// or the reader explicitly requests the contents.
+// Drive previews require an explicit request, even when scrolling past the frame.
 function deferReaderPreview(frame, url, onStart) {
     let started = false;
     let observer;
@@ -23,11 +22,14 @@ function deferReaderPreview(frame, url, onStart) {
         if (onStart) onStart();
     };
     frame.addEventListener('request-reader-preview', start, { once: true });
-    if (window.navigator?.connection?.saveData && frame.parentElement) {
+    const saveData = window.navigator?.connection?.saveData;
+    if (frame.parentElement && (saveData || url.startsWith('/api/render-html/'))) {
         manualButton = document.createElement('button');
         manualButton.type = 'button';
         manualButton.className = 'btn btn-outline reader-load-preview';
-        manualButton.textContent = 'تحميل المعاينة التفاعلية (توفير البيانات مفعّل)';
+        manualButton.textContent = saveData
+            ? 'تحميل المعاينة التفاعلية (توفير البيانات مفعّل)'
+            : 'عرض المعاينة التفاعلية';
         manualButton.addEventListener('click', start, { once: true });
         frame.hidden = true;
         frame.before(manualButton);
@@ -1078,7 +1080,7 @@ async function renderItemDetailCover(item) {
             const transcriber = escapeHtml((item && item.transcriber) || 'زين العابدين الخولاني');
             coverFallback.innerHTML = `
                 <div class="mudhakkir-card-header-cover" style="height: 100%; padding: 24px 16px;">
-                    <img src="assets/logo.jpg" alt="شعار مذكر" class="mchc-logo">
+                    <img src="assets/brand-320.jpg" alt="شعار مذكر" class="mchc-logo">
                     <div class="mchc-title">${title}</div>
                     <div class="mchc-speaker">🎙️ ${speaker}</div>
                     <div class="mchc-transcriber">تفريغ ومراجعة: ${transcriber}</div>
