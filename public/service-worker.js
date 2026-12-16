@@ -5,7 +5,9 @@
  */
 
 const CACHE_NAME = 'mudhakkir-pwa-v61';
+const READER_ROTATION = '/js/reader-rotate.js?v=4';
 const STATIC_ASSETS = [
+  READER_ROTATION,
   '/',
   '/library.html',
   '/about.html',
@@ -16,7 +18,7 @@ const STATIC_ASSETS = [
   '/css/style.css?v=20261216-light',
   '/js/wird.js?v=2',
   '/css/wird.css?v=2',
-  '/js/common.js?v=20261216-rotate3',
+  '/js/common.js?v=20261216-rotate4',
   '/js/main.js?v=20261216-delivery',
   '/js/library.js?v=20261216-light',
   '/js/reader.js?v=20261216-light',
@@ -163,6 +165,23 @@ self.addEventListener('fetch', (event) => {
   // Reader files can exceed 1 MB. Reuse fresh cached copies instead of downloading
   // the whole document again on every visit; refresh only after their cache lifetime.
   const lowerPath = url.pathname.toLowerCase();
+  // Previously saved documents may still reference a clipped reader. Reuse
+  // the small updated script without re-downloading their full HTML.
+  if (lowerPath === '/js/reader-rotate.js' && ['1','2','3'].includes(url.searchParams.get('v'))) {
+    event.respondWith(caches.open(CACHE_NAME).then(async cache => {
+      const fixed = await cache.match(READER_ROTATION);
+      if (fixed) return fixed;
+      try {
+        const response = await fetch(READER_ROTATION);
+        if (response.ok) {
+          event.waitUntil(cache.put(READER_ROTATION, response.clone()));
+          return response;
+        }
+      } catch {}
+      return (await cache.match(event.request)) || fetch(event.request);
+    }));
+    return;
+  }
   if (isRenderHtmlRequest(lowerPath) || isLocalInteractiveHtmlRequest(lowerPath)) {
     event.respondWith(
       caches.open(CACHE_NAME).then(async (cache) => {

@@ -212,12 +212,13 @@ test('mobile rotation uses the host screen and closes only fullscreen it entered
   const events = {};
   const button = { setAttribute() {}, addEventListener(name, fn) { events[name] = fn; } };
   let rotated = false;
+  let expanded = false;
   const hostDoc = {
-    createElement: () => ({remove() { rotated = false; }}),
+    createElement: () => ({remove() { expanded = false; }}),
     head: {append(style) {
-      assert.match(style.textContent, /rotate\(90deg\)/);
-      assert.ok(style.textContent.includes('width:796px!important;height:412px!important'));
-      rotated = true;
+      assert.ok(style.textContent.includes('width:412px!important;height:796px!important'));
+      assert.doesNotMatch(style.textContent, /rotate\(/);
+      expanded = true;
     }},
     fullscreenEnabled: true,
     addEventListener(name, fn) { events[name] = fn; },
@@ -230,7 +231,15 @@ test('mobile rotation uses the host screen and closes only fullscreen it entered
     unlock() { calls.push('unlock'); }
   };
   const context = {
-    document: { getElementById: () => button, querySelectorAll: () => [], scrollingElement: {scrollTop:0,scrollHeight:200,clientHeight:100,scrollTo() {}} },
+    document: {
+      createElement: () => ({setAttribute(){},append(){},replaceWith(){},remove(){ rotated=false; },scrollTop:0,scrollTo(){}}),
+      body:{append(){}}, createDocumentFragment:()=>({}),
+      head:{append(style) {
+        assert.match(style.textContent, /rotate\(90deg\)/);
+        assert.ok(style.textContent.includes('width:796px!important;height:412px!important'));
+        rotated = true;
+      }},
+      getElementById: () => button, querySelectorAll: () => [], scrollingElement: {scrollTop:0,scrollHeight:200,clientHeight:100,scrollTo() {}} },
     window: {
       frameElement: frame, addEventListener() {},
       parent: { visualViewport:{width:412,height:796,addEventListener() {}}, addEventListener() {}, document: hostDoc, screen: { orientation }, matchMedia: () => ({matches:false}) }
@@ -246,15 +255,19 @@ test('mobile rotation uses the host screen and closes only fullscreen it entered
   orientation.lock = async () => { throw Error('unsupported'); };
   await events.click();
   assert.equal(hostDoc.fullscreenElement, null);
+  assert.equal(expanded, true);
   assert.equal(rotated, true);
   await events.click();
+  assert.equal(expanded, false);
   assert.equal(rotated, false);
   // Some in-app browsers resolve the lock without changing the viewport.
   orientation.lock = async () => {};
   context.setTimeout = (fn, delay) => { if (delay === 600) fn(); };
   await events.click();
+  assert.equal(expanded, true);
   assert.equal(rotated, true);
   await events.click();
+  assert.equal(expanded, false);
   assert.equal(rotated, false);
   delete orientation.lock;
   assert.equal(button.disabled, false);
