@@ -43,3 +43,41 @@ test('contents request opens preview immediately and older browsers still work',
   assert.equal(state.disconnected(), true);
   assert.equal(setup(false).starts(), 1);
 });
+
+test('fullscreen reader works with unavailable storage and progress without headings', () => {
+  const elements = {};
+  const listeners = {};
+  const frameWindow = {
+    innerHeight: 500, scrollY: 250,
+    addEventListener(name, fn) { listeners[name] = fn; }
+  };
+  elements['reader-iframe'] = {
+    style: {}, contentWindow: frameWindow,
+    contentDocument: {
+      readyState: 'complete', location: { href: '/book' },
+      querySelectorAll: () => [], documentElement: { scrollHeight: 1500 }
+    },
+    addEventListener() {}
+  };
+  elements['reading-progress-bar'] = { style: {} };
+  elements['btn-line-height'] = { addEventListener(_, fn) { this.click = fn; } };
+  const context = {
+    document: {
+      addEventListener() {}, getElementById: id => elements[id], querySelectorAll: () => []
+    },
+    window: {}, requestAnimationFrame: fn => fn(),
+    localStorage: {
+      getItem: () => '{"lineHeightIdx":0.5}',
+      setItem() { throw new Error('Storage disabled'); }
+    },
+    getMaterialFileUrl: () => '/book', recordReadHistory() {}
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../public/js/reader.js'), 'utf8'), context);
+  context.initFullscreenReader({ htmlFile: 'book.html' });
+  assert.equal(elements['reading-progress-bar'].style.width, '25.0%');
+  frameWindow.scrollY = 1000;
+  listeners.scroll();
+  assert.equal(elements['reading-progress-bar'].style.width, '100.0%');
+  elements['btn-line-height'].click();
+  assert.match(elements['btn-line-height'].textContent, /واسع/);
+});

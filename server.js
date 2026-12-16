@@ -670,6 +670,9 @@ app.use('/uploads', (req, res, next) => {
     res.type('html');
     res.setHeader('Cache-Control', 'public, max-age=31536000, s-maxage=31536000, immutable');
     res.setHeader('Vercel-CDN-Cache-Control', 'public, s-maxage=31536000, immutable');
+    res.setHeader('Content-Security-Policy', "frame-ancestors 'self'; base-uri 'self'; object-src 'none'");
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     res.send(attachReaderAnnotationBridge(optimizedHtml, 'upload:' + path.basename(resolvedPath)));
   });
 });
@@ -4820,7 +4823,7 @@ app.get('/api/render-html/:fileId', async (req, res) => {
     res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800');
     res.setHeader('CDN-Cache-Control', 'public, s-maxage=86400, stale-while-revalidate=604800');
     res.setHeader('Vercel-CDN-Cache-Control', 'public, s-maxage=86400, stale-while-revalidate=604800');
-    res.setHeader('Content-Security-Policy', 'sandbox allow-same-origin allow-scripts allow-popups allow-forms');
+    res.setHeader('Content-Security-Policy', "sandbox allow-same-origin allow-scripts allow-popups allow-forms; frame-ancestors 'self'; base-uri 'self'; object-src 'none'");
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');

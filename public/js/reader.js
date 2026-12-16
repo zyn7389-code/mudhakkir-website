@@ -83,7 +83,7 @@ function initFullscreenReader(item) {
                 prefs.theme = 'original';
             }
             prefs.fontSize = Math.min(26, Math.max(14, parseInt(saved.fontSize, 10) || 18));
-            prefs.lineHeightIdx = (saved.lineHeightIdx >= 0 && saved.lineHeightIdx < LINE_HEIGHTS.length) ? saved.lineHeightIdx : 1;
+            prefs.lineHeightIdx = (Number.isInteger(saved.lineHeightIdx) && saved.lineHeightIdx >= 0 && saved.lineHeightIdx < LINE_HEIGHTS.length) ? saved.lineHeightIdx : 1;
         }
     } catch {}
 
@@ -123,11 +123,12 @@ function initFullscreenReader(item) {
             btnTbToggle.setAttribute('aria-expanded', String(!collapsed));
             btnTbToggle.textContent = collapsed ? '⚙️ أدوات القراءة' : '✕ إخفاء الأدوات';
         }
-        let isCollapsed = localStorage.getItem(TB_COLLAPSE_KEY) === '1';
+        let isCollapsed = false;
+        try { isCollapsed = localStorage.getItem(TB_COLLAPSE_KEY) === '1'; } catch {}
         applyToolbarCollapseState(isCollapsed);
         btnTbToggle.addEventListener('click', () => {
             isCollapsed = !isCollapsed;
-            localStorage.setItem(TB_COLLAPSE_KEY, isCollapsed ? '1' : '0');
+            try { localStorage.setItem(TB_COLLAPSE_KEY, isCollapsed ? '1' : '0'); } catch {}
             applyToolbarCollapseState(isCollapsed);
         });
     }
@@ -180,7 +181,7 @@ function initFullscreenReader(item) {
 
     function saveAndApplyPrefs() {
         prefs.themeVersion = THEME_PREFS_VERSION;
-        localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+        try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch {}
         const lh = LINE_HEIGHTS[prefs.lineHeightIdx];
 
         if (fontValEl) fontValEl.textContent = toArabicNumerals(prefs.fontSize);
@@ -210,7 +211,7 @@ function initFullscreenReader(item) {
     if (btnFontDec) {
         btnFontDec.addEventListener('click', () => {
             if (prefs.fontSize > 14) {
-                prefs.fontSize -= 2;
+                prefs.fontSize = Math.max(14, prefs.fontSize - 2);
                 saveAndApplyPrefs();
             }
         });
@@ -218,7 +219,7 @@ function initFullscreenReader(item) {
     if (btnFontInc) {
         btnFontInc.addEventListener('click', () => {
             if (prefs.fontSize < 26) {
-                prefs.fontSize += 2;
+                prefs.fontSize = Math.min(26, prefs.fontSize + 2);
                 saveAndApplyPrefs();
             }
         });
@@ -234,12 +235,32 @@ function initFullscreenReader(item) {
     if (btnTbToc && tocPanel) btnTbToc.addEventListener('click', () => tocPanel.classList.toggle('hidden'));
     if (btnCloseToc && tocPanel) btnCloseToc.addEventListener('click', () => tocPanel.classList.add('hidden'));
 
+    let activeDocument;
     function setupIframeReader() {
         if (!readerIframe) return;
         try {
             const doc = readerIframe.contentDocument;
             const win = readerIframe.contentWindow;
-            if (!doc || !win) return;
+            if (!doc || !win || activeDocument === doc) return;
+            activeDocument = doc;
+            if (progressBar) {
+                let pending = false;
+                function updateProgress() {
+                    if (pending) return;
+                    pending = true;
+                    requestAnimationFrame(() => {
+                        pending = false;
+                        if (activeDocument !== doc) return;
+                        const max = doc.documentElement.scrollHeight - win.innerHeight;
+                        const percent = max > 0 ? Math.min(100, Math.max(0, win.scrollY * 100 / max)) : 0;
+                        progressBar.style.width = percent.toFixed(1) + '%';
+                    });
+                }
+                win.addEventListener('scroll', updateProgress, { passive: true });
+                win.addEventListener('resize', updateProgress);
+                if (win.ResizeObserver && doc.body) new win.ResizeObserver(updateProgress).observe(doc.body);
+                updateProgress();
+            }
 
             applyPrefsToIframe();
             requestAnimationFrame(() => {
@@ -265,29 +286,29 @@ function initFullscreenReader(item) {
                     btn.type = 'button';
                     btn.className = `reader-toc-item ${h.tagName === 'H3' ? 'level-3' : ''}${idx === 0 ? ' active' : ''}`;
                     btn.textContent = text;
-                    btn.onclick = () => h.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    btn.onclick = () => {
+                        // Published books route between chapters through the URL fragment.
+                        if (h.closest('.view') && !h.getClientRects().length && win.location.hash !== '#' + h.id) {
+                            win.location.hash = h.id;
+                        } else {
+                            for (let parent = h.parentElement; parent; parent = parent.parentElement) {
+                                if (parent.tagName === 'DETAILS') parent.open = true;
+                            }
+                            h.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                        }
+                        if (tocPanel && window.matchMedia('(max-width: 800px)').matches) tocPanel.classList.add('hidden');
+                    };
                     tocList.appendChild(btn);
                     tocButtons.push({ heading: h, btn });
                 });
 
-                let scrollRaf = null;
                 let tocDebounce = null;
                 win.addEventListener('scroll', () => {
-                    if (!scrollRaf) {
-                        scrollRaf = requestAnimationFrame(() => {
-                            scrollRaf = null;
-                            if (progressBar) {
-                                const maxScroll = doc.documentElement.scrollHeight - win.innerHeight;
-                                const pct = maxScroll > 0 ? Math.min(100, Math.max(0, (win.scrollY / maxScroll) * 100)) : 0;
-                                progressBar.style.width = `${pct.toFixed(1)}%`;
-                            }
-                        });
-                    }
                     clearTimeout(tocDebounce);
                     tocDebounce = setTimeout(() => {
                         let currentIdx = 0;
                         tocButtons.forEach((entry, i) => {
-                            if (entry.heading.getBoundingClientRect().top <= 120) currentIdx = i;
+                            if (entry.heading.getClientRects().length && entry.heading.getBoundingClientRect().top <= 120) currentIdx = i;
                         });
                         tocButtons.forEach((entry, i) => entry.btn.classList.toggle('active', i === currentIdx));
                     }, 150);
