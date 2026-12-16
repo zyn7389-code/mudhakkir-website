@@ -1007,7 +1007,7 @@ test('all local interactive files receive the reader annotation bridge without c
       optimizedFontDocuments++;
     }
     assert.equal(html.match(/id="md-rotate"/g)?.length, 1);
-    assert.ok(html.includes('/js/reader-rotate.js?v=1'));
+    assert.ok(html.includes('/js/reader-rotate.js?v=2'));
     assert.equal(html.match(/id="md-site-home"/g)?.length, 1);
     assert.match(html, /id="md-site-home" href="\/" target="_top" aria-label="العودة إلى الصفحة الرئيسية/);
     assert.ok(html.includes('class="ttl" href="#home"'));
@@ -1045,7 +1045,7 @@ test('Drive interactive HTML reuses shared fonts without changing its reader con
     assert.ok(html.length < original.length - 300000);
     assert.ok(html.includes("/fonts/thmanyahseriftext-Regular.woff2"));
     assert.equal(html.match(/id="md-rotate"/g)?.length, 1);
-    assert.ok(html.includes('/js/reader-rotate.js?v=1'));
+    assert.ok(html.includes('/js/reader-rotate.js?v=2'));
     assert.equal(html.match(/id="md-site-home"/g)?.length, 1);
     assert.match(html, /id="md-site-home" href="\/" target="_top" aria-label="العودة إلى الصفحة الرئيسية/);
     assert.ok(html.includes('class="ttl" href="#home"'));
