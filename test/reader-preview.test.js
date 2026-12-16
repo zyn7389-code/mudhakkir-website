@@ -102,3 +102,19 @@ test('data saver waits for a deliberate preview request even when visible', () =
   assert.equal(frame.hidden, false);
   assert.equal(button.removed, true);
 });
+
+test('a temporary item API failure keeps the visitor on the material page', async () => {
+  const window = { location: { href: '/item.html?id=example' } };
+  let notice;
+  const context = vm.createContext({
+    window, document: { addEventListener() {} },
+    fetch: async () => ({ ok: false, status: 503 }),
+    setTimeout: callback => callback(),
+    console: { error() {} },
+    showToast: message => { notice = message; }
+  });
+  vm.runInContext(script, context);
+  await context.loadItemDetails('example');
+  assert.match(notice, /أعد تحميل الصفحة/);
+  assert.equal(window.location.href, '/item.html?id=example');
+});
