@@ -131,7 +131,7 @@ function versionInteractiveReaderUrl(value) {
         if (url.origin === window.location.origin &&
             ((url.pathname.startsWith('/uploads/') && url.pathname.toLowerCase().endsWith('.html')) ||
             url.pathname.startsWith('/api/render-html/'))) {
-            url.searchParams.set('annotationSync', '20261216-rotate3');
+            url.searchParams.set('annotationSync', '20261216-rotate4');
             return url.pathname + url.search + url.hash;
         }
     } catch {}

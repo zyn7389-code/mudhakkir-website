@@ -11,6 +11,7 @@
   let locked = false;
   let fallback = null;
   let initialLandscape;
+  let frameStyle;
   let surface;
   let scrollArea;
   let startPosition;
@@ -36,7 +37,7 @@
 
   // Keep the same paragraph in view when the available line width changes.
   function position() {
-    const sideways = !!fallback && !frame;
+    const sideways = !!fallback;
     const top = node => {
       const rect = node.getBoundingClientRect();
       return sideways ? host.innerWidth - rect.right : rect.top;
@@ -54,7 +55,7 @@
     const anchor = y > 80 ? paragraphs[lo - 1] : null;
     const offset = anchor ? top(anchor) : 0;
     return () => {
-      const bodyScroll = !!fallback && !frame;
+      const bodyScroll = !!fallback;
       const next = bodyScroll ? scrollArea : document.scrollingElement;
       const rect = anchor?.getBoundingClientRect();
       const delta = rect ? (bodyScroll ? host.innerWidth - rect.right : rect.top) - offset : 0;
@@ -70,13 +71,15 @@
       : position();
     fallback.remove();
     fallback = null;
-    if (frame) frame.removeAttribute('data-md-sideways');
-    else {
-      const contents = document.createDocumentFragment();
-      while (scrollArea.firstChild) contents.append(scrollArea.firstChild);
-      surface.replaceWith(contents);
-      scrollArea = null;
+    if (frameStyle) {
+      frameStyle.remove();
+      frame.removeAttribute('data-md-expanded');
+      frameStyle = null;
     }
+    const contents = document.createDocumentFragment();
+    while (scrollArea.firstChild) contents.append(scrollArea.firstChild);
+    surface.replaceWith(contents);
+    scrollArea = null;
     surface = null;
     restore();
     label();
@@ -86,22 +89,24 @@
     const restore = position();
     startPosition = { original: document.scrollingElement.scrollTop, hash: window.location?.hash };
     initialLandscape = landscape();
-    fallback = doc.createElement('style');
-    // Android can clip a transformed root to its unrotated viewport width.
-    // Keep html and body upright and rotate a separate surface instead.
-    if (frame) surface = frame;
-    else {
-      surface = document.createElement('div');
-      scrollArea = document.createElement('div');
-      scrollArea.id = 'md-reader-scroll';
-      surface.append(scrollArea);
-      const body = document.body;
-      while (body.firstChild) scrollArea.append(body.firstChild);
-      body.append(surface);
+    // The host frame must stay upright. Rotating the iframe itself can clip
+    // Android's composited surface to the original portrait width.
+    if (frame) {
+      frameStyle = doc.createElement('style');
+      frame.setAttribute('data-md-expanded', '');
     }
+    fallback = document.createElement('style');
+    surface = document.createElement('div');
+    scrollArea = document.createElement('div');
+    scrollArea.id = 'md-reader-scroll';
+    surface.append(scrollArea);
+    const body = document.body;
+    while (body.firstChild) scrollArea.append(body.firstChild);
+    body.append(surface);
     surface.setAttribute('data-md-sideways', '');
     setDimensions();
-    doc.head.append(fallback);
+    if (frameStyle) doc.head.append(frameStyle);
+    document.head.append(fallback);
     restore();
     startPosition.rotated = (scrollArea || document.scrollingElement).scrollTop;
     label();
@@ -110,6 +115,15 @@
     const viewport = host.visualViewport;
     const width = viewport?.width || host.innerWidth;
     const height = viewport?.height || host.innerHeight;
+    if (frameStyle) frameStyle.textContent = `
+      html,body{overflow:hidden!important}
+      .reader-frame-wrapper:has(iframe[data-md-expanded]){overflow:visible!important}
+      iframe[data-md-expanded]{
+        position:fixed!important;inset:0 auto auto 0!important;margin:0!important;
+        width:${width}px!important;height:${height}px!important;
+        max-width:none!important;max-height:none!important;transform:none!important;
+        padding:0!important;border:0!important;border-radius:0!important;z-index:2147483647!important
+      }`;
     fallback.textContent = `
       html,body{overflow:hidden!important}
       [data-md-sideways]{
@@ -130,12 +144,12 @@
     label();
   }
   function onRoute() {
-    if (fallback && !frame && /^#?(home|saved|assess|c\d+)?$/.test(location.hash)) scrollArea.scrollTop = 0;
+    if (fallback && /^#?(home|saved|assess|c\d+)?$/.test(location.hash)) scrollArea.scrollTop = 0;
   }
   button.addEventListener('click', async () => {
     if (button.disabled) return;
     if (fallback) return reset();
-    if (!orientation?.lock) return turnReader();
+    if (!orientation?.lock || (frame && !doc.fullscreenElement && !doc.fullscreenEnabled)) return turnReader();
     const wasWide = landscape();
     const next = wasWide ? 'portrait' : 'landscape';
     button.disabled = true;
@@ -143,7 +157,7 @@
     let timer;
     try {
       if (!doc.fullscreenElement && doc.fullscreenEnabled && target.requestFullscreen &&
-          !host.matchMedia('(display-mode: standalone)').matches) {
+          (frame || !host.matchMedia('(display-mode: standalone)').matches)) {
         await target.requestFullscreen();
         entered = true;
       }
