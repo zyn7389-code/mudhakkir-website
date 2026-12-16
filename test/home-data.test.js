@@ -18,3 +18,20 @@ test('home cards retain display and link fields without unused metadata', () => 
   assert.deepEqual(compactHomeItem(item, true).episodes, [{ number: 1, title: 'حلقة', htmlUrl: 'episode.html' }]);
   assert.equal(item.episodes[0].pdfUrl, 'episode.pdf');
 });
+
+test('small cards reuse local thumbnails without changing profiles or external images', () => {
+  const { compactCard } = require('../home-data');
+  const avatars = require('../speaker-avatars.json');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const size = file => fs.statSync(path.join(__dirname, '../public', file)).size;
+  for (const [src, thumbnail] of Object.entries(avatars)) {
+    const original = { speakerPhoto: src };
+    assert.equal(compactCard(original).speakerImage, thumbnail);
+    assert.equal(compactHomeItem(original).speakerImage, src);
+    assert.ok(size(thumbnail) < size(src));
+  }
+  for (const src of ['https://example.org/img.jpg', '/images/speakers/new.jpg']) {
+    assert.equal(compactCard({speakerImage: src}).speakerImage, src);
+  }
+});

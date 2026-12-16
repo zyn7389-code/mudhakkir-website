@@ -8,8 +8,22 @@ function inspectBackup(backup, repositoryDir) {
   if (!backup || backup.app !== 'mudhakkir' || ![3].includes(backup.schemaVersion)) {
     return { errors: ['Unsupported backup format'], warnings };
   }
-  for (const key of ['materials', 'comments', 'posts']) {
-    if (!Array.isArray(backup[key])) errors.push('Missing or invalid ' + key);
+  const missing = new Set(Array.isArray(backup.backupCoverage?.unavailableLegacyState)
+    ? backup.backupCoverage.unavailableLegacyState : []);
+  const isMap = value => value && typeof value === 'object' && !Array.isArray(value);
+  const listMap = value => isMap(value) && Object.values(value).every(Array.isArray);
+  if (!Array.isArray(backup.materials)) errors.push('Missing or invalid materials');
+  else if (backup.totalMaterials !== undefined && backup.totalMaterials !== backup.materials.length) {
+    errors.push('Material count does not match inventory');
+  }
+  for (const [field, key, valid] of [
+    ['comments', 'comments', listMap], ['posts', 'posts', Array.isArray],
+    ['postVotes', 'post_votes', isMap], ['postLikes', 'post_likes', isMap],
+    ['itemSaves', 'item_saves', listMap]
+  ]) {
+    if (missing.has(key) && backup[field] === null) {
+      warnings.push('Unavailable in this export: ' + key);
+    } else if (!valid(backup[field])) errors.push('Missing or invalid ' + field);
   }
   if (!backup.analytics || !backup.settings || !backup.privateAccountState ||
       !Array.isArray(backup.privateAccountState.records)) errors.push('Missing state sections');

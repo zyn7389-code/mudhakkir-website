@@ -1,3 +1,5 @@
+const avatars = require('./speaker-avatars.json');
+
 // Fields used by the homepage cards and their episode links.
 function compactHomeItem(item, includeEpisodes = false) {
   const result = {
@@ -26,4 +28,10 @@ function compactHomeItem(item, includeEpisodes = false) {
   return result;
 }
 
-module.exports = { compactHomeItem };
+function compactCard(item, includeEpisodes = false) {
+  const card = compactHomeItem(item, includeEpisodes);
+  if (Object.hasOwn(avatars, card.speakerImage)) card.speakerImage = avatars[card.speakerImage];
+  return card;
+}
+
+module.exports = { compactHomeItem, compactCard };
