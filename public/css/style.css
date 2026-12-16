@@ -1196,7 +1196,7 @@ img {
    ============================== */
 .items-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
     gap: 24px;
 }
 
@@ -1421,7 +1421,7 @@ img {
    ============================== */
 .series-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr));
     gap: 24px;
 }
 
@@ -1970,6 +1970,14 @@ img {
     overflow: hidden;
     border: 2px solid var(--border);
 }
+
+.reader-frame-wrapper:has(.reader-load-preview) {
+    height: auto;
+    padding: 24px;
+    text-align: center;
+}
+
+.reader-load-preview { white-space: normal; }
 
 .reader-iframe {
     width: 100%;
@@ -3878,7 +3886,7 @@ mark.mudhakkir-highlight {
 
 .updates-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
     gap: 22px;
 }
 

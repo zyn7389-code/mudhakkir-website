@@ -131,7 +131,7 @@ function versionInteractiveReaderUrl(value) {
         if (url.origin === window.location.origin &&
             ((url.pathname.startsWith('/uploads/') && url.pathname.toLowerCase().endsWith('.html')) ||
             url.pathname.startsWith('/api/render-html/'))) {
-            url.searchParams.set('annotationSync', '20261215-1');
+            url.searchParams.set('annotationSync', '20261216-light');
             return url.pathname + url.search + url.hash;
         }
     } catch {}
@@ -441,7 +441,15 @@ function completeGoogleLogin(userData) {
 const ADMIN_CONFIG_CACHE_KEY = 'mudhakkir_admin_config_cache';
 const ADMIN_CONFIG_CACHE_TTL_MS = 15 * 60 * 1000;
 
-async function fetchAdminConfigCached() {
+let configRequest;
+function fetchAdminConfigCached() {
+    if (!configRequest) {
+        configRequest = readAdminConfig().finally(() => { configRequest = null; });
+    }
+    return configRequest;
+}
+
+async function readAdminConfig() {
     try {
         const raw = sessionStorage.getItem(ADMIN_CONFIG_CACHE_KEY);
         if (raw) {
@@ -504,6 +512,30 @@ async function handleGoogleCredentialResponse(response) {
     }
 }
 
+// Do not contact Google until a visitor opens the sign-in dialog.
+let googleClientRequest;
+function loadGoogleClient() {
+    if (window.google?.accounts?.id) return Promise.resolve(true);
+    if (!googleClientRequest) {
+        googleClientRequest = new Promise(resolve => {
+            const script = document.createElement('script');
+            script.src = 'https://accounts.google.com/gsi/client';
+            script.async = true;
+            const finish = () => {
+                const ready = Boolean(window.google?.accounts?.id);
+                if (!ready) {
+                    script.remove();
+                    googleClientRequest = null;
+                }
+                resolve(ready);
+            };
+            script.onload = script.onerror = finish;
+            document.head.appendChild(script);
+        });
+    }
+    return googleClientRequest;
+}
+
 async function renderOfficialGoogleButton() {
     const btnGoogleLogin = document.getElementById('btn-google-login');
     const loginWrap = document.getElementById('login-form-wrap');
@@ -511,7 +543,7 @@ async function renderOfficialGoogleButton() {
 
     const configuredClientId = await getConfiguredGoogleClientId();
     if (!configuredClientId) return;
-    if (!window.google || !window.google.accounts || !window.google.accounts.id) return;
+    if (!await loadGoogleClient()) return;
 
     try {
         google.accounts.id.initialize({
@@ -556,8 +588,8 @@ async function handleGoogleAuth() {
         return;
     }
 
-    if (!window.google || !window.google.accounts || !window.google.accounts.id) {
-        showToast('جاري تحميل خدمة تسجيل الدخول من Google، يرجى المحاولة بعد لحظة', 'info');
+    if (!await loadGoogleClient()) {
+        showToast('تعذّر تحميل تسجيل الدخول من Google، حاول مجددًا', 'info');
         return;
     }
 
@@ -600,7 +632,6 @@ function initAuthUI() {
     }
 
     updateUserUI();
-    renderOfficialGoogleButton();
 
     const savedUser = getLoggedInUser();
     if (savedUser && savedUser.userToken) {

@@ -30,7 +30,7 @@ async function loadSpeakerItems(name) {
         `;
     }
     try {
-        const res = await fetch(`/api/files?speaker=${encodeURIComponent(name)}`);
+        const res = await fetch(`/api/files?compact=speaker&speaker=${encodeURIComponent(name)}`);
         if (!res.ok) throw new Error('فشل جلب بيانات المقدّم');
         const items = await res.json();
 

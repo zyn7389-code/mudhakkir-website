@@ -10,15 +10,28 @@ const WHATSAPP_FEEDBACK_URL = 'https://wa.me/967770213958';
 function deferReaderPreview(frame, url, onStart) {
     let started = false;
     let observer;
+    let manualButton;
     const start = () => {
         if (started) return;
         started = true;
         if (observer) observer.disconnect();
+        if (manualButton) {
+            manualButton.remove();
+            frame.hidden = false;
+        }
         frame.src = url;
         if (onStart) onStart();
     };
     frame.addEventListener('request-reader-preview', start, { once: true });
-    if ('IntersectionObserver' in window) {
+    if (window.navigator?.connection?.saveData && frame.parentElement) {
+        manualButton = document.createElement('button');
+        manualButton.type = 'button';
+        manualButton.className = 'btn btn-outline reader-load-preview';
+        manualButton.textContent = 'تحميل المعاينة التفاعلية (توفير البيانات مفعّل)';
+        manualButton.addEventListener('click', start, { once: true });
+        frame.hidden = true;
+        frame.before(manualButton);
+    } else if ('IntersectionObserver' in window) {
         observer = new IntersectionObserver(entries => {
             if (entries.some(entry => entry.isIntersecting)) start();
         });
@@ -164,7 +177,7 @@ function renderYoutubeFacade(youtubeUrl, title) {
 
 async function loadItemDetails(id) {
     try {
-        const res = await fetch(`/api/files/${id}`);
+        const res = await fetch(`/api/files/${encodeURIComponent(id)}?related=1`);
         if (!res.ok) throw new Error('المادة غير موجودة');
         const item = await res.json();
         renderItem(item);
@@ -727,7 +740,7 @@ function initProfessionalReader(item, isInteractiveHtml) {
                 prefs.theme = 'original';
             }
             prefs.fontSize = Math.min(26, Math.max(14, parseInt(saved.fontSize, 10) || 18));
-            prefs.lineHeightIdx = (saved.lineHeightIdx >= 0 && saved.lineHeightIdx < LINE_HEIGHTS.length) ? saved.lineHeightIdx : 1;
+            prefs.lineHeightIdx = (Number.isInteger(saved.lineHeightIdx) && saved.lineHeightIdx >= 0 && saved.lineHeightIdx < LINE_HEIGHTS.length) ? saved.lineHeightIdx : 1;
         }
     } catch {}
 
@@ -768,18 +781,19 @@ function initProfessionalReader(item, isInteractiveHtml) {
             btnTbToggle.setAttribute('aria-expanded', String(!collapsed));
             btnTbToggle.textContent = collapsed ? '⚙️ أدوات القراءة' : '✕ إخفاء الأدوات';
         }
-        let isCollapsed = localStorage.getItem(TB_COLLAPSE_KEY) === '1';
+        let isCollapsed = false;
+        try { isCollapsed = localStorage.getItem(TB_COLLAPSE_KEY) === '1'; } catch {}
         applyToolbarCollapseState(isCollapsed);
         btnTbToggle.addEventListener('click', () => {
             isCollapsed = !isCollapsed;
-            localStorage.setItem(TB_COLLAPSE_KEY, isCollapsed ? '1' : '0');
+            try { localStorage.setItem(TB_COLLAPSE_KEY, isCollapsed ? '1' : '0'); } catch {}
             applyToolbarCollapseState(isCollapsed);
         });
     }
 
     function saveAndApplyPrefs() {
         prefs.themeVersion = THEME_PREFS_VERSION;
-        localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+        try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch {}
         document.documentElement.style.setProperty('--reader-font-size', `${prefs.fontSize}px`);
         const lh = LINE_HEIGHTS[prefs.lineHeightIdx];
         document.documentElement.style.setProperty('--reader-line-height', String(lh.val));
@@ -861,7 +875,7 @@ function initProfessionalReader(item, isInteractiveHtml) {
     if (btnFontDec) {
         btnFontDec.addEventListener('click', () => {
             if (prefs.fontSize > 14) {
-                prefs.fontSize -= 2;
+                prefs.fontSize = Math.max(14, prefs.fontSize - 2);
                 saveAndApplyPrefs();
             }
         });
@@ -869,7 +883,7 @@ function initProfessionalReader(item, isInteractiveHtml) {
     if (btnFontInc) {
         btnFontInc.addEventListener('click', () => {
             if (prefs.fontSize < 26) {
-                prefs.fontSize += 2;
+                prefs.fontSize = Math.min(26, prefs.fontSize + 2);
                 saveAndApplyPrefs();
             }
         });
@@ -979,7 +993,16 @@ function initProfessionalReader(item, isInteractiveHtml) {
                     btn.className = `reader-toc-item ${h.tagName === 'H3' ? 'level-3' : ''}${idx === 0 ? ' active' : ''}`;
                     btn.textContent = text;
                     btn.onclick = () => {
-                        h.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                        // Published books route between chapters through the URL fragment.
+                        if (h.closest('.view') && !h.getClientRects().length && win.location.hash !== '#' + h.id) {
+                            win.location.hash = h.id;
+                        } else {
+                            for (let parent = h.parentElement; parent; parent = parent.parentElement) {
+                                if (parent.tagName === 'DETAILS') parent.open = true;
+                            }
+                            h.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                        }
+                        if (tocPanel && window.matchMedia('(max-width: 800px)').matches) tocPanel.classList.add('hidden');
                     };
                     tocList.appendChild(btn);
                     tocButtons.push({ heading: h, btn });
@@ -1002,7 +1025,7 @@ function initProfessionalReader(item, isInteractiveHtml) {
                     tocDebounce = setTimeout(() => {
                         let currentIdx = 0;
                         tocButtons.forEach((entry, i) => {
-                            if (entry.heading.getBoundingClientRect().top <= 120) currentIdx = i;
+                            if (entry.heading.getClientRects().length && entry.heading.getBoundingClientRect().top <= 120) currentIdx = i;
                         });
                         tocButtons.forEach((entry, i) => entry.btn.classList.toggle('active', i === currentIdx));
                     }, 150);
@@ -1118,65 +1141,13 @@ async function renderItemDetailCover(item) {
 }
 
 // === جلب وعرض المواد ذات الصلة (بحد أقصى 3 مواد) ===
-async function loadRelatedMaterials(currentItem) {
+function loadRelatedMaterials(currentItem) {
     const section = document.getElementById('related-materials-section');
     const grid = document.getElementById('related-materials-grid');
     if (!section || !grid || !currentItem) return;
 
     try {
-        const res = await fetch('/api/files');
-        if (!res.ok) return;
-        const allFiles = await res.json();
-        if (!Array.isArray(allFiles)) return;
-
-        const currentId = String(currentItem.id || '');
-        const candidates = allFiles.filter(f => f && String(f.id || '') !== currentId);
-
-        if (candidates.length === 0) {
-            grid.innerHTML = '';
-            section.classList.add('hidden');
-            return;
-        }
-
-        const byNewest = (a, b) => new Date(b.uploadDate || 0) - new Date(a.uploadDate || 0);
-        const curSpeaker = (currentItem.speaker || '').trim();
-        const curCategory = (currentItem.category || '').trim();
-
-        const selected = [];
-        const pickedIds = new Set();
-
-        const pickFrom = (list) => {
-            for (const f of list) {
-                if (selected.length >= 3) break;
-                const fid = String(f.id || '');
-                if (!fid || pickedIds.has(fid)) continue;
-                pickedIds.add(fid);
-                selected.push(f);
-            }
-        };
-
-        // 1) أولوية لمواد نفس المقدّم
-        if (curSpeaker) {
-            const sameSpeaker = candidates
-                .filter(f => (f.speaker || '').trim() === curSpeaker)
-                .sort(byNewest);
-            pickFrom(sameSpeaker);
-        }
-
-        // 2) استكمال بمواد نفس التصنيف
-        if (selected.length < 3 && curCategory) {
-            const sameCategory = candidates
-                .filter(f => (f.category || '').trim() === curCategory)
-                .sort(byNewest);
-            pickFrom(sameCategory);
-        }
-
-        // 3) استكمال بأحدث المواد المتاحة
-        if (selected.length < 3) {
-            const latest = [...candidates].sort(byNewest);
-            pickFrom(latest);
-        }
-
+        const selected = currentItem.related || [];
         if (selected.length === 0) {
             grid.innerHTML = '';
             section.classList.add('hidden');
@@ -1208,7 +1179,7 @@ function createRelatedItemCard(item) {
     const rawSpeakerImg = item.speakerPhoto || item.speakerImage;
     const speakerImgUrl = rawSpeakerImg ? resolveSpeakerPhotoUrl(rawSpeakerImg) : null;
     const speakerAvatarHtml = speakerImgUrl
-        ? `<img src="${speakerImgUrl}" alt="${escapeHtml(speakerName)}" class="speaker-avatar-tiny" referrerpolicy="no-referrer" onerror="this.outerHTML='🎙️'">`
+        ? `<img src="${escapeHtml(speakerImgUrl)}" alt="${escapeHtml(speakerName)}" class="speaker-avatar-tiny" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.outerHTML='🎙️'">`
         : `🎙️`;
 
     const rawHtml = item.htmlUrl || item.htmlFile || (item.type === 'html' ? item.filename : null);

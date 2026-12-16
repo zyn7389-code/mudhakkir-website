@@ -150,7 +150,7 @@ function createItemCard(item) {
     const rawSpeakerImg = item.speakerPhoto || item.speakerImage;
     const speakerImgUrl = rawSpeakerImg ? resolveSpeakerPhotoUrl(rawSpeakerImg) : null;
     const speakerAvatarHtml = speakerImgUrl
-        ? `<img src="${escapeHtml(speakerImgUrl)}" alt="${escapeHtml(speakerName)}" class="speaker-avatar-tiny" referrerpolicy="no-referrer" onerror="this.outerHTML='🎙️'">`
+        ? `<img src="${escapeHtml(speakerImgUrl)}" alt="${escapeHtml(speakerName)}" class="speaker-avatar-tiny" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.outerHTML='🎙️'">`
         : `🎙️`;
 
     const rawHtml = item.htmlUrl || item.htmlFile || (item.type === 'html' ? item.filename : null);
@@ -414,7 +414,7 @@ async function fetchHomeFeaturedPost() {
     if (!section || !container) return;
 
     try {
-        const res = await fetch('/api/posts');
+        const res = await fetch('/api/posts?featured=1');
         if (!res.ok) return;
         const posts = await res.json();
         if (!Array.isArray(posts) || posts.length === 0) {

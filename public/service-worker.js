@@ -7,7 +7,6 @@
 const CACHE_NAME = 'mudhakkir-pwa-v61';
 const STATIC_ASSETS = [
   '/',
-  '/index.html',
   '/library.html',
   '/about.html',
   '/updates.html',
@@ -15,17 +14,15 @@ const STATIC_ASSETS = [
   '/speaker.html',
   '/404.html',
   '/manifest.json',
-  '/css/style.css',
-  '/js/common.js?v=20261214-reading-position',
+  '/css/style.css?v=20261216-light',
+  '/js/common.js?v=20261216-light',
   '/js/annotation-sync.js?v=20261214-3',
-  '/js/main.js?v=20261214-opening-balance',
-  '/js/library.js?v=20261214-reliable-sync',
-  '/js/item.js?v=20261213-library',
-  '/js/reader.js?v=20261213-library',
+  '/js/main.js?v=20261216-light',
+  '/js/library.js?v=20261216-light',
+  '/js/item.js?v=20261216-light',
+  '/js/reader.js?v=20261216-light',
   '/js/reader-tools.js',
-  '/js/speaker.js?v=20261213-library',
-  '/assets/icon-192.png',
-  '/assets/icon-512.png',
+  '/js/speaker.js?v=20261216-light',
   '/assets/logo.jpg',
   '/assets/default-cover.svg',
   '/assets/default-speaker.svg'
@@ -33,7 +30,10 @@ const STATIC_ASSETS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => Promise.allSettled(STATIC_ASSETS.map(asset => cache.add(asset))))
+    caches.open(CACHE_NAME).then((cache) => Promise.allSettled(STATIC_ASSETS.map(async asset => {
+      if ((asset.includes('?v=') || asset.startsWith('/assets/')) && await cache.match(asset)) return;
+      await cache.add(asset);
+    })))
   );
   self.skipWaiting();
 });
@@ -54,6 +54,7 @@ const APP_SHELL_PAGES = new Set([
   '/about.html',
   '/updates.html',
   '/item.html',
+  '/pdf-reader.html',
   '/reader.html',
   '/speaker.html',
   '/404.html'
@@ -187,6 +188,9 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       caches.open(CACHE_NAME).then((cache) =>
         cache.match(event.request).then((cached) => {
+          // Share versioned assets across pages, retaining periodic revalidation.
+          if (cached && url.searchParams.has('v') &&
+              Date.now() - storedAtForInteractiveResponse(cached) < 86400000) return cached;
           const networkPromise = fetch(event.request).then((res) => {
             if (res && res.ok) {
               cache.put(event.request, res.clone());
@@ -231,6 +235,11 @@ self.addEventListener('fetch', (event) => {
         }
         return res;
       })
-      .catch(() => caches.match(event.request))
+      .catch(async () => {
+        const cached = await caches.match(event.request);
+        if (cached) return cached;
+        if (lowerPath === '/index.html') return caches.match('/');
+        return Response.error();
+      })
   );
 });

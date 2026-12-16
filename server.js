@@ -517,7 +517,7 @@ app.get(['/updates', '/updates.html'], async (req, res, next) => {
       return res.send(html);
     }
 
-    const posts = await readPostsDataAsync();
+    const posts = await readPublicPosts();
     const post = posts.find(p => p && p.id === postId && p.published !== false);
     if (!post) {
       return res.send(html);
@@ -630,6 +630,23 @@ function replaceEmbeddedSharedFonts(html, forUpload = false) {
   });
 }
 
+// Only externalize exact copies of the shared artwork in served documents.
+// Keep uploads self-contained and leave unfamiliar artwork intact.
+const sharedReaderImages = new Map();
+for (const name of ['reader-bf62ef4614b7.webp', 'reader-b4a919f11dab.png', 'reader-fd1aeab07ef4.png']) {
+  const local = path.join(PUBLIC_DIR, 'assets', name);
+  if (!fs.existsSync(local)) continue;
+  const mime = path.extname(name).slice(1);
+  sharedReaderImages.set(`data:image/${mime};base64,${fs.readFileSync(local, 'base64')}`, '/assets/' + name);
+}
+
+function optimizeReaderDocument(html) {
+  return replaceEmbeddedSharedFonts(html).replace(
+    /data:image\/(?:webp|png);base64,[A-Za-z0-9+/=]+/g,
+    source => sharedReaderImages.get(source) || source
+  );
+}
+
 // All currently published interactive files use the same reader template.
 // Patch its known lifecycle points so the original selection, colors,
 // paragraph offsets and rendering logic remain intact.
@@ -665,7 +682,7 @@ app.use('/uploads', (req, res, next) => {
 
   fs.readFile(resolvedPath, 'utf8', (err, html) => {
     if (err) return next(err.code === 'ENOENT' ? undefined : err);
-    const optimizedHtml = replaceEmbeddedSharedFonts(html);
+    const optimizedHtml = optimizeReaderDocument(html);
 
     res.type('html');
     res.setHeader('Cache-Control', 'public, max-age=31536000, s-maxage=31536000, immutable');
@@ -860,6 +877,7 @@ function getMaterialById(id) {
 }
 
 /** إعدادات Upstash Redis REST API للإحصائيات الدائمة على Vercel */
+const SUPABASE_ONLY = process.env.MUDHAKKIR_SUPABASE_ONLY === '1';
 const REDIS_REST_URL = (process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL || '').replace(/\/+$/, '');
 const REDIS_REST_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN || '';
 const STATS_REDIS_KEY = `${REDIS_KEY_PREFIX}:analytics`;
@@ -875,7 +893,7 @@ let memoryPostLikes = {};
 let memoryItemSaves = {};
 
 function hasRedisConfig() {
-  return Boolean(REDIS_REST_URL && REDIS_REST_TOKEN);
+  return !SUPABASE_ONLY && Boolean(REDIS_REST_URL && REDIS_REST_TOKEN);
 }
 
 function normalizeStats(parsed) {
@@ -1056,6 +1074,7 @@ let publicStatsPromise = null;
 const PUBLIC_STATS_CACHE_MS = 60000;
 
 async function redisJsonCommand(command) {
+  if (SUPABASE_ONLY) throw new Error('Redis disabled in Supabase-only mode');
   if (Date.now() < redisUnavailableUntil) throw Object.assign(new Error('Upstash temporarily unavailable'), { statusCode: 503 });
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8000);
@@ -1086,7 +1105,7 @@ function statsFromSnapshot(raw) {
 }
 
 async function readStatsDataAsync({ strict = false } = {}) {
-  if (process.env.MUDHAKKIR_ANALYTICS_STORAGE === 'supabase') {
+  if ((SUPABASE_ONLY || process.env.MUDHAKKIR_ANALYTICS_STORAGE === 'supabase')) {
     if (!strict && publicStatsCache?.expires > Date.now()) return publicStatsCache.value;
     if (!strict && publicStatsPromise) return publicStatsPromise;
     const read = async () => {
@@ -1138,7 +1157,7 @@ return {1}
 
 // apply() is synchronous and may be replayed. Return false to skip a write.
 async function updateStatsDataAsync(apply, snapshot) {
-  if (process.env.MUDHAKKIR_ANALYTICS_STORAGE === 'supabase') {
+  if ((SUPABASE_ONLY || process.env.MUDHAKKIR_ANALYTICS_STORAGE === 'supabase')) {
     for (let attempt = 0; attempt < 8; attempt++) {
       const current = await readDurableAnalytics();
       const value = normalizeStats(current.value);
@@ -2274,7 +2293,7 @@ const SUPABASE_SERVER_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env
 const SUPABASE_STATE_TABLE = 'mudhakkir_state';
 const HYBRID_CACHE_TTL_SECONDS = 15;
 const HYBRID_CACHE_PREFIX = `${REDIS_KEY_PREFIX}:cache:state:`;
-const MUDHAKKIR_STORAGE_MODE = String(process.env.MUDHAKKIR_STORAGE_MODE || 'redis').trim().toLowerCase();
+const MUDHAKKIR_STORAGE_MODE = SUPABASE_ONLY ? 'supabase' : String(process.env.MUDHAKKIR_STORAGE_MODE || 'redis').trim().toLowerCase();
 const STORAGE_MIGRATION_ITEMS = [
   { id: 'comments', redisKey: COMMENTS_REDIS_KEY },
   { id: 'posts', redisKey: POSTS_REDIS_KEY },
@@ -2283,7 +2302,7 @@ const STORAGE_MIGRATION_ITEMS = [
   { id: 'item_saves', redisKey: ITEM_SAVES_REDIS_KEY }
 ];
 
-function isHybridStorageEnabled() { return MUDHAKKIR_STORAGE_MODE === 'hybrid'; }
+function isHybridStorageEnabled() { return SUPABASE_ONLY || MUDHAKKIR_STORAGE_MODE === 'hybrid'; }
 function hasSupabaseStorageConfig() { return Boolean(SUPABASE_REST_URL && SUPABASE_SERVER_KEY); }
 
 function analyticsPeriodStart() {
@@ -2348,6 +2367,7 @@ async function readDurableAnalytics(attempt = 0) {
   }
   // A missing durable row is seeded only from a successful Redis read.
   // Never replace inaccessible historical data with zeroes or a local fallback.
+  if (SUPABASE_ONLY && !analyticsPeriodStart()) throw new Error('Missing durable analytics history');
   const legacy = analyticsPeriodStart() ? normalizeStats(null) : statsFromSnapshot(await analyticsCommand(['GET', STATS_REDIS_KEY]));
   await commitVersionedSupabaseState(analyticsStateId(), { version: null }, legacy);
   return readDurableAnalytics(attempt + 1);
@@ -2407,7 +2427,8 @@ async function readSupabaseState(stateId) {
   });
   if (!res.ok) throw new Error(`Supabase state read failed: ${res.status}`);
   const rows = await res.json();
-  return Array.isArray(rows) && rows.length ? { found: true, value: rows[0].value } : { found: false, value: null };
+  if (!Array.isArray(rows) || rows.length > 1) throw new Error('Invalid Supabase state result');
+  return rows.length ? { found: true, value: rows[0].value } : { found: false, value: null };
 }
 
 async function writeSupabaseState(stateId, value) {
@@ -2425,6 +2446,11 @@ async function writeSupabaseState(stateId, value) {
 
 async function readHybridState(stateId, redisKey, fallback) {
   if (!hasSupabaseStorageConfig()) throw new Error('Hybrid mode requires Supabase credentials');
+  if (SUPABASE_ONLY) {
+    const row = await readSupabaseState(stateId);
+    if (!row.found) return stateId === 'posts' ? [] : {};
+    return row.value;
+  }
   const cacheKey = HYBRID_CACHE_PREFIX + stateId;
   if (hasRedisConfig()) {
     try {
@@ -2485,7 +2511,7 @@ function stableJson(value) {
 /* These final declarations intentionally override legacy helpers above while retaining Redis mode by default. */
 async function readCommentsDataAsync() {
   if (isHybridStorageEnabled()) {
-    const value = await readHybridState('comments', COMMENTS_REDIS_KEY, readCommentsData());
+    const value = await readHybridState('comments', COMMENTS_REDIS_KEY, SUPABASE_ONLY ? {} : readCommentsData());
     return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
   }
   if (!hasRedisConfig()) return readCommentsData();
@@ -2616,6 +2642,7 @@ async function readItemSavesSnapshot() {
       return { value: validateItemSaves(rows[0].value), version: rows[0].updated_at };
     }
     // Import only if the durable row does not exist. A failed read never enters this path.
+    if (SUPABASE_ONLY) return { value: {}, version: null };
     if (!hasRedisConfig()) throw new Error('Legacy item saves storage unavailable');
     const legacy = await readUpstashJsonValue(ITEM_SAVES_REDIS_KEY);
     return { value: legacy.found ? validateItemSaves(legacy.value) : {}, version: null };
@@ -3913,7 +3940,7 @@ app.post('/api/stats/track', async (req, res) => {
     const cleanVisitorId = typeof visitorId === 'string' && visitorId.trim() !== '__proto__' && /^[A-Za-z0-9_-]{1,80}$/.test(visitorId.trim())
       ? visitorId.trim()
       : '';
-    if (process.env.MUDHAKKIR_ANALYTICS_STORAGE === 'supabase' && process.env.MUDHAKKIR_ANALYTICS_RPC === '1') {
+    if ((SUPABASE_ONLY || process.env.MUDHAKKIR_ANALYTICS_STORAGE === 'supabase') && process.env.MUDHAKKIR_ANALYTICS_RPC === '1') {
       const totals = await recordCompactAnalyticsEvent({
         type, visitorId: cleanVisitorId, itemId: material ? itemId : '', itemTitle, path: pagePath,
         durationSeconds: validDuration ? Math.round(durationSeconds) : 0,
@@ -4125,6 +4152,20 @@ function normalizeLibrarySearch(value) {
     .trim();
 }
 
+app.get('/api/library-filters', (req, res) => {
+  const categories = new Set();
+  const speakers = new Map();
+  for (const { category, speaker } of getAllMaterials()) {
+    if (category) categories.add(category);
+    if (speaker) speakers.set(speaker, (speakers.get(speaker) || 0) + 1);
+  }
+  res.set('Cache-Control', 'public, max-age=60, s-maxage=180');
+  res.json({
+    categories: [...categories],
+    speakers: Array.from(speakers, ([name, itemsCount]) => ({ name, itemsCount }))
+  });
+});
+
 app.get('/api/files', async (req, res) => {
   try {
     let files = getAllMaterials();
@@ -4163,7 +4204,13 @@ app.get('/api/files', async (req, res) => {
       files.sort((a, b) => new Date(b.uploadDate) - new Date(a.uploadDate));
     }
     res.set('Cache-Control', 'public, max-age=60, s-maxage=180, stale-while-revalidate=600');
-    res.json(files);
+    if (req.query.compact === 'speaker' && speaker && speaker !== 'all') {
+      const cards = files.map(file => compactHomeItem(file));
+      const bio = files.find(file => file.speakerBio)?.speakerBio;
+      if (bio) cards[0].speakerBio = bio;
+      return res.json(cards);
+    }
+    res.json(req.query.compact === '1' ? files.map(file => compactHomeItem(file)) : files);
   } catch (err) {
     console.error('Files API error:', err);
     res.status(500).json({ error: 'حدث خطأ أثناء جلب قائمة المواد' });
@@ -4545,15 +4592,44 @@ app.get('/api/categories', (req, res) => {
  * GET /api/files/:id
  * جلب معلومات مادة واحدة بالمعرّف
  */
+function relatedCards(files, current, stats) {
+  const speaker = (current.speaker || '').trim();
+  const category = (current.category || '').trim();
+  function priority(file) {
+    if (speaker && (file.speaker || '').trim() === speaker) return 0;
+    if (category && (file.category || '').trim() === category) return 1;
+    return 2;
+  }
+  const seen = new Set([current.id]);
+  const selected = [];
+  for (const file of files.slice().sort((a, b) => priority(a) - priority(b) ||
+    new Date(b.uploadDate || 0) - new Date(a.uploadDate || 0))) {
+    if (!file.id || seen.has(file.id)) continue;
+    selected.push(file);
+    seen.add(file.id);
+    if (selected.length === 3) break;
+  }
+  return attachReadCounts(selected, stats).map(file => compactHomeItem(file));
+}
+
 app.get('/api/files/:id', async (req, res) => {
   try {
-    const file = getMaterialById(req.params.id);
+    const catalog = getAllMaterials();
+    const file = catalog.find(entry => entry.id === req.params.id);
     if (!file) {
       return res.status(404).json({ error: 'المادة غير موجودة' });
     }
+    res.set('Cache-Control', 'public, max-age=60, s-maxage=180, stale-while-revalidate=600');
+    // Both readers need links and attribution only. Avoid loading analytics here.
+    if (req.query.reader === '1') {
+      const { id, title, speaker, type, filename, htmlUrl, htmlFile, interactiveUrl,
+        pdfUrl, pdfFile, fileUrl, url } = file;
+      return res.json({ id, title, speaker, type, filename, htmlUrl, htmlFile, interactiveUrl,
+        pdfUrl, pdfFile, fileUrl, url });
+    }
     const stats = await readStatsDataAsync();
     const [enriched] = attachReadCounts([file], stats);
-    res.set('Cache-Control', 'public, max-age=60, s-maxage=180, stale-while-revalidate=600');
+    if (req.query.related === '1') enriched.related = relatedCards(catalog, file, stats);
     res.json(enriched);
   } catch (err) {
     res.status(500).json({ error: 'تعذر جلب المادة المطلوبة' });
@@ -4827,7 +4903,7 @@ app.get('/api/render-html/:fileId', async (req, res) => {
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
-    res.send(attachReaderAnnotationBridge(replaceEmbeddedSharedFonts(htmlContent), 'drive:' + fileId));
+    res.send(attachReaderAnnotationBridge(optimizeReaderDocument(htmlContent), 'drive:' + fileId));
   } catch (err) {
     console.error('Error rendering Drive HTML:', err.message);
     if (err.name === 'TimeoutError' || err.name === 'AbortError') return res.status(504).send('انتهت مهلة جلب الملف، يرجى المحاولة لاحقًا');
@@ -5771,7 +5847,28 @@ async function readPostStateSnapshot(stateId, redisKey, empty) {
   return { value: JSON.parse(JSON.stringify(local)), local: true };
 }
 
+// Coalesce simultaneous public requests within this instance. Never retain a
+// completed result or reuse it for administration, backups or writes.
+let pendingPublicPosts;
+function readPublicPosts() {
+  if (!pendingPublicPosts) {
+    const pending = readPostsDataAsync().finally(() => {
+      if (pendingPublicPosts === pending) pendingPublicPosts = null;
+    });
+    pendingPublicPosts = pending;
+  }
+  return pendingPublicPosts;
+}
+
 async function mutatePosts(apply) {
+  try {
+    return await commitPostMutation(apply);
+  } finally {
+    pendingPublicPosts = null;
+  }
+}
+
+async function commitPostMutation(apply) {
   for (let attempt = 0; attempt < 8; attempt++) {
     const snapshot = await readPostStateSnapshot('posts', POSTS_REDIS_KEY, []);
     if (!Array.isArray(snapshot.value)) throw new Error('Invalid posts data');
@@ -5982,7 +6079,7 @@ app.get('/api/posts/:id/image', async (req, res) => {
     const id = String(req.params.id || '').trim();
     if (!id) return sendFallbackLogo();
 
-    const posts = await readPostsDataAsync();
+    const posts = await readPublicPosts();
     const post = posts.find(p => p && p.id === id && p.published !== false);
     if (!post || !post.imageUrl || typeof post.imageUrl !== 'string') {
       return sendFallbackLogo();
@@ -6065,11 +6162,16 @@ app.get('/api/posts/:id/image', async (req, res) => {
 /** GET /api/posts - جلب المنشورات مرتّبة (المثبّت أولاً ثم الأحدث) */
 app.get('/api/posts', async (req, res) => {
   try {
-    const posts = await readPostsDataAsync();
+    const posts = await readPublicPosts();
     const sorted = sortPostsList(posts.filter(post => post.published !== false)).map(post => sanitizePublicPost(post)).filter(Boolean);
     // Public content can be shared briefly at the edge. Admin reads use a
     // separate authenticated route, and browsers revalidate on each visit.
     res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=15');
+    if (req.query.featured === '1') {
+      const featured = sorted.find(post => post.featured) ||
+        sorted.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))[0];
+      return res.json(featured ? [featured] : []);
+    }
     res.json(sorted);
   } catch (err) {
     console.error('GET /api/posts error:', err);
