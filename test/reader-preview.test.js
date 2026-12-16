@@ -275,3 +275,40 @@ test('mobile rotation uses the host screen and closes only fullscreen it entered
   await events.click();
   assert.equal(hostDoc.fullscreenElement, frame);
 });
+
+test('installed preview opens a cached first-party reader at the visible paragraph on a trusted tap', () => {
+  const handlers = {};
+  const frame = {
+    clientHeight: 500, contentWindow: {scrollY: 320},
+    contentDocument: {
+      getElementById: () => ({addEventListener(name, fn) {handlers[name]=fn;}}),
+      querySelector: () => ({id:'c0', querySelectorAll: () => [
+        {id:'p1',getBoundingClientRect:()=>({top:-180,bottom:20})},
+        {id:'p2',getBoundingClientRect:()=>({top:80,bottom:180})}
+      ]})
+    },
+    addEventListener(name,fn){handlers[name]=fn;}
+  };
+  const location = {origin:'https://reader.example',href:'https://reader.example/item.html?id=7',assign(url){this.destination=url;}};
+  const history = {state:{keep:1},replaceState(state){this.state=state;}};
+  const storage = new Map();
+  const context = vm.createContext({
+    document:{addEventListener(){},referrer:''}, navigator:{},
+    window:{matchMedia:()=>({matches:true})}, location,history,URL,innerWidth:412,innerHeight:796,
+    sessionStorage:{setItem:(key,value)=>storage.set(key,value)}
+  });
+  vm.runInContext(script,context);
+  context.installPreviewRotation(frame,'https://other.example/api/render-html/doc');
+  assert.equal(handlers.load,undefined);
+  const src='/api/render-html/doc?annotationSync=v5';
+  context.installPreviewRotation(frame,src);
+  handlers.load();
+  handlers.click({isTrusted:false});
+  assert.equal(location.destination,undefined);
+  handlers.click({isTrusted:true,preventDefault(){},stopImmediatePropagation(){}});
+  assert.equal(location.destination,location.origin+src+'#p2');
+  assert.equal(history.state.keep,1);
+  assert.equal(history.state.readerPreview.scroll,320);
+  assert.equal(JSON.parse(storage.get('md-open-rotated')).source,src);
+  assert.equal(context.installPreviewRotation(frame,src),location.destination);
+});

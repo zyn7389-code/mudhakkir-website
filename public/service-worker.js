@@ -5,7 +5,7 @@
  */
 
 const CACHE_NAME = 'mudhakkir-pwa-v61';
-const READER_ROTATION = '/js/reader-rotate.js?v=4';
+const READER_ROTATION = '/js/reader-rotate.js?v=5';
 const STATIC_ASSETS = [
   READER_ROTATION,
   '/',
@@ -18,7 +18,7 @@ const STATIC_ASSETS = [
   '/css/style.css?v=20261216-light',
   '/js/wird.js?v=2',
   '/css/wird.css?v=2',
-  '/js/common.js?v=20261216-rotate4',
+  '/js/common.js?v=20261216-rotate5',
   '/js/main.js?v=20261216-delivery',
   '/js/library.js?v=20261216-light',
   '/js/reader.js?v=20261216-light',
@@ -167,7 +167,7 @@ self.addEventListener('fetch', (event) => {
   const lowerPath = url.pathname.toLowerCase();
   // Previously saved documents may still reference a clipped reader. Reuse
   // the small updated script without re-downloading their full HTML.
-  if (lowerPath === '/js/reader-rotate.js' && ['1','2','3'].includes(url.searchParams.get('v'))) {
+  if (lowerPath === '/js/reader-rotate.js' && ['1','2','3','4'].includes(url.searchParams.get('v'))) {
     event.respondWith(caches.open(CACHE_NAME).then(async cache => {
       const fixed = await cache.match(READER_ROTATION);
       if (fixed) return fixed;
