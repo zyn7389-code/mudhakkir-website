@@ -1426,3 +1426,41 @@ test('Supabase only serves comments and save counts without contacting configure
   assert.equal((await fetch(base + '/api/stats/saves')).status, 200);
   assert.equal(calls.length, 0);
 });
+
+test('sitemap links each material and speaker to a distinct crawlable Arabic page', async () => {
+  const sitemap = await (await fetch(base + '/sitemap.xml')).text();
+  const urls = [...sitemap.matchAll(/<loc>(.*?)<\/loc>/g)].map(match => new URL(match[1]));
+  const speakers = new Set(catalog.map(f => f.speaker).filter(Boolean));
+  assert.equal(new Set(urls.map(url => url.href)).size, urls.length);
+  assert.equal(urls.filter(url => url.pathname === '/speaker.html').length, speakers.size);
+  assert.equal(urls.filter(url => url.pathname === '/item.html').length, catalog.length);
+  for (const url of urls.filter(u => ['/item.html','/speaker.html'].includes(u.pathname))) {
+    const response = await fetch(base + url.pathname + url.search);
+    assert.equal(response.status, 200);
+    const html = await response.text();
+    assert.ok(html.includes('rel="canonical" href="' + url.href + '"'));
+    const schema = JSON.parse(html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)[1]);
+    const [entity, crumbs] = schema['@graph'];
+    assert.equal(entity.url, url.href);
+    assert.equal(crumbs.itemListElement.at(-1).item, url.href);
+    assert.ok(!html.includes('{{title}}'));
+    const title = html.match(/<h1[^>]*>(.*?)<\/h1>/)[1];
+    if (url.pathname === '/speaker.html') {
+      const speaker = url.searchParams.get('name');
+      assert.ok(speakers.has(speaker));
+      assert.equal(entity.name, speaker);
+      for (const file of catalog.filter(f => f.speaker === speaker)) {
+        assert.ok(html.includes('href="' + url.origin + '/item.html?id=' + encodeURIComponent(file.id) + '"'));
+      }
+    } else {
+      const file = catalog.find(f => f.id === url.searchParams.get('id'));
+      assert.equal(entity.name, file.title);
+      assert.ok(!entity.image.endsWith('.pdf'));
+      assert.ok(!html.includes('جاري تحميل عنوان المادة'));
+    }
+    assert.ok(title.length > 0);
+  }
+  const missing = await fetch(base + '/speaker.html?name=missing-example');
+  assert.equal(missing.status, 404);
+  assert.equal(missing.headers.get('x-robots-tag'), 'noindex');
+});

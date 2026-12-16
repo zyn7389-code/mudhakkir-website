@@ -189,7 +189,7 @@ async function loadItemDetails(id) {
 }
 
 function renderItem(item) {
-    document.title = `مُذَكِّر | ${item.title}`;
+    document.title = `${item.title}${item.speaker ? ' — ' + item.speaker : ''} | مُذَكِّر`;
 
     // مسار التنقل
     const catBreadcrumb = document.getElementById('breadcrumb-category');

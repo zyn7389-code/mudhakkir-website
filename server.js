@@ -343,6 +343,10 @@ app.get('/robots.txt', (req, res) => {
     'Allow: /',
     'Disallow: /admin.html',
     'Disallow: /api/',
+    'Allow: /api/files',
+    'Allow: /api/home',
+    'Allow: /api/library-filters',
+    'Allow: /api/posts',
     'Disallow: /data/',
     'Disallow: /uploads/',
     '',
@@ -362,8 +366,11 @@ app.get('/sitemap.xml', (req, res) => {
     { loc: `${baseUrl}/updates.html`, changefreq: 'weekly', priority: '0.7' }
   ];
   let materialUrls = [];
+  let speakerUrls = [];
   try {
     const files = getAllMaterials();
+    speakerUrls = [...new Set(files.map(file => file.speaker).filter(Boolean))]
+      .map(name => ({ loc: speakerUrl(baseUrl, name), changefreq: 'weekly', priority: '0.7' }));
     materialUrls = files
       .filter((f) => f && f.id)
       .map((f) => {
@@ -385,13 +392,14 @@ app.get('/sitemap.xml', (req, res) => {
   } catch (err) {
     console.warn('Sitemap materials read warning:', err.message);
   }
-  const allUrls = [...staticUrls, ...materialUrls];
+  const allUrls = [...staticUrls, ...materialUrls, ...speakerUrls];
   const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${allUrls
     .map(
       (u) =>
         `  <url>\n    <loc>${escapeHtmlServer(u.loc)}</loc>${u.lastmod ? `\n    <lastmod>${u.lastmod}</lastmod>` : ''}\n    <changefreq>${u.changefreq}</changefreq>\n    <priority>${u.priority}</priority>\n  </url>`
     )
     .join('\n')}\n</urlset>\n`;
+  res.set('Cache-Control', 'public, max-age=300, s-maxage=900');
   res.type('application/xml; charset=utf-8');
   res.send(xml);
 });
@@ -432,6 +440,7 @@ function buildAbsoluteOgImageUrl(item, origin) {
       const m = trimmed.match(/(?:file\/d\/|uc\?[^\s]*id=|open\?id=|document\/d\/|thumbnail\?[^\s]*id=|[?&]id=)([a-zA-Z0-9_-]+)/);
       if (m && m[1]) return `https://drive.google.com/thumbnail?id=${m[1]}&sz=w1000`;
     }
+    if (raw === item.pdfUrl || raw === item.pdfFile) continue;
     if (/^https?:\/\//i.test(trimmed)) {
       return trimmed.startsWith('http://') ? trimmed.replace(/^http:\/\//i, 'https://') : trimmed;
     }
@@ -444,6 +453,60 @@ function buildAbsoluteOgImageUrl(item, origin) {
   }
   return `${origin}/assets/logo.jpg`;
 }
+
+function speakerUrl(origin, name) {
+  return origin + '/speaker.html?name=' + encodeURIComponent(name);
+}
+
+function addSearchMetadata(html, origin, url, title, entity) {
+  const links = [['الرئيسية', origin + '/'], ['المكتبة', origin + '/library.html'], [title, url]];
+  const graph = {
+    '@context': 'https://schema.org',
+    '@graph': [
+      { ...entity, name: title, url, inLanguage: 'ar' },
+      { '@type': 'BreadcrumbList', itemListElement: links.map(([name, item], index) =>
+        ({ '@type': 'ListItem', position: index + 1, name, item })) }
+    ]
+  };
+  const json = JSON.stringify(graph).replace(/</g, '\\u003c');
+  return html.replace('</head>', () => '    <script type="application/ld+json">' + json + '</script>\n</head>');
+}
+
+function fillPageText(html, values) {
+  return html.replace(/(<(?:h1|span|p)\b[^>]*\bid="([^"]+)"[^>]*>)[^<]*/g,
+    (original, tag, id) => Object.hasOwn(values, id) ? tag + escapeHtmlServer(values[id]) : original);
+}
+
+app.get(['/speaker.html', '/speaker'], (req, res) => {
+  const name = typeof req.query.name === 'string' ? req.query.name : '';
+  const materials = name ? getAllMaterials().filter(item => item.speaker === name) : [];
+  if (!materials.length) {
+    res.set('X-Robots-Tag', 'noindex');
+    return res.status(404).sendFile(path.join(PUBLIC_DIR, '404.html'));
+  }
+  const origin = getRequestBaseUrl(req);
+  const url = speakerUrl(origin, name);
+  const title = `تفريغات ${name} | مُذَكِّر`;
+  const description = `تصفّح تفريغات ${name} في مكتبة مُذَكِّر، ومنها ${materials.slice(0, 3).map(item => item.title).join('، ')}.`.slice(0, 160);
+  const links = materials.map(item => ({
+    name: item.title, url: origin + '/item.html?id=' + encodeURIComponent(item.id)
+  }));
+  let html = fs.readFileSync(path.join(__dirname, 'views', 'speaker.html'), 'utf8');
+  const fields = { title, description, url };
+  html = html.replace(/{{(title|description|url)}}/g, (_, field) => escapeHtmlServer(fields[field]));
+  html = fillPageText(html, {
+    'speaker-title': name, 'speaker-breadcrumb': name,
+    'speaker-meta': 'عدد المواد المفرغة في المكتبة ' + materials.length.toLocaleString('ar-EG')
+  });
+  html = html.replace('<!-- MATERIAL_LINKS -->', () => links.map(link =>
+    `<a class="item-card" href="${escapeHtmlServer(link.url)}">${escapeHtmlServer(link.name)}</a>`).join('\n'));
+  res.set('Cache-Control', 'public, max-age=60, s-maxage=180');
+  res.send(addSearchMetadata(html, origin, url, name, {
+    '@type': 'CollectionPage', description,
+    mainEntity: { '@type': 'ItemList', itemListElement: links.map((link, index) =>
+      ({ '@type': 'ListItem', position: index + 1, ...link })) }
+  }));
+});
 
 // حقن وسوم Open Graph و Twitter Cards ديناميكياً لصفحة المادة عند المشاركة في تيليجرام وواتساب
 app.get(['/item.html', '/item'], (req, res, next) => {
@@ -480,19 +543,36 @@ app.get(['/item.html', '/item'], (req, res, next) => {
     const escUrl = escapeHtmlServer(ogUrl);
 
     html = html
-      .replace(/<title>[\s\S]*?<\/title>/i, `<title>${escTitle}</title>`)
-      .replace(/<meta\s+name="description"\s+content="[^"]*"\s*>/i, `<meta name="description" content="${escDesc}">`)
-      .replace(/<link\s+rel="canonical"\s+href="[^"]*"\s*>/i, `<link rel="canonical" href="${escUrl}">`)
-      .replace(/<meta\s+property="og:type"\s+content="[^"]*"\s*>/i, `<meta property="og:type" content="article">`)
-      .replace(/<meta\s+property="og:title"\s+content="[^"]*"\s*>/i, `<meta property="og:title" content="${escTitle}">`)
-      .replace(/<meta\s+property="og:description"\s+content="[^"]*"\s*>/i, `<meta property="og:description" content="${escDesc}">`)
-      .replace(/<meta\s+property="og:url"\s+content="[^"]*"\s*>/i, `<meta property="og:url" content="${escUrl}">`)
-      .replace(/<meta\s+property="og:image"\s+content="[^"]*"\s*>/i, `<meta property="og:image" content="${escImg}">`)
-      .replace(/<meta\s+property="og:image:alt"\s+content="[^"]*"\s*>/i, `<meta property="og:image:alt" content="${escTitle}">`)
-      .replace(/<meta\s+name="twitter:card"\s+content="[^"]*"\s*>/i, `<meta name="twitter:card" content="summary_large_image">`)
-      .replace(/<meta\s+name="twitter:title"\s+content="[^"]*"\s*>/i, `<meta name="twitter:title" content="${escTitle}">`)
-      .replace(/<meta\s+name="twitter:description"\s+content="[^"]*"\s*>/i, `<meta name="twitter:description" content="${escDesc}">`)
-      .replace(/<meta\s+name="twitter:image"\s+content="[^"]*"\s*>/i, `<meta name="twitter:image" content="${escImg}">`);
+      .replace(/<title>[\s\S]*?<\/title>/i, () => `<title>${escTitle}</title>`)
+      .replace(/<meta\s+name="description"\s+content="[^"]*"\s*>/i, () => `<meta name="description" content="${escDesc}">`)
+      .replace(/<link\s+rel="canonical"\s+href="[^"]*"\s*>/i, () => `<link rel="canonical" href="${escUrl}">`)
+      .replace(/<meta\s+property="og:type"\s+content="[^"]*"\s*>/i, () => `<meta property="og:type" content="article">`)
+      .replace(/<meta\s+property="og:title"\s+content="[^"]*"\s*>/i, () => `<meta property="og:title" content="${escTitle}">`)
+      .replace(/<meta\s+property="og:description"\s+content="[^"]*"\s*>/i, () => `<meta property="og:description" content="${escDesc}">`)
+      .replace(/<meta\s+property="og:url"\s+content="[^"]*"\s*>/i, () => `<meta property="og:url" content="${escUrl}">`)
+      .replace(/<meta\s+property="og:image"\s+content="[^"]*"\s*>/i, () => `<meta property="og:image" content="${escImg}">`)
+      .replace(/<meta\s+property="og:image:alt"\s+content="[^"]*"\s*>/i, () => `<meta property="og:image:alt" content="${escTitle}">`)
+      .replace(/<meta\s+name="twitter:card"\s+content="[^"]*"\s*>/i, () => `<meta name="twitter:card" content="summary_large_image">`)
+      .replace(/<meta\s+name="twitter:title"\s+content="[^"]*"\s*>/i, () => `<meta name="twitter:title" content="${escTitle}">`)
+      .replace(/<meta\s+name="twitter:description"\s+content="[^"]*"\s*>/i, () => `<meta name="twitter:description" content="${escDesc}">`)
+      .replace(/<meta\s+name="twitter:image"\s+content="[^"]*"\s*>/i, () => `<meta name="twitter:image" content="${escImg}">`);
+
+    html = fillPageText(html, {
+      'item-title': item.title, 'breadcrumb-title': item.title,
+      'breadcrumb-category': item.category || 'عام', 'item-category-badge': item.category || 'عام',
+      'item-type-badge': item.type || 'محاضرة', 'item-status-badge': item.reviewStatus || 'مراجَع',
+      'item-description': rawDesc, 'item-speaker-name': item.speaker || 'غير محدد'
+    });
+    if (item.speaker) {
+      html = html.replace('href="#" id="item-speaker-link"', () =>
+        `href="${escapeHtmlServer(speakerUrl(origin, item.speaker))}" id="item-speaker-link"`);
+    }
+    html = addSearchMetadata(html, origin, ogUrl, item.title, {
+      '@type': 'CreativeWork', description: shortDesc, image: ogImage,
+      genre: item.category, datePublished: item.uploadDate, dateModified: item.updatedAt,
+      publisher: { '@type': 'Organization', name: 'مُذَكِّر', url: origin + '/' },
+      contributor: item.speaker ? { '@type': /^قناة\s/.test(item.speaker) ? 'Organization' : 'Person', name: item.speaker, url: speakerUrl(origin, item.speaker) } : undefined
+    });
 
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.send(html);
@@ -520,7 +600,8 @@ app.get(['/updates', '/updates.html'], async (req, res, next) => {
     const posts = await readPublicPosts();
     const post = posts.find(p => p && p.id === postId && p.published !== false);
     if (!post) {
-      return res.send(html);
+      res.set('X-Robots-Tag', 'noindex');
+      return res.status(404).send(html);
     }
 
     const origin = getRequestBaseUrl(req);
