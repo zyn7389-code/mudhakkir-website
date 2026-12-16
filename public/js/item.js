@@ -183,8 +183,7 @@ async function loadItemDetails(id) {
         renderItem(item);
     } catch (e) {
         console.error('Error loading item:', e);
-        showToast('تعذر العثور على المادة المطلوبة', 'error');
-        setTimeout(() => window.location.href = 'library.html', 2000);
+        showToast('تعذّر تحميل تفاصيل المادة. أعد تحميل الصفحة للمحاولة مجددًا.', 'error');
     }
 }
 
