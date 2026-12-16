@@ -5,6 +5,61 @@
 // رابط التواصل والإبلاغ عن الأخطاء عبر واتساب
 const WHATSAPP_FEEDBACK_URL = 'https://wa.me/967770213958';
 
+// Installed Android windows can clip the preview's compositor layer. Navigate
+// from the host on a trusted tap, reusing the same cached document and chapter.
+function installPreviewRotation(frame, url) {
+    const standalone = window.matchMedia('(display-mode: standalone), (display-mode: fullscreen), (display-mode: minimal-ui)').matches ||
+        navigator.standalone === true || document.referrer.startsWith('android-app://');
+    if (!standalone) return;
+    const reader = new URL(url, location.href);
+    if (reader.origin !== location.origin ||
+        !/^\/(?:api\/render-html\/[\w-]+|uploads\/[\w.-]+\.html)$/.test(reader.pathname)) return;
+    const source = reader.pathname + reader.search;
+    const previous = history.state?.readerPreview;
+    const resume = previous?.source === source ? previous : null;
+    let restoring = !!resume;
+    function restorePreview() {
+        if (!restoring) return;
+        restoring = false;
+        const inner = frame.contentWindow;
+        const saved = history.state.readerPreview;
+        if (inner && saved?.source === source) {
+            inner.scrollTo({top:saved.scroll, behavior:'instant'});
+            frame.scrollIntoView({block:'center', behavior:'instant'});
+        }
+    }
+    frame.addEventListener('load', () => {
+        const doc = frame.contentDocument;
+        const rotate = doc?.getElementById('md-rotate');
+        if (!rotate) return;
+        if (restoring) setTimeout(restorePreview, 150);
+        rotate.addEventListener('click', event => {
+            if (!event.isTrusted || event.defaultPrevented) return;
+            const view = doc.querySelector('.view.on');
+            const paragraph = Array.from(view?.querySelectorAll('p[id]') || []).find(p => {
+                const box = p.getBoundingClientRect();
+                return box.bottom > 72 && box.top < frame.clientHeight;
+            });
+            const hash = paragraph?.id || view?.id || 'home';
+            reader.hash = hash;
+            try {
+                const position = {source, hash, scroll:frame.contentWindow.scrollY};
+                history.replaceState({...history.state, readerPreview:position}, '');
+                sessionStorage.setItem('md-open-rotated', JSON.stringify({
+                    source, hash:reader.hash, at:Date.now(), wide:innerWidth > innerHeight
+                }));
+            } catch { return; }
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            location.assign(reader.href);
+        }, true);
+    });
+    if (resume) {
+        reader.hash = resume.hash;
+        return reader.href;
+    }
+}
+
 // Drive previews require an explicit request, even when scrolling past the frame.
 function deferReaderPreview(frame, url, onStart) {
     let started = false;
@@ -340,7 +395,11 @@ function renderItem(item) {
         if (safeInteractiveIframeSrc) {
             if (readerTitle) readerTitle.textContent = 'معاينة المطالعة التفاعلية داخل الموقع';
             readerSection.style.display = 'block';
-            deferReaderPreview(readerIframe, safeInteractiveIframeSrc, () => recordReadHistory(item.id, item.title));
+            const resume = installPreviewRotation(readerIframe, safeInteractiveIframeSrc);
+            deferReaderPreview(readerIframe, resume || safeInteractiveIframeSrc, () => {
+                if (!resume) recordReadHistory(item.id, item.title);
+            });
+            if (resume) readerIframe.dispatchEvent(new Event('request-reader-preview'));
         } else {
             readerSection.style.display = 'none';
         }

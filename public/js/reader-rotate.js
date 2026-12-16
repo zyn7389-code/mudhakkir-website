@@ -196,4 +196,25 @@
       orientation?.removeEventListener?.('change', changed);
     }
   });
+  // A one-shot handoff from the installed application's item page.
+  // Keep the URL unchanged apart from the chapter fragment for offline reuse.
+  if (!frame) {
+    try {
+      const pending = JSON.parse(sessionStorage.getItem('md-open-rotated'));
+      if (pending && pending.source === location.pathname + location.search) {
+        sessionStorage.removeItem('md-open-rotated');
+        if (pending.hash === location.hash && Date.now() - pending.at < 60000) {
+          const open = () => {
+            if (pending.wide === landscape() && !fallback && !button.disabled) {
+              turnReader();
+              const anchor = document.getElementById(pending.hash.slice(1));
+              if (anchor?.matches('p')) anchor.scrollIntoView({block:'start',behavior:'instant'});
+            }
+          };
+          if (document.readyState === 'complete') open();
+          else window.addEventListener('load', open, {once:true});
+        }
+      }
+    } catch { /* Private browsing may disable session storage. */ }
+  }
 })();
