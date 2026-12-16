@@ -454,14 +454,11 @@ function setupPostActionsDelegation() {
             const postId = saveImgBtn.dataset.postId;
             const post = allUpdatesPosts.find(p => p.id === postId);
             if (!postId || !post || saveImgBtn.disabled) return;
-            if (typeof window.downloadPostAsImage !== 'function') {
-                showToast('أداة حفظ الصورة غير جاهزة بعد', 'error');
-                return;
-            }
             const originalHtml = saveImgBtn.innerHTML;
             saveImgBtn.disabled = true;
             saveImgBtn.innerHTML = '<span>⏳</span><span>جاري التجهيز...</span>';
             try {
+                await import('./post-card-export.js?v=20261215-completed-updates');
                 await window.downloadPostAsImage(post);
                 showToast('تم حفظ بطاقة المنشور كصورة', 'success');
             } catch (err) {

@@ -35,3 +35,19 @@ test('small cards reuse local thumbnails without changing profiles or external i
     assert.equal(compactCard({speakerImage: src}).speakerImage, src);
   }
 });
+
+test('delivery aliases use existing thumbnails or byte-identical covers', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const asset = url => fs.readFileSync(path.join(__dirname, '../public', url));
+  const code = asset('/js/common.js').toString();
+  const aliases = JSON.parse(code.match(/const deliveryImages = (\{[^;]+\});/)[1]);
+  for (const [url, target] of Object.entries(require('../speaker-avatars.json'))) {
+    assert.equal(aliases[url], target);
+  }
+  for (const [url, target] of Object.entries(aliases)) {
+    if (url.startsWith('/images/covers/')) assert.deepEqual(asset(url), asset(target));
+  }
+  assert.ok(asset('/assets/brand-320.jpg').length < asset('/assets/logo.jpg').length);
+  assert.ok(asset('/assets/app-512.png').length < asset('/assets/icon-512.png').length);
+});

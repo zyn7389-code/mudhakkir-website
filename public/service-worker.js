@@ -14,15 +14,12 @@ const STATIC_ASSETS = [
   '/404.html',
   '/manifest.json',
   '/css/style.css?v=20261216-light',
-  '/js/common.js?v=20261216-light',
-  '/js/annotation-sync.js?v=20261214-3',
-  '/js/main.js?v=20261216-light',
+  '/js/common.js?v=20261216-delivery',
+  '/js/main.js?v=20261216-delivery',
   '/js/library.js?v=20261216-light',
-  '/js/item.js?v=20261216-seo',
   '/js/reader.js?v=20261216-light',
   '/js/reader-tools.js',
-  '/js/speaker.js?v=20261216-seo',
-  '/assets/logo.jpg',
+  '/assets/brand-320.jpg',
   '/assets/default-cover.svg',
   '/assets/default-speaker.svg'
 ];
@@ -149,6 +146,7 @@ function isStaticAsset(pathname) {
   return (
     pathname.startsWith('/fonts/') ||
     pathname.startsWith('/assets/') ||
+    pathname.startsWith('/images/avatars/') ||
     pathname === '/manifest.json'
   );
 }
