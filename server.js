@@ -62,7 +62,7 @@ const ADMIN_CONFIG_FILE = path.join(__dirname, 'data', 'admin_config.json');
 const GITHUB_CONFIG_FILE = path.join(__dirname, 'data', 'github_config.json');
 const UPLOADS_DIR = path.join(__dirname, 'uploads');
 const { buildMediaInventory } = require('./backup-media');
-const { compactHomeItem } = require('./home-data');
+const { compactHomeItem, compactCard } = require('./home-data');
 const { getRateWindow } = require('./rate-window');
 const PUBLIC_DIR = path.join(__dirname, 'public');
 
@@ -3481,6 +3481,7 @@ app.get('/api/admin/materials', requireAdmin, async (req, res) => {
     const files = connected ? (await readGitHubCatalog(creds)).files : readFilesData();
     const stats = await readStatsDataAsync();
     const enriched = attachReadCounts(files, stats);
+    res.set('X-Storage-Mode', MUDHAKKIR_STORAGE_MODE);
     res.json(enriched.map((file, index) => ({ ...file, editRevision: materialRevision(files[index]) })));
   } catch (err) {
     console.error('Admin catalog read failed:', err.message);
@@ -3792,7 +3793,7 @@ app.get('/api/admin/backup', requireAdmin, async (req, res) => {
       currentSharedState('posts', readPostsDataAsync),
       currentSharedState('post_votes', readPostVotesDataAsync),
       currentSharedState('post_likes', readPostLikesDataAsync),
-      readItemSavesDataAsync(),
+      SUPABASE_ONLY ? currentSharedState('item_saves', readItemSavesDataAsync) : readItemSavesDataAsync(),
       exportPrivateAccountState(),
     ]);
     const adminConfig = readAdminConfig();
@@ -3827,7 +3828,7 @@ app.get('/api/admin/backup', requireAdmin, async (req, res) => {
       categories: Object.keys(categoriesMap).map((name) => ({ name, count: categoriesMap[name] })),
       speakers: Object.values(speakersMap),
       materials: files,
-      analytics: { ...stats, periodStartedAt: analyticsPeriodStart(), itemSaves: countItemSaves(itemSaves) },
+      analytics: { ...stats, periodStartedAt: analyticsPeriodStart(), itemSaves: itemSaves === null ? null : countItemSaves(validateItemSaves(itemSaves)) },
       settings: {
         adminConfig,
         github: {
@@ -3854,6 +3855,7 @@ app.get('/api/admin/backup', requireAdmin, async (req, res) => {
     };
 
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    if (unavailableLegacyState.length) res.setHeader('X-Backup-Missing', unavailableLegacyState.join(','));
     res.setHeader('X-Backup-Status', unavailableLegacyState.length ? 'current-storage-only' : 'complete-data');
     res.setHeader('Content-Disposition', `attachment; filename="mudhakkir-backup-${today}.json"`);
     res.setHeader('Cache-Control', 'no-store');
@@ -3949,8 +3951,8 @@ app.get('/api/home', async (req, res) => {
         pageViews: stats.pageViews || 0,
       },
       categories,
-      latestItems: compact ? latestItems.map(item => compactHomeItem(item)) : latestItems,
-      featuredSeries: compact ? featuredSeries.map(item => compactHomeItem(item, true)) : featuredSeries,
+      latestItems: compact ? latestItems.map(item => compactCard(item)) : latestItems,
+      featuredSeries: compact ? featuredSeries.map(item => compactCard(item, true)) : featuredSeries,
     });
   } catch (err) {
     console.error('Home API error:', err);
@@ -4291,7 +4293,7 @@ app.get('/api/files', async (req, res) => {
       if (bio) cards[0].speakerBio = bio;
       return res.json(cards);
     }
-    res.json(req.query.compact === '1' ? files.map(file => compactHomeItem(file)) : files);
+    res.json(req.query.compact === '1' ? files.map(file => compactCard(file)) : files);
   } catch (err) {
     console.error('Files API error:', err);
     res.status(500).json({ error: 'حدث خطأ أثناء جلب قائمة المواد' });
@@ -4690,7 +4692,7 @@ function relatedCards(files, current, stats) {
     seen.add(file.id);
     if (selected.length === 3) break;
   }
-  return attachReadCounts(selected, stats).map(file => compactHomeItem(file));
+  return attachReadCounts(selected, stats).map(file => compactCard(file));
 }
 
 app.get('/api/files/:id', async (req, res) => {

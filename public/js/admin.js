@@ -548,13 +548,20 @@ function showAdminPanel() {
 async function loadAdminData() {
     try {
         const [homeRes, filesRes] = await Promise.all([
-            fetch('/api/home'),
+            fetch('/api/home?compact=1'),
             fetch('/api/admin/materials', { headers: { ...getAdminAuthHeaders(), ...getGitHubHeaders() }, cache: 'no-store' })
         ]);
         if (!filesRes.ok) {
             const error = await filesRes.json().catch(() => ({}));
             throw new Error(error.error || 'تعذر تحميل أحدث نسخة من المواد');
         }
+        const mode = filesRes.headers.get('X-Storage-Mode');
+        const migration = document.getElementById('btn-migrate-to-supabase');
+        if (migration) migration.style.display = ['redis', 'hybrid'].includes(mode) ? '' : 'none';
+        const info = document.getElementById('admin-storage-info');
+        if (info) info.textContent = mode === 'supabase'
+            ? 'التخزين مضبوط على Supabase وحده. يحتفظ التصدير بروابط الوسائط، فاحفظ ملفاتها الأصلية منفصلة.'
+            : '';
         const homeData = await homeRes.json();
         const files = await filesRes.json();
         cachedAdminFiles = files;
@@ -1324,7 +1331,9 @@ function setupExportButton() {
     const btnAdminBackup = document.getElementById('btn-admin-backup');
     if (btnAdminBackup) {
         btnAdminBackup.addEventListener('click', async () => {
-            const origText = btnAdminBackup.textContent;
+            const result = document.getElementById('admin-backup-result');
+            if (result) result.textContent = '';
+            const origText = btnAdminBackup.innerHTML;
             btnAdminBackup.disabled = true;
             btnAdminBackup.textContent = '⏳ جاري تجهيز النسخة...';
             try {
@@ -1351,14 +1360,21 @@ function setupExportButton() {
                 a.click();
                 a.remove();
                 URL.revokeObjectURL(url);
-                showToast(res.headers.get('X-Backup-Status') === 'current-storage-only'
-                    ? 'تم تحميل بيانات الموقع الحالية. بعض التفاعلات القديمة غير متاحة ومذكورة داخل الملف.'
-                    : 'تم تحميل النسخة الاحتياطية بنجاح 💾', 'success');
+                const partial = res.headers.get('X-Backup-Status') === 'current-storage-only';
+                const names = { comments: 'التعليقات', posts: 'المنشورات', post_votes: 'التصويت',
+                    post_likes: 'الإعجابات', item_saves: 'عدادات الحفظ' };
+                const missing = (res.headers.get('X-Backup-Missing') || '').split(',')
+                    .map(key => names[key.trim()]).filter(Boolean);
+                const message = partial
+                    ? 'تنبيه — النسخة جزئية. لم تتوفر بيانات ' + (missing.join('، ') || 'بعض الأقسام') + '. احتفظ بنسختك السابقة.'
+                    : 'بدأ تنزيل نسخة البيانات. احتفظ أيضًا بملفات الوسائط الأصلية.';
+                if (result) result.textContent = message;
+                showToast(message, partial ? 'info' : 'success');
             } catch (err) {
                 showToast(err && err.message ? err.message : 'تعذر الاتصال بالخادم لتصدير النسخة الاحتياطية', 'error');
             } finally {
                 btnAdminBackup.disabled = false;
-                btnAdminBackup.textContent = origText;
+                btnAdminBackup.innerHTML = origText;
             }
         });
     }

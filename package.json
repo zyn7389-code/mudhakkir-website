@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node server.js",
-    "test:supabase": "TEST_STORAGE_MODE=supabase node --test --test-name-pattern='Supabase only|draft updates|concurrent votes|two devices|account save count|document highlights|compact analytics|bookmarks and independent notes|resume position' test/integration.test.js",
+    "test:supabase": "TEST_STORAGE_MODE=supabase node --test --test-name-pattern='Supabase only|admin backup restores|draft updates|concurrent votes|two devices|account save count|document highlights|compact analytics|bookmarks and independent notes|resume position' test/integration.test.js",
     "test": "node --test test/integration.test.js test/material-edit.test.js test/backup-media.test.js test/reader-preview.test.js test/home-data.test.js test/home-counters.test.js test/rate-window.test.js"
   },
   "keywords": [

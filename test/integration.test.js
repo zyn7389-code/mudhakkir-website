@@ -1312,6 +1312,8 @@ test('admin backup restores encrypted libraries and reader state and rejects inc
   assert.equal(response.headers.get('cache-control'),'no-store');
   const exported=await response.json();
   assert.equal(exported.schemaVersion,3);
+  const { inspectBackup } = require('../scripts/check-backup');
+  assert.deepEqual(inspectBackup(exported).errors, []);
   assert.equal(exported.privateAccountState.dataScope,'preview');
   assert.equal(exported.privateAccountState.records.length,5);
   assert.equal(new Set(exported.privateAccountState.records.map(r=>r.key)).size,5);
@@ -1341,9 +1343,23 @@ test('admin backup restores encrypted libraries and reader state and rejects inc
   assert.equal(currentOnly.headers.get('x-backup-status'),'current-storage-only');
   const currentData = await currentOnly.json();
   assert.equal(currentData.postVotes,null);
+  assert.equal(currentOnly.headers.get('x-backup-missing'), 'post_votes');
+  assert.deepEqual(inspectBackup(currentData).errors, []);
+  assert.ok(inspectBackup(currentData).warnings.some(w => w.includes('post_votes')));
   assert.deepEqual(currentData.backupCoverage.unavailableLegacyState,['post_votes']);
   assert.equal(currentData.privateAccountState.records.length,5);
   durableRows.set('preview:post_votes',oldVotes);
+  if (supabaseOnly) {
+    const saved = durableRows.get('preview:item_saves');
+    durableRows.delete('preview:item_saves');
+    const incomplete = await fetch(base+'/api/admin/backup',{headers});
+    assert.equal(incomplete.headers.get('x-backup-missing'), 'item_saves');
+    const body = await incomplete.json();
+    assert.equal(body.analytics.itemSaves, null);
+    assert.equal(body.itemSaves, null);
+    assert.deepEqual(inspectBackup(body).errors, []);
+    durableRows.set('preview:item_saves',saved);
+  }
   failAccountExport=true;
   assert.equal((await fetch(base+'/api/admin/backup',{headers})).status,503);
  } finally {
