@@ -775,11 +775,17 @@ function optimizeReaderDocument(html) {
 }
 
 // Keep the reader's existing #home link for the document contents.
-function addReaderHomeLink(html) {
+function addReaderNavigation(html) {
   if (html.includes('id="md-site-home"')) return html;
   const toolbar = /<header class="top">/;
   if (!toolbar.test(html)) return html;
   const style = `<style>
+header.top #md-rotate{display:none}
+@media(pointer:coarse),(max-width:760px){
+ header.top #md-rotate{display:inline-flex;align-items:center;justify-content:center;flex:0 0 36px;height:36px;padding:0;border-radius:8px}
+ header.top #md-rotate:focus-visible{outline:2px solid #fff;outline-offset:2px}
+}
+#md-rotate-status:not(:empty){position:fixed;top:calc(70px + env(safe-area-inset-top,0px));inset-inline:12px;max-width:390px;margin:auto;z-index:9999;padding:12px 16px;border:1px solid var(--gold);border-radius:12px;background:var(--mar);color:#fff;font-size:16px;text-align:center;pointer-events:none}
 #md-site-home{flex:none;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:36px;padding:0 10px;border:1px solid var(--gold);border-radius:8px;color:var(--gold);text-decoration:none;font-size:15px;line-height:1}
 #md-site-home:hover,#md-site-home:focus-visible{background:var(--gold);color:var(--mar)}
 #md-site-home:focus-visible{outline:2px solid white;outline-offset:2px}
@@ -789,18 +795,20 @@ function addReaderHomeLink(html) {
  #md-site-home span{display:none}
  header.top #q{min-width:0}
 }
-@media(max-width:530px){header.top #hl{display:none}}
-@media(max-width:380px){header.top{gap:4px;padding-inline:5px}header.top button{padding-inline:5px}header.top #q{padding-inline:6px}}
+@media(max-width:530px){header.top #hl,header.top .lgw{display:none}}
+@media(max-width:380px){header.top{gap:4px;padding-inline:5px}header.top button{padding-inline:5px}header.top #q{padding-inline:6px;width:24vw}}
 </style>`;
   const link = `<a id="md-site-home" href="/" target="_top" aria-label="العودة إلى الصفحة الرئيسية لمُذَكِّر" title="العودة إلى الصفحة الرئيسية لمُذَكِّر"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z"/></svg><span>الرئيسية</span></a>`;
-  return html.replace('</head>', style + '</head>').replace(toolbar, match => match + link);
+  const rotate = `<button type="button" id="md-rotate" aria-label="تدوير الشاشة" title="تدوير الشاشة"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="7.5" y="4" width="9" height="16" rx="2" transform="rotate(-40 12 12)"/><path d="M3 9a9 9 0 0 1 6-6M3 5v4h4m14 6a9 9 0 0 1-6 6m6-2v-4h-4"/></svg></button>`;
+  return html.replace('</head>', style + '<script defer src="/js/reader-rotate.js?v=1"></script></head>')
+    .replace(toolbar, match => match + link + rotate);
 }
 
 // All currently published interactive files use the same reader template.
 // Patch its known lifecycle points so the original selection, colors,
 // paragraph offsets and rendering logic remain intact.
 function attachReaderAnnotationBridge(html, documentRef) {
-  html = addReaderHomeLink(html);
+  html = addReaderNavigation(html);
   if (!isRegisteredAnnotationDocument(documentRef)) return html;
   const start = '<script>var SITE=';
   const storage = 'function ls(k,v){try{if(v===undefined)return JSON.parse(localStorage.getItem(k));localStorage.setItem(k,JSON.stringify(v))}catch(e){return null}}';
@@ -5063,7 +5071,7 @@ app.get('/api/render-html/:fileId', async (req, res) => {
     res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800');
     res.setHeader('CDN-Cache-Control', 'public, s-maxage=86400, stale-while-revalidate=604800');
     res.setHeader('Vercel-CDN-Cache-Control', 'public, s-maxage=86400, stale-while-revalidate=604800');
-    res.setHeader('Content-Security-Policy', "sandbox allow-same-origin allow-scripts allow-popups allow-forms; frame-ancestors 'self'; base-uri 'self'; object-src 'none'");
+    res.setHeader('Content-Security-Policy', "sandbox allow-same-origin allow-scripts allow-popups allow-forms allow-orientation-lock; frame-ancestors 'self'; base-uri 'self'; object-src 'none'");
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');

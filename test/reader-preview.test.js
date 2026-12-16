@@ -206,3 +206,43 @@ test('custom goals accept Arabic, Persian and Latin minutes and reject invalid i
   assert.equal(data.wins,1);
   assert.equal(data.days[0].seconds,300);
 });
+
+test('mobile rotation uses the host screen and closes only fullscreen it entered on failure', async () => {
+  const calls = [];
+  const events = {};
+  const button = { setAttribute() {}, addEventListener(name, fn) { events[name] = fn; } };
+  const notice = { setAttribute() {} };
+  const hostDoc = {
+    fullscreenEnabled: true,
+    addEventListener(name, fn) { events[name] = fn; },
+    async exitFullscreen() { this.fullscreenElement = null; events.fullscreenchange(); }
+  };
+  const frame = { async requestFullscreen() { hostDoc.fullscreenElement = frame; } };
+  const orientation = {
+    type: 'portrait-primary',
+    async lock(mode) { calls.push(mode); this.type = mode + '-primary'; },
+    unlock() { calls.push('unlock'); }
+  };
+  const context = {
+    document: { getElementById: () => button, createElement: () => notice, body: { append() {} } },
+    window: {
+      frameElement: frame, addEventListener() {},
+      parent: { document: hostDoc, screen: { orientation }, matchMedia: () => ({matches:false}) }
+    },
+    setTimeout() {}, clearTimeout() {}
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../public/js/reader-rotate.js'), 'utf8'), context);
+  await events.click();
+  assert.equal(hostDoc.fullscreenElement, frame);
+  await events.click();
+  await hostDoc.exitFullscreen();
+  assert.deepEqual(calls, ['landscape', 'portrait', 'unlock']);
+  orientation.lock = async () => { throw Error('unsupported'); };
+  await events.click();
+  assert.equal(hostDoc.fullscreenElement, null);
+  assert.match(notice.textContent, /التدوير التلقائي/);
+  assert.equal(button.disabled, false);
+  hostDoc.fullscreenElement = frame;
+  await events.click();
+  assert.equal(hostDoc.fullscreenElement, frame);
+});
