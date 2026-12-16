@@ -982,7 +982,9 @@ test('all local interactive files receive the reader annotation bridge without c
   assert.ok(files.length >= 5);
   let optimizedFontDocuments = 0;
   for (const item of files) {
-    const res = await fetch(base + '/uploads/' + item.htmlFile + '?annotationSync=20261214-3');
+    const res = await fetch(base + '/uploads/' + item.htmlFile + '?annotationSync=20261215-1');
+    assert.match(res.headers.get('content-security-policy'), /frame-ancestors 'self'; base-uri 'self'; object-src 'none'/);
+    assert.equal(res.headers.get('referrer-policy'), 'no-referrer');
     assert.equal(res.status, 200);
     const html = await res.text();
     const original = fs.readFileSync(path.join(__dirname, '../uploads', item.htmlFile), 'utf8');
@@ -1017,6 +1019,8 @@ test('Drive interactive HTML reuses shared fonts without changing its reader con
     : realFetch(url, options);
   try {
     const res = await realFetch(base + '/api/render-html/' + fileId);
+    assert.match(res.headers.get('content-security-policy'), /frame-ancestors 'self'; base-uri 'self'; object-src 'none'/);
+    assert.equal(res.headers.get('referrer-policy'), 'no-referrer');
     assert.equal(res.status, 200);
     const html = await res.text();
     assert.ok(html.length < original.length - 300000);

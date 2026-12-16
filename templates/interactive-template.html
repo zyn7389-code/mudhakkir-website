@@ -118,7 +118,11 @@
         }
 
         /* المحتوى */
-        .content { flex: 1; padding: 40px 30px; max-width: 820px; }
+        html { scroll-padding-top: 65px; overflow-wrap: anywhere; }
+        .bar-right { min-width: 0; }
+        .tool-btn { flex-shrink: 0; }
+        .doc-title-mini { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .content { min-width: 0; flex: 1; padding: 40px 30px; max-width: 820px; }
 
         /* الغلاف التعريفي الموحد */
         .cover-page {
@@ -182,7 +186,10 @@
         }
 
         @media (max-width: 800px) {
-            .sidebar { display: none; }
+            .sidebar { position: fixed; inset-inline-start: 0; z-index: 90; max-width: 90vw; }
+            .doc-title-mini { display: none; }
+            .top-bar { padding-inline: 8px; }
+            .tool-btn { white-space: nowrap; padding-inline: 6px; }
             .content { padding: 20px 16px; }
         }
     </style>
@@ -194,9 +201,9 @@
             <span class="doc-title-mini">{{TITLE}}</span>
         </div>
         <div class="bar-left">
-            <button class="tool-btn" id="btn-font-dec">أ-</button>
-            <button class="tool-btn" id="btn-font-inc">أ+</button>
-            <button class="tool-btn" id="btn-theme-toggle">☀️ / 🌙</button>
+            <button class="tool-btn" id="btn-font-dec" aria-label="تصغير الخط">أ-</button>
+            <button class="tool-btn" id="btn-font-inc" aria-label="تكبير الخط">أ+</button>
+            <button class="tool-btn" id="btn-theme-toggle" aria-label="تبديل السمة">☀️ / 🌙</button>
         </div>
     </header>
 
@@ -207,8 +214,7 @@
             <ul class="index-list">
                 <li><a href="#cover" class="index-link">الغلاف وبطاقة المادة</a></li>
                 <li><a href="#intro" class="index-link">مقدمة المفرِّغ</a></li>
-                <li><a href="#section-1" class="index-link">المحور الأول: ...</a></li>
-                <li><a href="#section-2" class="index-link">المحور الثاني: ...</a></li>
+                <li><a href="#section-1" class="index-link">المحور الأول: أصول البناء العلمي</a></li>
             </ul>
         </aside>
 
@@ -222,7 +228,7 @@
                 <div class="cover-meta">
                     <span>المجال: {{CATEGORY}}</span>
                     <span>حالة المراجعة: مراجَع كلمةً كلمةً على الأصل</span>
-                    <span>المصدر: <a href="{{SOURCE_URL}}" target="_blank" style="color: var(--gold);">الرابط الأصلي</a></span>
+                    <span>المصدر: <a href="{{SOURCE_URL}}" target="_blank" rel="noopener noreferrer" style="color: var(--gold);">الرابط الأصلي</a></span>
                     <span>التاريخ: {{DATE}}</span>
                 </div>
             </section>
@@ -251,18 +257,16 @@
     <script>
         // تغيير حجم الخط
         let currentFontSize = 19;
-        document.getElementById('btn-font-inc').onclick = () => {
-            if (currentFontSize < 28) {
-                currentFontSize += 2;
-                document.documentElement.style.setProperty('--body-size', currentFontSize + 'px');
-            }
-        };
-        document.getElementById('btn-font-dec').onclick = () => {
-            if (currentFontSize > 15) {
-                currentFontSize -= 2;
-                document.documentElement.style.setProperty('--body-size', currentFontSize + 'px');
-            }
-        };
+        const increase = document.getElementById('btn-font-inc');
+        const decrease = document.getElementById('btn-font-dec');
+        function changeSize(delta) {
+            currentFontSize = Math.min(28, Math.max(15, currentFontSize + delta));
+            document.documentElement.style.setProperty('--body-size', currentFontSize + 'px');
+            increase.disabled = currentFontSize === 28;
+            decrease.disabled = currentFontSize === 15;
+        }
+        increase.onclick = () => changeSize(2);
+        decrease.onclick = () => changeSize(-2);
 
         // تبديل الوضع الليلي والنهاري
         document.getElementById('btn-theme-toggle').onclick = () => {
@@ -273,11 +277,24 @@
         // تبديل إظهار الفهرس للجوال
         const sidebar = document.getElementById('sidebar');
         const toggleBtn = document.getElementById('toggle-sidebar-btn');
-        if (toggleBtn && sidebar) {
-            toggleBtn.onclick = () => {
-                sidebar.style.display = sidebar.style.display === 'block' ? 'none' : 'block';
-            };
+        const mobile = matchMedia('(max-width: 800px)');
+        function showIndex(open) {
+            sidebar.hidden = !open;
+            toggleBtn.setAttribute('aria-expanded', String(open));
         }
+        toggleBtn.setAttribute('aria-controls', sidebar.id);
+        toggleBtn.onclick = () => showIndex(sidebar.hidden);
+        mobile.addEventListener('change', () => showIndex(!mobile.matches));
+        showIndex(!mobile.matches);
+        sidebar.addEventListener('click', event => {
+            if (mobile.matches && event.target.closest('a')) showIndex(false);
+        });
+        document.addEventListener('keydown', event => {
+            if (event.key === 'Escape' && !sidebar.hidden) {
+                showIndex(false);
+                toggleBtn.focus();
+            }
+        });
     </script>
 </body>
 </html>
