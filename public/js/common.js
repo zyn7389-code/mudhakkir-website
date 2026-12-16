@@ -131,7 +131,7 @@ function versionInteractiveReaderUrl(value) {
         if (url.origin === window.location.origin &&
             ((url.pathname.startsWith('/uploads/') && url.pathname.toLowerCase().endsWith('.html')) ||
             url.pathname.startsWith('/api/render-html/'))) {
-            url.searchParams.set('annotationSync', '20261216-wird2');
+            url.searchParams.set('annotationSync', '20261216-home');
             return url.pathname + url.search + url.hash;
         }
     } catch {}
@@ -1755,6 +1755,21 @@ async function shareMaterialCard(event, itemId, itemTitle) {
 
 // التهيئة عند تحميل الصفحة
 document.addEventListener('DOMContentLoaded', () => {
+    // Navigate from the parent without broadening the Drive document's sandbox.
+    const frame = document.getElementById('reader-iframe');
+    if (frame) {
+        const bindHome = () => {
+            const link = frame.contentDocument?.getElementById('md-site-home');
+            if (!link) return;
+            link.onclick = event => {
+                if (!event.isTrusted || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+                event.preventDefault();
+                window.location.assign('/');
+            };
+        };
+        frame.addEventListener('load', bindHome);
+        bindHome();
+    }
     initAuthUI();
     setupMobileMenu();
     initStudyTimeTracker();
