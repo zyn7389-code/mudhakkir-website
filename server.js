@@ -799,7 +799,7 @@ header.top #md-rotate{display:none}
 </style>`;
   const link = `<a id="md-site-home" href="/" target="_top" aria-label="العودة إلى الصفحة الرئيسية لمُذَكِّر" title="العودة إلى الصفحة الرئيسية لمُذَكِّر"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z"/></svg><span>الرئيسية</span></a>`;
   const rotate = `<button type="button" id="md-rotate" aria-label="تدوير الشاشة" title="تدوير الشاشة"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="7.5" y="4" width="9" height="16" rx="2" transform="rotate(-40 12 12)"/><path d="M3 9a9 9 0 0 1 6-6M3 5v4h4m14 6a9 9 0 0 1-6 6m6-2v-4h-4"/></svg></button>`;
-  return html.replace('</head>', style + '<script defer src="/js/reader-rotate.js?v=2"></script></head>')
+  return html.replace('</head>', style + '<script defer src="/js/reader-rotate.js?v=3"></script></head>')
     .replace(toolbar, match => match + link + rotate);
 }
 

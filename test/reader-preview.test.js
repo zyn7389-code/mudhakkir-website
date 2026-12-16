@@ -214,7 +214,11 @@ test('mobile rotation uses the host screen and closes only fullscreen it entered
   let rotated = false;
   const hostDoc = {
     createElement: () => ({remove() { rotated = false; }}),
-    head: {append(style) { assert.match(style.textContent, /rotate\(90deg\)/); rotated = true; }},
+    head: {append(style) {
+      assert.match(style.textContent, /rotate\(90deg\)/);
+      assert.ok(style.textContent.includes('width:796px!important;height:412px!important'));
+      rotated = true;
+    }},
     fullscreenEnabled: true,
     addEventListener(name, fn) { events[name] = fn; },
     async exitFullscreen() { this.fullscreenElement = null; events.fullscreenchange(); }
@@ -229,7 +233,7 @@ test('mobile rotation uses the host screen and closes only fullscreen it entered
     document: { getElementById: () => button, querySelectorAll: () => [], scrollingElement: {scrollTop:0,scrollHeight:200,clientHeight:100,scrollTo() {}} },
     window: {
       frameElement: frame, addEventListener() {},
-      parent: { addEventListener() {}, document: hostDoc, screen: { orientation }, matchMedia: () => ({matches:false}) }
+      parent: { visualViewport:{width:412,height:796,addEventListener() {}}, addEventListener() {}, document: hostDoc, screen: { orientation }, matchMedia: () => ({matches:false}) }
     },
     setTimeout() {}, clearTimeout() {}
   };

@@ -11,6 +11,9 @@
   let locked = false;
   let fallback = null;
   let initialLandscape;
+  let surface;
+  let scrollArea;
+  let startPosition;
 
   function landscape() {
     return host.innerWidth && host.innerHeight ? host.innerWidth > host.innerHeight :
@@ -38,7 +41,7 @@
       const rect = node.getBoundingClientRect();
       return sideways ? host.innerWidth - rect.right : rect.top;
     };
-    const scroller = sideways ? document.body : document.scrollingElement;
+    const scroller = sideways ? scrollArea : document.scrollingElement;
     const y = scroller.scrollTop;
     const ratio = y / Math.max(1, scroller.scrollHeight - scroller.clientHeight);
     const paragraphs = document.querySelectorAll('.view.on p[id]');
@@ -52,7 +55,7 @@
     const offset = anchor ? top(anchor) : 0;
     return () => {
       const bodyScroll = !!fallback && !frame;
-      const next = bodyScroll ? document.body : document.scrollingElement;
+      const next = bodyScroll ? scrollArea : document.scrollingElement;
       const rect = anchor?.getBoundingClientRect();
       const delta = rect ? (bodyScroll ? host.innerWidth - rect.right : rect.top) - offset : 0;
       next.scrollTo({top: rect ? next.scrollTop + delta : ratio * (next.scrollHeight - next.clientHeight), behavior:'instant'});
@@ -60,44 +63,74 @@
   }
   function reset() {
     if (!fallback) return;
-    const restore = position();
+    const unchanged = startPosition.hash === window.location?.hash &&
+      Math.abs(startPosition.rotated - (scrollArea || document.scrollingElement).scrollTop) < 2;
+    const restore = unchanged
+      ? () => document.scrollingElement.scrollTo({top:startPosition.original,behavior:'instant'})
+      : position();
     fallback.remove();
     fallback = null;
-    target.removeAttribute('data-md-sideways');
+    if (frame) frame.removeAttribute('data-md-sideways');
+    else {
+      const contents = document.createDocumentFragment();
+      while (scrollArea.firstChild) contents.append(scrollArea.firstChild);
+      surface.replaceWith(contents);
+      scrollArea = null;
+    }
+    surface = null;
     restore();
     label();
   }
   function turnReader() {
     release();
     const restore = position();
+    startPosition = { original: document.scrollingElement.scrollTop, hash: window.location?.hash };
     initialLandscape = landscape();
     fallback = doc.createElement('style');
-    // The iframe keeps its own native scrolling. In a standalone file the
-    // body becomes the scroll container within the rotated viewport.
+    // Android can clip a transformed root to its unrotated viewport width.
+    // Keep html and body upright and rotate a separate surface instead.
+    if (frame) surface = frame;
+    else {
+      surface = document.createElement('div');
+      scrollArea = document.createElement('div');
+      scrollArea.id = 'md-reader-scroll';
+      surface.append(scrollArea);
+      const body = document.body;
+      while (body.firstChild) scrollArea.append(body.firstChild);
+      body.append(surface);
+    }
+    surface.setAttribute('data-md-sideways', '');
+    setDimensions();
+    doc.head.append(fallback);
+    restore();
+    startPosition.rotated = (scrollArea || document.scrollingElement).scrollTop;
+    label();
+  }
+  function setDimensions() {
+    const viewport = host.visualViewport;
+    const width = viewport?.width || host.innerWidth;
+    const height = viewport?.height || host.innerHeight;
     fallback.textContent = `
       html,body{overflow:hidden!important}
       [data-md-sideways]{
         position:fixed!important;inset:0 auto auto 0!important;margin:0!important;
-        width:100vh!important;width:100dvh!important;height:100vw!important;height:100dvw!important;
+        width:${height}px!important;height:${width}px!important;
         max-width:none!important;max-height:none!important;box-sizing:border-box!important;
-        transform-origin:top left!important;transform:translateX(100vw) rotate(90deg)!important;
+        transform-origin:top left!important;transform:translate3d(${width}px,0,0) rotate(90deg)!important;
         z-index:2147483647!important;background:var(--bg,#241419)
       }
-      html[data-md-sideways] body{height:100%;width:100%;overflow:auto!important;overscroll-behavior:contain;scroll-padding-top:72px}
-      html[data-md-sideways] header.top #md-rotate{display:inline-flex}
+      #md-reader-scroll{height:100%;width:100%;overflow:auto;overscroll-behavior:contain;scroll-padding-top:72px}
+      [data-md-sideways] header.top #md-rotate{display:inline-flex}
     `;
-    target.setAttribute('data-md-sideways', '');
-    doc.head.append(fallback);
-    restore();
-    label();
   }
   function changed() {
     if (fallback && landscape() !== initialLandscape && !host.visualViewport?.offsetTop &&
         !document.activeElement?.matches('input,textarea,[contenteditable]')) reset();
+    if (fallback && (host.visualViewport?.scale || 1) === 1) setDimensions();
     label();
   }
   function onRoute() {
-    if (fallback && !frame && /^#?(home|saved|assess|c\d+)?$/.test(location.hash)) document.body.scrollTop = 0;
+    if (fallback && !frame && /^#?(home|saved|assess|c\d+)?$/.test(location.hash)) scrollArea.scrollTop = 0;
   }
   button.addEventListener('click', async () => {
     if (button.disabled) return;
@@ -135,6 +168,7 @@
   });
   label();
   host.addEventListener('resize', changed);
+  host.visualViewport?.addEventListener('resize', changed);
   window.addEventListener('hashchange', onRoute);
   orientation?.addEventListener?.('change', changed);
   doc.addEventListener('fullscreenchange', onFullscreenChange);
@@ -143,6 +177,7 @@
     release();
     if (!event.persisted) {
       host.removeEventListener('resize', changed);
+      host.visualViewport?.removeEventListener('resize', changed);
       doc.removeEventListener('fullscreenchange', onFullscreenChange);
       orientation?.removeEventListener?.('change', changed);
     }
