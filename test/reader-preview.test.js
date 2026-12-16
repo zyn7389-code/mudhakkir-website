@@ -195,3 +195,14 @@ test('reader counts only focused chapters and pauses after inactivity', () => {
   tick();
   assert.equal(JSON.parse(stored).total,5);
 });
+
+test('custom goals accept Arabic, Persian and Latin minutes and reject invalid input', () => {
+  for (const goal of ['٣٥', ' ۳۵ ', '35']) assert.equal(wird.parseGoal(goal),35);
+  for (const goal of ['1441','0','-3','١.٥','1e2','']) assert.equal(wird.parseGoal(goal),null);
+  const data=wird.read();
+  wird.update(data,Date.now(),300,5);
+  wird.update(data,Date.now(),0,35);
+  assert.equal(data.goal,35);
+  assert.equal(data.wins,1);
+  assert.equal(data.days[0].seconds,300);
+});

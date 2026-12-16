@@ -329,6 +329,15 @@
             // Annotation edits must not remove the independent resume position.
             list.push(...displayed.filter(h => h.kind === 'position'));
             if (refreshAccount()) return;
+            const old = canonicalList(displayed);
+            for (const [id, item] of canonicalList(list)) {
+                const note = item.kind === 'note' ? item.t : item.n;
+                const prior = old.get(id);
+                if (note?.trim() && note !== (prior?.kind === 'note' ? prior.t : prior?.n)) {
+                    window.dispatchEvent?.(new Event('wird-note'));
+                    break;
+                }
+            }
             if (!account) {
                 legacy = copy(list);
                 displayed = copy(list);

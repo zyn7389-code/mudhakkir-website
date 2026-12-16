@@ -120,6 +120,7 @@ function isRestrictedCorsRoute(req) {
     p === '/api/admin-config' ||
     p === '/api/auth/session' ||
     p === '/api/account/library' ||
+    p === '/api/account/wird' ||
     p.startsWith('/api/account/annotations/') ||
     p === '/api/auth/google' ||
     p.startsWith('/api/github-') ||
@@ -786,7 +787,7 @@ function attachReaderAnnotationBridge(html, documentRef) {
   if (![start, storage, initial, save].every(anchor => html.includes(anchor)) || !end.test(html)) return html;
 
   return html
-    .replace(start, '<script src="/js/annotation-sync.js?v=20261214-3"></script><script defer data-reader src="/js/wird.js?v=1"></script>' + start)
+    .replace(start, '<script src="/js/annotation-sync.js?v=20261216-wird2"></script><script defer data-reader src="/js/wird.js?v=2"></script>' + start)
     .replace(storage, 'var mdAnnotations=null;function ls(k,v){try{if(v===undefined)return JSON.parse(localStorage.getItem(k));if(k===KEY&&mdAnnotations&&v===st){mdAnnotations.captureReading(st.last,st.p);v=mdAnnotations.legacyStorageValue(v)}localStorage.setItem(k,JSON.stringify(v))}catch(e){return null}}')
     .replace(initial, initial + 'if(window.MudhakkirAnnotations){mdAnnotations=window.MudhakkirAnnotations.connect(' +
       JSON.stringify(documentRef) + ',st.hl,st.bk||{},st.nt||{},{last:st.last,p:st.p});Object.assign(st,mdAnnotations.initialState())}')
@@ -3095,7 +3096,7 @@ function compareLibraryOperations(a, b) {
 }
 
 function applyAccountLibraryOperations(previous, operations) {
-  const next = { revision: previous.revision, favorites: { ...previous.favorites }, history: [...previous.history] };
+  const next = { ...previous, favorites: { ...previous.favorites }, history: [...previous.history] };
   let changed = false;
   for (const op of operations) {
     if (op.type === 'read') {
@@ -3178,6 +3179,18 @@ function accountLibraryAuth(req, res, next) {
   if (++entry.count > 60) return res.status(429).json({ error: 'طلبات مزامنة كثيرة، حاول بعد قليل' });
   next();
 }
+
+const wirdState = require('./wird-state');
+app.post('/api/account/wird', accountLibraryAuth, async (req, res) => {
+  if (!wirdState.validate(req.body)) return res.status(400).json({ error: 'بيانات الوِرد غير صالحة' });
+  try {
+    const value = await mutatePrivateAccountState(req.accountLibraryId, req.body, emptyAccountLibrary,
+      (id, stored) => openPrivateAccountState(id, stored, validAccountLibrary), wirdState.merge);
+    res.json({ revision: value.revision, progress: wirdState.summary(value) });
+  } catch {
+    res.status(503).json({ error: 'تعذّرت مزامنة الوِرد' });
+  }
+});
 
 app.get('/api/account/library', accountLibraryAuth, async (req, res) => {
   try {
