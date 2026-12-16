@@ -1,0 +1,39 @@
+#wird {scroll-margin-top:105px;margin:24px auto; color:var(--text); text-align:right}
+#wird .w-panel {display:flex;align-items:center;gap:24px;padding:22px 28px;border:1px solid #83582d;border-radius:18px;background:radial-gradient(ellipse at right top,#591637,transparent 65%),var(--bg-card);color:#f9edf1}
+#wird h2 {font: bold 1.45rem/1.5 var(--font-heading);color:#ffda81;margin:0}
+#wird .w-seal {display:grid;place-items:center;border:1px solid #d69d43;border-radius:50%;width:58px;height:58px;color:#ffda81;outline:1px dashed #9f713b;outline-offset:4px}
+#wird .w-summary {flex:1;min-width:0;font-size:.94rem}
+#wird progress {display:block;width:100%;height:7px;margin-top:10px;appearance:none;border:none;border-radius:9px;background:#674050;overflow:hidden}
+#wird progress::-webkit-progress-bar {background:#674050}
+#wird progress::-webkit-progress-value {background:var(--gold);border-radius:9px}
+#wird progress::-moz-progress-bar {background:var(--gold)}
+#wird .w-week {display:grid;grid-template-columns:repeat(7,1fr);gap:5px;font-size:.78rem;text-align:center;color:#ddc4cf}
+#wird .w-week b {display:grid;place-items:center;border-radius:50%;width:32px;height:32px;margin:0 auto 5px;border:1px solid #835c6c}
+#wird .w-week span:last-child b {border-color:var(--gold);color:#ffda81}
+#wird .w-week .started b {background:#783251}
+#wird .w-week .won b {background:var(--gold);color:#301020!important}
+#wird dialog {color:#f9edf1;background:#28111c;border:1px solid #986436;border-radius:20px;margin:auto;width:min(94vw,470px);max-height:88vh;padding:24px;overscroll-behavior:contain;text-align:center;font:1rem/1.55 var(--font)}
+#wird dialog::backdrop {background:#10030acf;backdrop-filter:blur(3px)}
+#wird form button {float:left;background:none;border:none;color:#ffda81;font-size:1.6rem;cursor:pointer;width:34px}
+#wird p {font-size:.94rem;color:#ebd6df;margin:10px 0}
+#wird fieldset {border:none;display:flex;gap:8px;margin-top:16px}
+#wird legend {margin:auto;padding-bottom:7px}
+#wird label {flex:1;cursor:pointer;position:relative}
+#wird input {position:absolute;opacity:0;width:1px}
+#wird label span {display:block;padding:9px;border-radius:10px;border:1px solid #85556a}
+#wird input:checked+span {background:var(--gold);color:#2a0919;font-weight:bold}
+#wird input:focus-visible+span {outline:2px solid white;outline-offset:3px}
+#wird .w-awards>div {display:flex;align-items:center;text-align:right;gap:14px;padding:9px 0;border-top:1px solid #593345}
+#wird .w-awards span {margin-inline-start:auto}
+#wird small {display:block;color:#dfc5ce}
+#wird i {font-style:normal;border:1px solid #785465;border-radius:50%;width:34px;height:34px;display:grid;place-items:center;color:#ad8899}
+#wird .earned {color:#ffda81}
+#wird .earned i {color:#45112a;background:linear-gradient(135deg,#ffeba9,var(--gold))}
+@media(max-width:950px){
+ #wird .w-panel {display:grid;grid-template-columns:auto 1fr;padding:18px;gap:16px}
+ #wird .w-week,#wird #w-open {grid-column:1/-1}
+ #wird .w-week {gap:1px;font-size:.74rem}
+ #wird .w-week b {width:28px;height:28px}
+ #wird .w-seal {width:42px;height:42px}
+ #wird dialog {padding:16px}
+}

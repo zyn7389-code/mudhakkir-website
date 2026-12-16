@@ -131,7 +131,7 @@ function versionInteractiveReaderUrl(value) {
         if (url.origin === window.location.origin &&
             ((url.pathname.startsWith('/uploads/') && url.pathname.toLowerCase().endsWith('.html')) ||
             url.pathname.startsWith('/api/render-html/'))) {
-            url.searchParams.set('annotationSync', '20261216-light');
+            url.searchParams.set('annotationSync', '20261216-wird');
             return url.pathname + url.search + url.hash;
         }
     } catch {}
@@ -1632,7 +1632,7 @@ function showStudyRankModal() {
 
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px;">
                 <div style="background: rgba(0,0,0,0.3); padding: 10px; border-radius: 8px; border: 1px solid var(--border);">
-                    <div style="font-size: 0.78rem; color: var(--text-muted);">جلسة القراءة الحالية</div>
+                    <div style="font-size: 0.78rem; color: var(--text-muted);">وقت التصفح الحالي</div>
                     <div style="font-size: 1.15rem; color: var(--gold); font-weight: 700; margin-top: 4px;">
                         ${toArabicNumerals(sessionMinutes)} د و ${toArabicNumerals(sessionSecRem)} ث
                     </div>
@@ -1647,12 +1647,14 @@ function showStudyRankModal() {
 
             ${nextProgressHtml}
 
+            <a class="btn btn-outline btn-block" href="/library.html#wird" id="open-wird">وِرد المطالعة وأوسمتي</a>
             <button type="button" class="btn btn-primary btn-block" id="btn-close-study-modal" style="margin-top: 20px;">
                 متابعة القراءة والمدارسة 📖
             </button>
         </div>
     `;
 
+    document.getElementById('open-wird').onclick = () => modal.classList.add('hidden');
     document.getElementById('study-rank-close-btn').onclick = () => modal.classList.add('hidden');
     document.getElementById('btn-close-study-modal').onclick = () => modal.classList.add('hidden');
     modal.onclick = (e) => {

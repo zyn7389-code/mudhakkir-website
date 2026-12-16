@@ -139,3 +139,59 @@ test('scrolling past Drive does not load it and explicit actions share one previ
   assert.equal(frame.src, '/api/render-html/doc?v=1');
   assert.equal(starts, 1);
 });
+
+const wird = require('../public/js/wird.js');
+test('daily goals count once, preserve earned days, and roll over at local midnight', () => {
+  const state = wird.read();
+  const date = new Date(2026,11,31,23,59);
+  assert.equal(wird.update(state,date,59,5),false);
+  assert.equal(state.active,0);
+  assert.equal(wird.update(state,date,241),true);
+  assert.equal(wird.update(state,date,5,20),false);
+  assert.equal(state.days[0].completedGoal,5);
+  assert.equal(state.wins,1);
+  assert.equal(state.active,1);
+  assert.equal(wird.day(date,1),20270101);
+  assert.equal(wird.update(state,new Date(2027,0,1),301),false);
+  assert.equal(state.active,2);
+  assert.equal(state.wins,1);
+  assert.equal(state.total,606);
+});
+
+test('reading history keeps seven days and lifetime awards without retaining document ids', () => {
+  const state = wird.read();
+  for (let i=1; i<=15; i++) wird.update(state,new Date(2026,4,i),600);
+  assert.equal(state.days.length,7);
+  assert.equal(state.days[0].id,20260509);
+  assert.equal(state.active,15);
+  assert.equal(state.wins,15);
+  assert.equal(state.total,9000);
+});
+
+test('reader counts only focused chapters and pauses after inactivity', () => {
+  let tick, now=1000000, stored;
+  const document = {currentScript:{hasAttribute:()=>true},body:{dataset:{v:'home'}},
+    hasFocus:()=>true,addEventListener(){}};
+  const window = {addEventListener(){}};
+  window.top=window;
+  class Clock extends Date { static now(){return now;} }
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../public/js/wird.js'),'utf8'),{
+    document,window,Date:Clock,setInterval(fn){tick=()=>{now+=5000;fn();};},
+    localStorage:{getItem:()=>stored,setItem:(k,v)=>{stored=v;}}
+  });
+  tick();
+  assert.equal(stored,undefined);
+  document.body.dataset.v='read';
+  tick();
+  assert.equal(JSON.parse(stored).total,5);
+  document.hidden=true;
+  tick();
+  document.hidden=false;
+  document.hasFocus=()=>false;
+  tick();
+  document.hasFocus=()=>true;
+  now+=120000;
+  tick();
+  tick();
+  assert.equal(JSON.parse(stored).total,5);
+});

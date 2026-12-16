@@ -1007,6 +1007,7 @@ test('all local interactive files receive the reader annotation bridge without c
       optimizedFontDocuments++;
     }
     assert.ok(html.includes('/js/annotation-sync.js?v=20261214-3'), item.title);
+    assert.ok(html.includes('data-reader src="/js/wird.js?v=1"'), item.title);
     assert.ok(html.includes('window.MudhakkirAnnotations.connect(' + JSON.stringify('upload:' + item.htmlFile)));
     assert.ok(html.includes('mdAnnotations.capture(st.hl,st.bk,st.nt)'));
     assert.ok(html.includes('mdAnnotations.legacyStorageValue(v)'));
