@@ -3,21 +3,21 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>مُذَكِّر | تفريغات المقدِّم</title>
-    <meta name="description" content="استعرض كافة المحاضرات والسلاسل العلمية المفرَّغة والمراجَعة للمقدِّم في مكتبة مُذَكِّر.">
+    <title>{{title}}</title>
+    <meta name="description" content="{{description}}">
     <meta name="robots" content="index, follow">
-    <link rel="canonical" href="https://mudhakkir-website-o58u.vercel.app/speaker.html">
+    <link rel="canonical" href="{{url}}">
     <meta property="og:locale" content="ar_AR">
-    <meta property="og:type" content="profile">
+    <meta property="og:type" content="website">
     <meta property="og:site_name" content="مُذَكِّر">
-    <meta property="og:title" content="مُذَكِّر | تفريغات وأعمال المقدِّم">
-    <meta property="og:description" content="تصفّح المحاضرات والسلاسل العلمية المفرَّغة والمراجَعة بصيغتي PDF والتفاعلي في مكتبة مُذَكِّر.">
-    <meta property="og:url" content="https://mudhakkir-website-o58u.vercel.app/speaker.html">
+    <meta property="og:title" content="{{title}}">
+    <meta property="og:description" content="{{description}}">
+    <meta property="og:url" content="{{url}}">
     <meta property="og:image" content="https://mudhakkir-website-o58u.vercel.app/assets/logo.jpg">
     <meta property="og:image:alt" content="شعار مكتبة مُذَكِّر">
     <meta name="twitter:card" content="summary_large_image">
-    <meta name="twitter:title" content="مُذَكِّر | تفريغات وأعمال المقدِّم">
-    <meta name="twitter:description" content="تصفّح المحاضرات والسلاسل العلمية المفرَّغة والمراجَعة في مكتبة مُذَكِّر.">
+    <meta name="twitter:title" content="{{title}}">
+    <meta name="twitter:description" content="{{description}}">
     <meta name="twitter:image" content="https://mudhakkir-website-o58u.vercel.app/assets/logo.jpg">
     <link rel="stylesheet" href="css/style.css?v=20261216-light">
     <meta name="theme-color" content="#4A0E2E">
@@ -86,10 +86,7 @@
                 <a href="library.html" class="section-more-link">← العودة لكامل المكتبة</a>
             </div>
             <div class="items-grid" id="speaker-items-grid">
-                <div class="speaker-loading-state" id="speaker-loading-state" role="status" aria-live="polite">
-                    <div class="speaker-loading-spinner" aria-hidden="true"></div>
-                    <p>جاري تحميل بيانات المقدِّم ومواده العلمية...</p>
-                </div>
+                <!-- MATERIAL_LINKS -->
             </div>
         </div>
     </section>
@@ -159,6 +156,6 @@
     <div class="toast-container" id="toast-container"></div>
 
     <script src="js/common.js?v=20261216-light"></script>
-    <script src="js/speaker.js?v=20261216-light"></script>
+    <script src="js/speaker.js?v=20261216-seo"></script>
 </body>
 </html>

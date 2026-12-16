@@ -14,14 +14,14 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     document.getElementById('speaker-title').textContent = speakerName;
     document.getElementById('speaker-breadcrumb').textContent = speakerName;
-    document.title = `مُذَكِّر | تفريغات ${speakerName}`;
+    document.title = `تفريغات ${speakerName} | مُذَكِّر`;
 
     await loadSpeakerItems(speakerName);
 });
 
 async function loadSpeakerItems(name) {
     const grid = document.getElementById('speaker-items-grid');
-    if (grid) {
+    if (grid && !grid.querySelector('a')) {
         grid.innerHTML = `
             <div class="speaker-loading-state" id="speaker-loading-state" role="status" aria-live="polite">
                 <div class="speaker-loading-spinner" aria-hidden="true"></div>
@@ -153,7 +153,7 @@ async function loadSpeakerItems(name) {
         console.error('Error loading speaker items:', e);
         const metaEl = document.getElementById('speaker-meta');
         if (metaEl) metaEl.textContent = 'تعذر تحميل بيانات المقدِّم حالياً.';
-        if (grid) {
+        if (grid && !grid.querySelector('a')) {
             grid.innerHTML = '<p class="text-muted" style="grid-column: 1 / -1; text-align: center; padding: 32px 16px;">❌ تعذر تحميل مواد المقدِّم. يرجى المحاولة مرة أخرى.</p>';
         }
         showToast('تعذر تحميل مواد المقدّم', 'error');
