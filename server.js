@@ -362,6 +362,7 @@ app.get('/sitemap.xml', (req, res) => {
   const staticUrls = [
     { loc: `${baseUrl}/`, changefreq: 'daily', priority: '1.0' },
     { loc: `${baseUrl}/library.html`, changefreq: 'daily', priority: '0.9' },
+    { loc: `${baseUrl}/speaker.html`, changefreq: 'weekly', priority: '0.8' },
     { loc: `${baseUrl}/about.html`, changefreq: 'monthly', priority: '0.8' },
     { loc: `${baseUrl}/updates.html`, changefreq: 'weekly', priority: '0.7' }
   ];
@@ -477,7 +478,53 @@ function fillPageText(html, values) {
     (original, tag, id) => Object.hasOwn(values, id) ? tag + escapeHtmlServer(values[id]) : original);
 }
 
+function speakerTemplate(fields, directory = false) {
+  const html = fs.readFileSync(path.join(__dirname, 'views', 'speaker.html'), 'utf8');
+  return html.replace(/<!-- PROFILE -->([\s\S]*?)<!-- END_PROFILE -->/g, (_, profile) => directory ? '' : profile)
+    .replace(/{{(title|description|url)}}/g, (_, field) => escapeHtmlServer(fields[field]));
+}
+
+function sendSpeakerDirectory(req, res) {
+  const origin = getRequestBaseUrl(req);
+  const url = origin + '/speaker.html';
+  const title = 'دليل المقدّمين';
+  const description = 'تصفّح مقدّمي المحاضرات والسلاسل والبودكاست في مكتبة مُذَكِّر، وانتقل إلى تفريغات كل مقدّم.';
+  const groups = new Map();
+  for (const file of getAllMaterials()) {
+    if (!file.speaker || !file.id) continue;
+    if (!groups.has(file.speaker)) groups.set(file.speaker, []);
+    groups.get(file.speaker).push(file);
+  }
+  const names = [...groups.keys()].sort((a, b) => a.localeCompare(b, 'ar'));
+  const cards = names.map(name => {
+    const files = groups.get(name);
+    const avatar = compactCard(files.find(f => f.speakerPhoto || f.speakerImage) || files[0]).speakerImage;
+    const icon = avatar.startsWith('/images/avatars/')
+      ? `<img width="48" height="48" loading="lazy" src="${escapeHtmlServer(avatar)}" alt="">`
+      : `<span aria-hidden="true">${escapeHtmlServer(name.charAt(0))}</span>`;
+    const works = files.map(file => `<li><a href="/item.html?id=${encodeURIComponent(file.id)}">${escapeHtmlServer(file.title)}</a></li>`).join('');
+    return `<article><h2><a href="${escapeHtmlServer(speakerUrl(origin, name))}">${icon}${escapeHtmlServer(name)}</a></h2><ul>${works}</ul></article>`;
+  }).join('');
+  const content = `
+    <main class="container speaker-directory">
+      <h1 class="page-title">${title}</h1>
+      <p>اختر اسم المقدّم لعرض صفحته، أو عنوان المادة لقراءة تفريغها.</p>
+      <div class="directory-grid">${cards}</div>
+    </main>`;
+  const html = speakerTemplate({ title: title + ' | مُذَكِّر', description, url }, true)
+    .replace('</head>', '<link rel="stylesheet" href="/css/directory.css?v=1"></head>')
+    .replace('<!-- DIRECTORY_CRUMB -->', '<span aria-current="page">دليل المقدّمين</span>')
+    .replace('<!-- DIRECTORY -->', () => content);
+  res.set('Cache-Control', 'public, max-age=60, s-maxage=180');
+  res.send(addSearchMetadata(html, origin, url, title, {
+    '@type': 'CollectionPage', description,
+    mainEntity: { '@type': 'ItemList', itemListElement: names.map((name, index) =>
+      ({ '@type': 'ListItem', position: index + 1, name, url: speakerUrl(origin, name) })) }
+  }));
+}
+
 app.get(['/speaker.html', '/speaker'], (req, res) => {
+  if (req.query.name === undefined || req.query.name === '') return sendSpeakerDirectory(req, res);
   const name = typeof req.query.name === 'string' ? req.query.name : '';
   const materials = name ? getAllMaterials().filter(item => item.speaker === name) : [];
   if (!materials.length) {
@@ -491,9 +538,7 @@ app.get(['/speaker.html', '/speaker'], (req, res) => {
   const links = materials.map(item => ({
     name: item.title, url: origin + '/item.html?id=' + encodeURIComponent(item.id)
   }));
-  let html = fs.readFileSync(path.join(__dirname, 'views', 'speaker.html'), 'utf8');
-  const fields = { title, description, url };
-  html = html.replace(/{{(title|description|url)}}/g, (_, field) => escapeHtmlServer(fields[field]));
+  let html = speakerTemplate({ title, description, url });
   html = fillPageText(html, {
     'speaker-title': name, 'speaker-breadcrumb': name,
     'speaker-meta': 'عدد المواد المفرغة في المكتبة ' + materials.length.toLocaleString('ar-EG')
