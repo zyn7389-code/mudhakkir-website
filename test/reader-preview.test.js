@@ -81,3 +81,24 @@ test('fullscreen reader works with unavailable storage and progress without head
   elements['btn-line-height'].click();
   assert.match(elements['btn-line-height'].textContent, /واسع/);
 });
+
+test('data saver waits for a deliberate preview request even when visible', () => {
+  const button = new EventTarget();
+  button.remove = () => { button.removed = true; };
+  const frame = Object.assign(new EventTarget(), { parentElement: {}, before(el) { this.trigger = el; } });
+  const context = vm.createContext({
+    window: { navigator: { connection: { saveData: true } } },
+    document: { addEventListener() {}, createElement: () => button }
+  });
+  vm.runInContext(script, context);
+  let starts = 0;
+  context.deferReaderPreview(frame, '/book.html', () => starts++);
+  assert.equal(frame.src, undefined);
+  assert.equal(frame.hidden, true);
+  frame.trigger.dispatchEvent(new Event('click'));
+  frame.dispatchEvent(new Event('request-reader-preview'));
+  assert.equal(starts, 1);
+  assert.equal(frame.src, '/book.html');
+  assert.equal(frame.hidden, false);
+  assert.equal(button.removed, true);
+});

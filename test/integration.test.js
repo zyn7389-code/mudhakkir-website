@@ -267,6 +267,8 @@ test('draft updates stay private and one published update is selected for the ho
     const publishedDraft = await admin(`/api/admin/posts/${draft.id}`, 'PUT', { published: true, featured: true });
     assert.equal(publishedDraft.status, 200);
     const publicPosts = await (await fetch(base + '/api/posts')).json();
+    const featured = await (await fetch(base + '/api/posts?featured=1')).json();
+    assert.deepEqual(featured, publicPosts.filter(post => post.featured));
     assert.equal(publicPosts.filter(p => p.featured).length, 1);
     assert.equal(publicPosts.find(p => p.id === draft.id).featured, true);
     assert.equal(publicPosts.find(p => p.id === live.id).featured, false);
@@ -481,11 +483,12 @@ test('invalid stored analytics are preserved on error', async () => {
 
 test('Redis executes the analytics script for missing, matching and conflicting snapshots', {
   skip: !process.env.TEST_REDIS_CONTAINER,
-}, () => {
-  const key = hybrid ? 'test:analytics-hybrid' : 'test:analytics-redis';
+}, t => {
+  const key = 'test:analytics:' + crypto.randomUUID();
   const command = (...args) => JSON.parse(execFileSync('docker', [
     'exec', process.env.TEST_REDIS_CONTAINER, 'redis-cli', '--json', ...args,
   ], { encoding: 'utf8' }));
+  t.after(() => command('DEL', key));
   const commit = (version, body) => command('EVAL', commitScript, '1', key, version, body);
   const current = JSON.stringify({ name: 'مُذَكِّر', pageViews: 1 });
   const next = JSON.stringify({ pageViews: 2 });
@@ -982,12 +985,19 @@ test('all local interactive files receive the reader annotation bridge without c
   assert.ok(files.length >= 5);
   let optimizedFontDocuments = 0;
   for (const item of files) {
-    const res = await fetch(base + '/uploads/' + item.htmlFile + '?annotationSync=20261215-1');
+    const res = await fetch(base + '/uploads/' + item.htmlFile + '?annotationSync=20261216-light');
     assert.match(res.headers.get('content-security-policy'), /frame-ancestors 'self'; base-uri 'self'; object-src 'none'/);
     assert.equal(res.headers.get('referrer-policy'), 'no-referrer');
     assert.equal(res.status, 200);
     const html = await res.text();
     const original = fs.readFileSync(path.join(__dirname, '../uploads', item.htmlFile), 'utf8');
+    for (const [, asset] of html.matchAll(/(\/assets\/reader-[a-f0-9]+\.(?:png|webp))/g)) {
+      const image = await fetch(base + asset);
+      assert.equal(image.status, 200);
+      const encoded = Buffer.from(await image.arrayBuffer()).toString('base64');
+      assert.ok(original.includes(encoded));
+      assert.ok(!html.includes(encoded));
+    }
     if (original.includes('data:font/otf;base64') && html.includes("format('woff2')")) {
       assert.ok(html.includes('/fonts/thmanyahseriftext-Regular.woff2'));
       assert.ok(html.length < original.length - 300000, item.title);
@@ -1367,5 +1377,38 @@ test('sharing metadata and sitemap do not trust request host headers', async () 
     const response = await fetch(base + route, { headers });
     assert.equal(response.status, 200);
     assert.doesNotMatch(await response.text(), /attacker\.example/);
+  }
+});
+
+test('compact public views retain their links, filters, counts and recommendation ranking', async () => {
+  const get = async endpoint => {
+    const response = await fetch(base + '/api/' + endpoint);
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const full = await get('files');
+  const cards = await get('files?compact=1');
+  assert.deepEqual(cards.map(c => [c.id, c.readCount]), full.map(c => [c.id, c.readCount]));
+  const filters = await get('library-filters');
+  assert.deepEqual(filters.categories, await get('categories'));
+  assert.deepEqual(filters.speakers, (await get('speakers')).map(({ name, itemsCount }) => ({ name, itemsCount })));
+  const speaker = filters.speakers[0].name;
+  const bySpeaker = await get('files?compact=speaker&speaker=' + encodeURIComponent(speaker));
+  const originals = full.filter(f => f.speaker === speaker);
+  assert.deepEqual(bySpeaker.map(c => c.id), originals.map(f => f.id));
+  assert.equal(bySpeaker[0].speakerBio, originals.find(f => f.speakerBio)?.speakerBio);
+  for (const [i, file] of full.entries()) {
+    assert.equal(cards[i].htmlUrl, file.htmlUrl || file.htmlFile || (file.type === 'html' && file.filename) || '');
+    assert.equal(cards[i].pdfUrl, file.pdfUrl || file.pdfFile || (file.type === 'pdf' && file.filename) || '');
+    const reader = await get('files/' + file.id + '?reader=1');
+    assert.equal(reader.readCount, undefined);
+    for (const key of ['id','title','speaker','type','filename','pdfFile','pdfUrl','htmlFile','htmlUrl','interactiveUrl','fileUrl','url']) {
+      assert.deepEqual(reader[key], file[key]);
+    }
+    const detail = await get('files/' + file.id + '?related=1');
+    const others = full.filter(f => f.id !== file.id);
+    const expected = [...new Set([...others.filter(f => file.speaker && file.speaker === f.speaker),
+      ...others.filter(f => file.category && file.category === f.category), ...others])].slice(0, 3);
+    assert.deepEqual(detail.related.map(f => f.id), expected.map(f => f.id));
   }
 });

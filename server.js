@@ -517,7 +517,7 @@ app.get(['/updates', '/updates.html'], async (req, res, next) => {
       return res.send(html);
     }
 
-    const posts = await readPostsDataAsync();
+    const posts = await readPublicPosts();
     const post = posts.find(p => p && p.id === postId && p.published !== false);
     if (!post) {
       return res.send(html);
@@ -630,6 +630,23 @@ function replaceEmbeddedSharedFonts(html, forUpload = false) {
   });
 }
 
+// Only externalize exact copies of the shared artwork in served documents.
+// Keep uploads self-contained and leave unfamiliar artwork intact.
+const sharedReaderImages = new Map();
+for (const name of ['reader-bf62ef4614b7.webp', 'reader-b4a919f11dab.png', 'reader-fd1aeab07ef4.png']) {
+  const local = path.join(PUBLIC_DIR, 'assets', name);
+  if (!fs.existsSync(local)) continue;
+  const mime = path.extname(name).slice(1);
+  sharedReaderImages.set(`data:image/${mime};base64,${fs.readFileSync(local, 'base64')}`, '/assets/' + name);
+}
+
+function optimizeReaderDocument(html) {
+  return replaceEmbeddedSharedFonts(html).replace(
+    /data:image\/(?:webp|png);base64,[A-Za-z0-9+/=]+/g,
+    source => sharedReaderImages.get(source) || source
+  );
+}
+
 // All currently published interactive files use the same reader template.
 // Patch its known lifecycle points so the original selection, colors,
 // paragraph offsets and rendering logic remain intact.
@@ -665,7 +682,7 @@ app.use('/uploads', (req, res, next) => {
 
   fs.readFile(resolvedPath, 'utf8', (err, html) => {
     if (err) return next(err.code === 'ENOENT' ? undefined : err);
-    const optimizedHtml = replaceEmbeddedSharedFonts(html);
+    const optimizedHtml = optimizeReaderDocument(html);
 
     res.type('html');
     res.setHeader('Cache-Control', 'public, max-age=31536000, s-maxage=31536000, immutable');
@@ -4125,6 +4142,20 @@ function normalizeLibrarySearch(value) {
     .trim();
 }
 
+app.get('/api/library-filters', (req, res) => {
+  const categories = new Set();
+  const speakers = new Map();
+  for (const { category, speaker } of getAllMaterials()) {
+    if (category) categories.add(category);
+    if (speaker) speakers.set(speaker, (speakers.get(speaker) || 0) + 1);
+  }
+  res.set('Cache-Control', 'public, max-age=60, s-maxage=180');
+  res.json({
+    categories: [...categories],
+    speakers: Array.from(speakers, ([name, itemsCount]) => ({ name, itemsCount }))
+  });
+});
+
 app.get('/api/files', async (req, res) => {
   try {
     let files = getAllMaterials();
@@ -4163,7 +4194,13 @@ app.get('/api/files', async (req, res) => {
       files.sort((a, b) => new Date(b.uploadDate) - new Date(a.uploadDate));
     }
     res.set('Cache-Control', 'public, max-age=60, s-maxage=180, stale-while-revalidate=600');
-    res.json(files);
+    if (req.query.compact === 'speaker' && speaker && speaker !== 'all') {
+      const cards = files.map(file => compactHomeItem(file));
+      const bio = files.find(file => file.speakerBio)?.speakerBio;
+      if (bio) cards[0].speakerBio = bio;
+      return res.json(cards);
+    }
+    res.json(req.query.compact === '1' ? files.map(file => compactHomeItem(file)) : files);
   } catch (err) {
     console.error('Files API error:', err);
     res.status(500).json({ error: 'حدث خطأ أثناء جلب قائمة المواد' });
@@ -4545,15 +4582,44 @@ app.get('/api/categories', (req, res) => {
  * GET /api/files/:id
  * جلب معلومات مادة واحدة بالمعرّف
  */
+function relatedCards(files, current, stats) {
+  const speaker = (current.speaker || '').trim();
+  const category = (current.category || '').trim();
+  function priority(file) {
+    if (speaker && (file.speaker || '').trim() === speaker) return 0;
+    if (category && (file.category || '').trim() === category) return 1;
+    return 2;
+  }
+  const seen = new Set([current.id]);
+  const selected = [];
+  for (const file of files.slice().sort((a, b) => priority(a) - priority(b) ||
+    new Date(b.uploadDate || 0) - new Date(a.uploadDate || 0))) {
+    if (!file.id || seen.has(file.id)) continue;
+    selected.push(file);
+    seen.add(file.id);
+    if (selected.length === 3) break;
+  }
+  return attachReadCounts(selected, stats).map(file => compactHomeItem(file));
+}
+
 app.get('/api/files/:id', async (req, res) => {
   try {
-    const file = getMaterialById(req.params.id);
+    const catalog = getAllMaterials();
+    const file = catalog.find(entry => entry.id === req.params.id);
     if (!file) {
       return res.status(404).json({ error: 'المادة غير موجودة' });
     }
+    res.set('Cache-Control', 'public, max-age=60, s-maxage=180, stale-while-revalidate=600');
+    // Both readers need links and attribution only. Avoid loading analytics here.
+    if (req.query.reader === '1') {
+      const { id, title, speaker, type, filename, htmlUrl, htmlFile, interactiveUrl,
+        pdfUrl, pdfFile, fileUrl, url } = file;
+      return res.json({ id, title, speaker, type, filename, htmlUrl, htmlFile, interactiveUrl,
+        pdfUrl, pdfFile, fileUrl, url });
+    }
     const stats = await readStatsDataAsync();
     const [enriched] = attachReadCounts([file], stats);
-    res.set('Cache-Control', 'public, max-age=60, s-maxage=180, stale-while-revalidate=600');
+    if (req.query.related === '1') enriched.related = relatedCards(catalog, file, stats);
     res.json(enriched);
   } catch (err) {
     res.status(500).json({ error: 'تعذر جلب المادة المطلوبة' });
@@ -4827,7 +4893,7 @@ app.get('/api/render-html/:fileId', async (req, res) => {
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
-    res.send(attachReaderAnnotationBridge(replaceEmbeddedSharedFonts(htmlContent), 'drive:' + fileId));
+    res.send(attachReaderAnnotationBridge(optimizeReaderDocument(htmlContent), 'drive:' + fileId));
   } catch (err) {
     console.error('Error rendering Drive HTML:', err.message);
     if (err.name === 'TimeoutError' || err.name === 'AbortError') return res.status(504).send('انتهت مهلة جلب الملف، يرجى المحاولة لاحقًا');
@@ -5771,7 +5837,28 @@ async function readPostStateSnapshot(stateId, redisKey, empty) {
   return { value: JSON.parse(JSON.stringify(local)), local: true };
 }
 
+// Coalesce simultaneous public requests within this instance. Never retain a
+// completed result or reuse it for administration, backups or writes.
+let pendingPublicPosts;
+function readPublicPosts() {
+  if (!pendingPublicPosts) {
+    const pending = readPostsDataAsync().finally(() => {
+      if (pendingPublicPosts === pending) pendingPublicPosts = null;
+    });
+    pendingPublicPosts = pending;
+  }
+  return pendingPublicPosts;
+}
+
 async function mutatePosts(apply) {
+  try {
+    return await commitPostMutation(apply);
+  } finally {
+    pendingPublicPosts = null;
+  }
+}
+
+async function commitPostMutation(apply) {
   for (let attempt = 0; attempt < 8; attempt++) {
     const snapshot = await readPostStateSnapshot('posts', POSTS_REDIS_KEY, []);
     if (!Array.isArray(snapshot.value)) throw new Error('Invalid posts data');
@@ -5982,7 +6069,7 @@ app.get('/api/posts/:id/image', async (req, res) => {
     const id = String(req.params.id || '').trim();
     if (!id) return sendFallbackLogo();
 
-    const posts = await readPostsDataAsync();
+    const posts = await readPublicPosts();
     const post = posts.find(p => p && p.id === id && p.published !== false);
     if (!post || !post.imageUrl || typeof post.imageUrl !== 'string') {
       return sendFallbackLogo();
@@ -6065,11 +6152,16 @@ app.get('/api/posts/:id/image', async (req, res) => {
 /** GET /api/posts - جلب المنشورات مرتّبة (المثبّت أولاً ثم الأحدث) */
 app.get('/api/posts', async (req, res) => {
   try {
-    const posts = await readPostsDataAsync();
+    const posts = await readPublicPosts();
     const sorted = sortPostsList(posts.filter(post => post.published !== false)).map(post => sanitizePublicPost(post)).filter(Boolean);
     // Public content can be shared briefly at the edge. Admin reads use a
     // separate authenticated route, and browsers revalidate on each visit.
     res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=15');
+    if (req.query.featured === '1') {
+      const featured = sorted.find(post => post.featured) ||
+        sorted.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))[0];
+      return res.json(featured ? [featured] : []);
+    }
     res.json(sorted);
   } catch (err) {
     console.error('GET /api/posts error:', err);

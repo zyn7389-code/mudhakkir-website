@@ -45,13 +45,9 @@ function initFiltersFromUrl() {
 
 async function loadFilterOptions() {
     try {
-        const [catsRes, spksRes] = await Promise.all([
-            fetch('/api/categories'),
-            fetch('/api/speakers')
-        ]);
-        if (!catsRes.ok || !spksRes.ok) throw new Error('تعذر تحميل خيارات التصفية');
-        const categories = await catsRes.json();
-        const speakers = await spksRes.json();
+        const response = await fetch('/api/library-filters');
+        if (!response.ok) throw new Error('تعذر تحميل خيارات التصفية');
+        const {categories, speakers} = await response.json();
         if (!Array.isArray(categories) || !Array.isArray(speakers)) throw new Error('خيارات تصفية غير صالحة');
 
         // ملء خيارات المجالات
@@ -124,8 +120,8 @@ async function fetchLibraryItems() {
     resultsCountText.textContent = 'جاري البحث في المكتبة...';
 
     try {
-        const query = params.toString();
-        const res = await fetch(query ? '/api/files?' + query : '/api/files', { signal: request.signal });
+        params.set('compact', '1');
+        const res = await fetch('/api/files?' + params, { signal: request.signal });
         if (!res.ok) throw new Error('HTTP ' + res.status);
         const items = await res.json();
         if (!Array.isArray(items)) throw new Error('استجابة غير صالحة');
@@ -222,7 +218,7 @@ function createLibraryCard(item) {
     const rawSpeakerImg = item.speakerPhoto || item.speakerImage;
     const speakerImgUrl = rawSpeakerImg ? resolveSpeakerPhotoUrl(rawSpeakerImg) : null;
     const speakerAvatarHtml = speakerImgUrl
-        ? `<img src="${escapeHtml(speakerImgUrl)}" alt="${escapeHtml(speakerName)}" class="speaker-avatar-tiny" referrerpolicy="no-referrer" onerror="this.outerHTML='🎙️'">`
+        ? `<img src="${escapeHtml(speakerImgUrl)}" alt="${escapeHtml(speakerName)}" class="speaker-avatar-tiny" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.outerHTML='🎙️'">`
         : `🎙️`;
 
     const rawHtml = item.htmlUrl || item.htmlFile || (item.type === 'html' ? item.filename : null);

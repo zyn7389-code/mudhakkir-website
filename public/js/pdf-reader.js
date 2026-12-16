@@ -18,7 +18,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (backBtn) backBtn.href = `item.html?id=${encodeURIComponent(itemId)}`;
 
     try {
-        const res = await fetch(`/api/files/${encodeURIComponent(itemId)}`);
+        const res = await fetch(`/api/files/${encodeURIComponent(itemId)}?reader=1`);
         if (!res.ok) throw new Error('المادة غير موجودة');
         const item = await res.json();
         initNativePdfReader(item);
