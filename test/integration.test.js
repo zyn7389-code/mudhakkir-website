@@ -1006,6 +1006,9 @@ test('all local interactive files receive the reader annotation bridge without c
       assert.ok(html.length < original.length - 300000, item.title);
       optimizedFontDocuments++;
     }
+    assert.equal(html.match(/id="md-site-home"/g)?.length, 1);
+    assert.match(html, /id="md-site-home" href="\/" target="_top" aria-label="العودة إلى الصفحة الرئيسية/);
+    assert.ok(html.includes('class="ttl" href="#home"'));
     assert.ok(html.includes('/js/annotation-sync.js?v=20261216-wird2'), item.title);
     assert.ok(html.includes('data-reader src="/js/wird.js?v=2"'), item.title);
     assert.ok(html.includes('window.MudhakkirAnnotations.connect(' + JSON.stringify('upload:' + item.htmlFile)));
@@ -1039,6 +1042,9 @@ test('Drive interactive HTML reuses shared fonts without changing its reader con
     const html = await res.text();
     assert.ok(html.length < original.length - 300000);
     assert.ok(html.includes("/fonts/thmanyahseriftext-Regular.woff2"));
+    assert.equal(html.match(/id="md-site-home"/g)?.length, 1);
+    assert.match(html, /id="md-site-home" href="\/" target="_top" aria-label="العودة إلى الصفحة الرئيسية/);
+    assert.ok(html.includes('class="ttl" href="#home"'));
     assert.ok(html.includes('window.MudhakkirAnnotations.connect(' + JSON.stringify('drive:' + fileId)));
     assert.ok(html.includes('mdAnnotations.capture(st.hl,st.bk,st.nt)'));
   } finally {

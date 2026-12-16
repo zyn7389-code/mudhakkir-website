@@ -774,10 +774,33 @@ function optimizeReaderDocument(html) {
   );
 }
 
+// Keep the reader's existing #home link for the document contents.
+function addReaderHomeLink(html) {
+  if (html.includes('id="md-site-home"')) return html;
+  const toolbar = /<header class="top">/;
+  if (!toolbar.test(html)) return html;
+  const style = `<style>
+#md-site-home{flex:none;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:36px;padding:0 10px;border:1px solid var(--gold);border-radius:8px;color:var(--gold);text-decoration:none;font-size:15px;line-height:1}
+#md-site-home:hover,#md-site-home:focus-visible{background:var(--gold);color:var(--mar)}
+#md-site-home:focus-visible{outline:2px solid white;outline-offset:2px}
+@media(max-width:760px){
+ header.top{gap:6px;padding-inline:8px}
+ #md-site-home{width:36px;padding:0}
+ #md-site-home span{display:none}
+ header.top #q{min-width:0}
+}
+@media(max-width:530px){header.top #hl{display:none}}
+@media(max-width:380px){header.top{gap:4px;padding-inline:5px}header.top button{padding-inline:5px}header.top #q{padding-inline:6px}}
+</style>`;
+  const link = `<a id="md-site-home" href="/" target="_top" aria-label="العودة إلى الصفحة الرئيسية لمُذَكِّر" title="العودة إلى الصفحة الرئيسية لمُذَكِّر"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z"/></svg><span>الرئيسية</span></a>`;
+  return html.replace('</head>', style + '</head>').replace(toolbar, match => match + link);
+}
+
 // All currently published interactive files use the same reader template.
 // Patch its known lifecycle points so the original selection, colors,
 // paragraph offsets and rendering logic remain intact.
 function attachReaderAnnotationBridge(html, documentRef) {
+  html = addReaderHomeLink(html);
   if (!isRegisteredAnnotationDocument(documentRef)) return html;
   const start = '<script>var SITE=';
   const storage = 'function ls(k,v){try{if(v===undefined)return JSON.parse(localStorage.getItem(k));localStorage.setItem(k,JSON.stringify(v))}catch(e){return null}}';
