@@ -1448,7 +1448,7 @@ test('sitemap links each material and speaker to a distinct crawlable Arabic pag
   const urls = [...sitemap.matchAll(/<loc>(.*?)<\/loc>/g)].map(match => new URL(match[1]));
   const speakers = new Set(catalog.map(f => f.speaker).filter(Boolean));
   assert.equal(new Set(urls.map(url => url.href)).size, urls.length);
-  assert.equal(urls.filter(url => url.pathname === '/speaker.html').length, speakers.size);
+  assert.equal(urls.filter(url => url.pathname === '/speaker.html' && url.searchParams.has('name')).length, speakers.size);
   assert.equal(urls.filter(url => url.pathname === '/item.html').length, catalog.length);
   for (const url of urls.filter(u => ['/item.html','/speaker.html'].includes(u.pathname))) {
     const response = await fetch(base + url.pathname + url.search);
@@ -1461,7 +1461,12 @@ test('sitemap links each material and speaker to a distinct crawlable Arabic pag
     assert.equal(crumbs.itemListElement.at(-1).item, url.href);
     assert.ok(!html.includes('{{title}}'));
     const title = html.match(/<h1[^>]*>(.*?)<\/h1>/)[1];
-    if (url.pathname === '/speaker.html') {
+    if (url.pathname === '/speaker.html' && !url.search) {
+      assert.equal(entity.mainEntity.itemListElement.length, speakers.size);
+      assert.ok(!html.includes('js/speaker.js'));
+      for (const name of speakers) assert.ok(html.includes('href="' + url.origin + '/speaker.html?name=' + encodeURIComponent(name) + '"'));
+      for (const file of catalog.filter(f => f.speaker)) assert.ok(html.includes('href="/item.html?id=' + encodeURIComponent(file.id) + '"'));
+    } else if (url.pathname === '/speaker.html') {
       const speaker = url.searchParams.get('name');
       assert.ok(speakers.has(speaker));
       assert.equal(entity.name, speaker);
@@ -1476,6 +1481,7 @@ test('sitemap links each material and speaker to a distinct crawlable Arabic pag
     }
     assert.ok(title.length > 0);
   }
+  assert.equal(urls.filter(url => url.pathname === '/speaker.html' && !url.search).length, 1);
   const missing = await fetch(base + '/speaker.html?name=missing-example');
   assert.equal(missing.status, 404);
   assert.equal(missing.headers.get('x-robots-tag'), 'noindex');

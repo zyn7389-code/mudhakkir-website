@@ -1,0 +1,37 @@
+.speaker-directory { padding-block: 2rem 4rem; text-align: center; }
+.speaker-directory > p { color: var(--text-muted); margin: .6rem auto 2rem; }
+.directory-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr));
+    gap: 1rem;
+    text-align: start;
+}
+.directory-grid article {
+    padding: 1.25rem;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    overflow-wrap: anywhere;
+}
+.directory-grid h2 a {
+    display: flex;
+    align-items: center;
+    gap: .85rem;
+    color: var(--gold);
+    font-size: 1.25rem;
+    line-height: 1.6;
+}
+.directory-grid h2 :is(img, span) {
+    display: grid;
+    place-items: center;
+    flex: 0 0 48px;
+    height: 48px;
+    border-radius: 50%;
+    background: var(--primary);
+    border: 1px solid var(--gold);
+    object-fit: cover;
+}
+.directory-grid ul { list-style: none; margin-top: 1rem; }
+.directory-grid li { border-top: 1px solid var(--border); }
+.directory-grid li a { display: block; color: var(--text); padding-block: .7rem; line-height: 1.8; }
+.directory-grid a:is(:hover,:focus-visible) { color: var(--gold); text-decoration: underline; text-underline-offset: .3em; }
