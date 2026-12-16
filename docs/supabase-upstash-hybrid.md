@@ -17,3 +17,9 @@ This migration keeps both providers active:
 The first rollout stores the current application JSON shapes as protected JSONB rows to avoid changing the website's data contract during migration. Analytics remain in Upstash because they are updated frequently. Normalize the relational tables later as a separate change after the dual-store path is stable.
 
 The Supabase server credential (`SUPABASE_SERVICE_ROLE_KEY` or `SUPABASE_SECRET_KEY`) is read only by `server.js`; it must never be copied to browser code.
+
+## After migration
+
+Set `MUDHAKKIR_SUPABASE_ONLY=1` on Production and redeploy after verifying the migrated data. This takes precedence over hybrid mode, blocks Redis requests even when KV credentials remain installed, and uses the existing Supabase keys, account encryption and analytics period. Keep the existing session secret and analytics settings. Missing shared rows do not trigger imports from Redis. Backups identify missing historical rows separately. Redis copies stop receiving changes. Do not switch to Redis as a rollback or import its stale snapshot over live rows.
+
+Run `npm run test:supabase` to exercise the application against isolated HTTP fixtures. The test rejects any contact with the configured Redis fixture.

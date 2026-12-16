@@ -877,6 +877,7 @@ function getMaterialById(id) {
 }
 
 /** إعدادات Upstash Redis REST API للإحصائيات الدائمة على Vercel */
+const SUPABASE_ONLY = process.env.MUDHAKKIR_SUPABASE_ONLY === '1';
 const REDIS_REST_URL = (process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL || '').replace(/\/+$/, '');
 const REDIS_REST_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN || '';
 const STATS_REDIS_KEY = `${REDIS_KEY_PREFIX}:analytics`;
@@ -892,7 +893,7 @@ let memoryPostLikes = {};
 let memoryItemSaves = {};
 
 function hasRedisConfig() {
-  return Boolean(REDIS_REST_URL && REDIS_REST_TOKEN);
+  return !SUPABASE_ONLY && Boolean(REDIS_REST_URL && REDIS_REST_TOKEN);
 }
 
 function normalizeStats(parsed) {
@@ -1073,6 +1074,7 @@ let publicStatsPromise = null;
 const PUBLIC_STATS_CACHE_MS = 60000;
 
 async function redisJsonCommand(command) {
+  if (SUPABASE_ONLY) throw new Error('Redis disabled in Supabase-only mode');
   if (Date.now() < redisUnavailableUntil) throw Object.assign(new Error('Upstash temporarily unavailable'), { statusCode: 503 });
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8000);
@@ -1103,7 +1105,7 @@ function statsFromSnapshot(raw) {
 }
 
 async function readStatsDataAsync({ strict = false } = {}) {
-  if (process.env.MUDHAKKIR_ANALYTICS_STORAGE === 'supabase') {
+  if ((SUPABASE_ONLY || process.env.MUDHAKKIR_ANALYTICS_STORAGE === 'supabase')) {
     if (!strict && publicStatsCache?.expires > Date.now()) return publicStatsCache.value;
     if (!strict && publicStatsPromise) return publicStatsPromise;
     const read = async () => {
@@ -1155,7 +1157,7 @@ return {1}
 
 // apply() is synchronous and may be replayed. Return false to skip a write.
 async function updateStatsDataAsync(apply, snapshot) {
-  if (process.env.MUDHAKKIR_ANALYTICS_STORAGE === 'supabase') {
+  if ((SUPABASE_ONLY || process.env.MUDHAKKIR_ANALYTICS_STORAGE === 'supabase')) {
     for (let attempt = 0; attempt < 8; attempt++) {
       const current = await readDurableAnalytics();
       const value = normalizeStats(current.value);
@@ -2291,7 +2293,7 @@ const SUPABASE_SERVER_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env
 const SUPABASE_STATE_TABLE = 'mudhakkir_state';
 const HYBRID_CACHE_TTL_SECONDS = 15;
 const HYBRID_CACHE_PREFIX = `${REDIS_KEY_PREFIX}:cache:state:`;
-const MUDHAKKIR_STORAGE_MODE = String(process.env.MUDHAKKIR_STORAGE_MODE || 'redis').trim().toLowerCase();
+const MUDHAKKIR_STORAGE_MODE = SUPABASE_ONLY ? 'supabase' : String(process.env.MUDHAKKIR_STORAGE_MODE || 'redis').trim().toLowerCase();
 const STORAGE_MIGRATION_ITEMS = [
   { id: 'comments', redisKey: COMMENTS_REDIS_KEY },
   { id: 'posts', redisKey: POSTS_REDIS_KEY },
@@ -2300,7 +2302,7 @@ const STORAGE_MIGRATION_ITEMS = [
   { id: 'item_saves', redisKey: ITEM_SAVES_REDIS_KEY }
 ];
 
-function isHybridStorageEnabled() { return MUDHAKKIR_STORAGE_MODE === 'hybrid'; }
+function isHybridStorageEnabled() { return SUPABASE_ONLY || MUDHAKKIR_STORAGE_MODE === 'hybrid'; }
 function hasSupabaseStorageConfig() { return Boolean(SUPABASE_REST_URL && SUPABASE_SERVER_KEY); }
 
 function analyticsPeriodStart() {
@@ -2365,6 +2367,7 @@ async function readDurableAnalytics(attempt = 0) {
   }
   // A missing durable row is seeded only from a successful Redis read.
   // Never replace inaccessible historical data with zeroes or a local fallback.
+  if (SUPABASE_ONLY && !analyticsPeriodStart()) throw new Error('Missing durable analytics history');
   const legacy = analyticsPeriodStart() ? normalizeStats(null) : statsFromSnapshot(await analyticsCommand(['GET', STATS_REDIS_KEY]));
   await commitVersionedSupabaseState(analyticsStateId(), { version: null }, legacy);
   return readDurableAnalytics(attempt + 1);
@@ -2424,7 +2427,8 @@ async function readSupabaseState(stateId) {
   });
   if (!res.ok) throw new Error(`Supabase state read failed: ${res.status}`);
   const rows = await res.json();
-  return Array.isArray(rows) && rows.length ? { found: true, value: rows[0].value } : { found: false, value: null };
+  if (!Array.isArray(rows) || rows.length > 1) throw new Error('Invalid Supabase state result');
+  return rows.length ? { found: true, value: rows[0].value } : { found: false, value: null };
 }
 
 async function writeSupabaseState(stateId, value) {
@@ -2442,6 +2446,11 @@ async function writeSupabaseState(stateId, value) {
 
 async function readHybridState(stateId, redisKey, fallback) {
   if (!hasSupabaseStorageConfig()) throw new Error('Hybrid mode requires Supabase credentials');
+  if (SUPABASE_ONLY) {
+    const row = await readSupabaseState(stateId);
+    if (!row.found) return stateId === 'posts' ? [] : {};
+    return row.value;
+  }
   const cacheKey = HYBRID_CACHE_PREFIX + stateId;
   if (hasRedisConfig()) {
     try {
@@ -2502,7 +2511,7 @@ function stableJson(value) {
 /* These final declarations intentionally override legacy helpers above while retaining Redis mode by default. */
 async function readCommentsDataAsync() {
   if (isHybridStorageEnabled()) {
-    const value = await readHybridState('comments', COMMENTS_REDIS_KEY, readCommentsData());
+    const value = await readHybridState('comments', COMMENTS_REDIS_KEY, SUPABASE_ONLY ? {} : readCommentsData());
     return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
   }
   if (!hasRedisConfig()) return readCommentsData();
@@ -2633,6 +2642,7 @@ async function readItemSavesSnapshot() {
       return { value: validateItemSaves(rows[0].value), version: rows[0].updated_at };
     }
     // Import only if the durable row does not exist. A failed read never enters this path.
+    if (SUPABASE_ONLY) return { value: {}, version: null };
     if (!hasRedisConfig()) throw new Error('Legacy item saves storage unavailable');
     const legacy = await readUpstashJsonValue(ITEM_SAVES_REDIS_KEY);
     return { value: legacy.found ? validateItemSaves(legacy.value) : {}, version: null };
@@ -3930,7 +3940,7 @@ app.post('/api/stats/track', async (req, res) => {
     const cleanVisitorId = typeof visitorId === 'string' && visitorId.trim() !== '__proto__' && /^[A-Za-z0-9_-]{1,80}$/.test(visitorId.trim())
       ? visitorId.trim()
       : '';
-    if (process.env.MUDHAKKIR_ANALYTICS_STORAGE === 'supabase' && process.env.MUDHAKKIR_ANALYTICS_RPC === '1') {
+    if ((SUPABASE_ONLY || process.env.MUDHAKKIR_ANALYTICS_STORAGE === 'supabase') && process.env.MUDHAKKIR_ANALYTICS_RPC === '1') {
       const totals = await recordCompactAnalyticsEvent({
         type, visitorId: cleanVisitorId, itemId: material ? itemId : '', itemTitle, path: pagePath,
         durationSeconds: validDuration ? Math.round(durationSeconds) : 0,

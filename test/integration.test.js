@@ -23,7 +23,8 @@ let sharedSnapshot;
 let commitScript;
 let conflicts = 0;
 let redisServer, supabaseServer, appServer, base;
-const hybrid = process.env.TEST_STORAGE_MODE === 'hybrid';
+const supabaseOnly = process.env.TEST_STORAGE_MODE === 'supabase';
+const hybrid = supabaseOnly || process.env.TEST_STORAGE_MODE === 'hybrid';
 const durableRows = new Map();
 let failNextSaveRead = false;
 let failNextSaveWrite = false;
@@ -191,6 +192,7 @@ before(async () => {
   process.env.NODE_ENV = 'test';
   process.env.SESSION_SECRET = 'integration-test-only-not-a-real-secret-123456';
   process.env.ADMIN_PASSWORD = 'integration-test-password';
+  process.env.MUDHAKKIR_SUPABASE_ONLY = supabaseOnly ? '1' : '0';
   process.env.MUDHAKKIR_STORAGE_MODE = hybrid ? 'hybrid' : 'redis';
   process.env.UPSTASH_REDIS_REST_URL = 'http://127.0.0.1:' + redisServer.address().port;
   process.env.UPSTASH_REDIS_REST_TOKEN = 'mock-only';
@@ -306,6 +308,7 @@ after(async () => {
   await stop(appServer);
   await stop(redisServer);
   await stop(supabaseServer);
+  if (supabaseOnly) assert.equal(calls.length, 0, "Upstash must not receive any requests");
 });
 
 function post(route, body, extraHeaders = {}) {
@@ -1411,4 +1414,15 @@ test('compact public views retain their links, filters, counts and recommendatio
       ...others.filter(f => file.category && file.category === f.category), ...others])].slice(0, 3);
     assert.deepEqual(detail.related.map(f => f.id), expected.map(f => f.id));
   }
+});
+
+test('Supabase only serves comments and save counts without contacting configured Redis', { skip: !supabaseOnly }, async () => {
+  const item = catalog[0].id;
+  const path = '/api/comments/' + item;
+  const response = await post(path, { userName: 'قارئ', content: 'تعليق تجريبي' },
+    { 'x-user-token': testUserToken('reader@example.invalid') });
+  assert.equal(response.status, 201);
+  assert.equal((await (await fetch(base + path)).json())[0].content, 'تعليق تجريبي');
+  assert.equal((await fetch(base + '/api/stats/saves')).status, 200);
+  assert.equal(calls.length, 0);
 });
