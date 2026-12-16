@@ -1006,8 +1006,8 @@ test('all local interactive files receive the reader annotation bridge without c
       assert.ok(html.length < original.length - 300000, item.title);
       optimizedFontDocuments++;
     }
-    assert.ok(html.includes('/js/annotation-sync.js?v=20261214-3'), item.title);
-    assert.ok(html.includes('data-reader src="/js/wird.js?v=1"'), item.title);
+    assert.ok(html.includes('/js/annotation-sync.js?v=20261216-wird2'), item.title);
+    assert.ok(html.includes('data-reader src="/js/wird.js?v=2"'), item.title);
     assert.ok(html.includes('window.MudhakkirAnnotations.connect(' + JSON.stringify('upload:' + item.htmlFile)));
     assert.ok(html.includes('mdAnnotations.capture(st.hl,st.bk,st.nt)'));
     assert.ok(html.includes('mdAnnotations.legacyStorageValue(v)'));
@@ -1171,6 +1171,37 @@ test('bookmarks and independent notes sync across devices and stale imports cann
   }
 });
 
+
+test('two devices merge reading goals, notes and review awards once without affecting library saves', async () => {
+  const token = testUserToken('wird-reader@example.invalid');
+  const send = (input, auth = token) => post('/api/account/wird',input,{'x-user-token':auth});
+  const day = {id:Number(new Date().toISOString().slice(0,10).replaceAll('-','')),seconds:900,
+    target:35,completedGoal:0,note:true,review:false};
+  const a = {device:'a'.repeat(32), goal:35,goalAt:Date.now(),total:900,days:[day]};
+  assert.equal((await send(a,'')).status,401);
+  assert.equal((await send({...a,goal:1441})).status,400);
+  assert.equal((await send({...a,days:[{...day,id:20260231}]})).status,400);
+  const first = await send(a);
+  assert.equal(first.status,200);
+  assert.match(first.headers.get('cache-control'),/private, no-store/);
+  const v1 = await first.json();
+  assert.deepEqual(await (await send(a)).json(),v1);
+  assert.equal((await libraryPost(token,[{type:'save',itemId:catalog[0].id,at:Date.now(),id:'s1'}])).status,200);
+  const b = {...a,device:'b'.repeat(32),goal:10,goalAt:0,total:1200,
+    days:[{...day,seconds:1200,note:false,review:true}]};
+  const merged = await (await send(b)).json();
+  assert.equal(merged.progress.goal,35);
+  assert.equal(merged.progress.total,2100);
+  assert.equal(merged.progress.active,1);
+  assert.equal(merged.progress.wins,1);
+  assert.ok(merged.progress.note && merged.progress.review);
+  assert.equal(merged.progress.devices,undefined);
+  assert.equal(merged.progress.days[0].sources,undefined);
+  assert.deepEqual(await (await send(a)).json(),merged);
+  assert.ok((await (await libraryGet(token)).json()).savedIds.includes(catalog[0].id));
+  const other = await send({...a,total:0,goalAt:0,days:[]},testUserToken('other-wird@example.invalid'));
+  assert.equal((await other.json()).progress,null);
+});
 
 test('suspended Upstash is isolated from browsing and durable analytics', async () => {
   try {
