@@ -149,7 +149,7 @@ function renderFilteredItems() {
 
     let itemsToDisplay = [...allLoadedItems];
     if (activeTab === 'popular') {
-        itemsToDisplay.sort((a, b) => (Number(b.readCount || 0) - Number(a.readCount || 0)) || (new Date(b.uploadDate) - new Date(a.uploadDate)));
+        itemsToDisplay.sort((a, b) => (displayedReads(b) - displayedReads(a)) || (new Date(b.uploadDate) - new Date(a.uploadDate)));
     } else if (activeTab === 'saved') {
         const savedIds = getSavedItemIds();
         itemsToDisplay = itemsToDisplay.filter(item => savedIds.includes(item.id));
@@ -247,7 +247,7 @@ function createLibraryCard(item) {
             <div class="item-badges">
                 <span class="badge-tag">📅 ${dateStr}</span>
                 ${lastRead ? `<span class="badge-tag">آخر قراءة ${formatArabicDate(lastRead.timestamp)}</span>` : ''}
-                <span class="badge-tag" title="عدد القراءات">👁️ ${toArabicNumerals(item.readCount || 0)} قراءة</span>
+                <span class="badge-tag" title="عدد القراءات" data-read-id="${escapeHtml(String(item.id))}">👁️ ${toArabicNumerals(displayedReads(item))} قراءة</span>
             </div>
             <p class="item-desc">${escapeHtml(description)}</p>
         </div>

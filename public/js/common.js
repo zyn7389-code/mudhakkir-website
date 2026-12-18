@@ -1258,6 +1258,59 @@ function getMudhakkirVisitorMeta() {
 
 const RECENT_READ_WINDOW_MS = 10 * 60 * 1000;
 
+// Refresh after a reading action, including back/forward cache restoration.
+// Never infer a new count from a click, and never poll on a timer.
+const READ_REFRESH_KEY = 'mudhakkir_read_refresh';
+const READ_COUNTS_KEY = 'mudhakkir_read_counts';
+let refreshingReads = false;
+function savedReadCounts() {
+    try {
+        const saved = JSON.parse(sessionStorage.getItem(READ_COUNTS_KEY));
+        if (saved && Date.now() - saved.at < 15 * 60000) return saved.counts;
+    } catch {}
+    return {};
+}
+let latestReads = savedReadCounts();
+
+function displayedReads(item) {
+    return Math.max(Number(item.readCount) || 0, Number(latestReads[item.id]) || 0);
+}
+
+function paintReadCounts() {
+    document.querySelectorAll('[data-read-id]').forEach(badge => {
+        const count = latestReads[badge.dataset.readId];
+        if (Number.isSafeInteger(count)) badge.textContent = '👁️ ' + toArabicNumerals(count) + ' قراءة';
+    });
+}
+
+async function refreshReadCounts() {
+    if (refreshingReads || document.hidden) return;
+    try {
+        const marker = sessionStorage.getItem(READ_REFRESH_KEY);
+        if (!marker || !document.querySelector('[data-read-id], #library-grid, #item-title, #home-total-visitors, #speaker-title')) return;
+        refreshingReads = true;
+        const response = await fetch('/api/stats/reads');
+        if (!response.ok) return;
+        const counts = await response.json();
+        sessionStorage.setItem(READ_COUNTS_KEY, JSON.stringify({ at: Date.now(), counts }));
+        if (marker === sessionStorage.getItem(READ_REFRESH_KEY)) sessionStorage.removeItem(READ_REFRESH_KEY);
+        latestReads = counts;
+        paintReadCounts();
+    } catch {
+        // Keep the current display and retry on return to the page.
+    } finally {
+        refreshingReads = false;
+    }
+}
+window.addEventListener?.('pageshow', event => {
+    if (event.persisted) {
+        latestReads = savedReadCounts();
+        paintReadCounts();
+    }
+    refreshReadCounts();
+});
+document.addEventListener('visibilitychange', refreshReadCounts);
+
 function recordReadHistory(itemId, title) {
     try {
         const account = libraryAccount();
@@ -1287,6 +1340,7 @@ function recordReadHistory(itemId, title) {
 
         const { visitorId } = getMudhakkirVisitorMeta();
 
+        try { sessionStorage.setItem(READ_REFRESH_KEY, String(Date.now())); } catch {}
         // تسجيل قراءة المادة لإحصائية الزوار لدى المدير
         fetch('/api/stats/track', {
             method: 'POST',
@@ -1299,6 +1353,8 @@ function recordReadHistory(itemId, title) {
                 visitorId,
                 path: window.location.pathname
             })
+        }).then(response => {
+            if (response.ok && document.getElementById('item-read-count')) refreshReadCounts();
         }).catch(() => {});
     } catch {
         // تجاهل

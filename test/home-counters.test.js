@@ -37,3 +37,36 @@ test('reading hours use whole hours and only changed digits flip', () => {
   assert.equal(visitors.children[2], oldUnits);
   assert.equal(visitors.attributes['aria-label'], '١٠٠');
 });
+
+test('restored material cards use confirmed reads without polling or replaying a read', async () => {
+  const storage = new Map();
+  const listeners = {};
+  const badge = { dataset: { readId: 'book' }, textContent: 'old' };
+  let requests = 0;
+  const context = vm.createContext({
+    document: { addEventListener() {}, querySelector: () => badge, querySelectorAll: () => [badge] },
+    window: { addEventListener(name, fn) { listeners[name] = fn; } },
+    sessionStorage: {
+      getItem: key => storage.get(key) || null,
+      setItem: (key, value) => storage.set(key, value),
+      removeItem: key => storage.delete(key)
+    },
+    fetch: async url => {
+      assert.equal(url, '/api/stats/reads');
+      requests++;
+      return { ok: true, json: async () => ({ book: 42 }) };
+    }
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../public/js/common.js'), 'utf8'), context);
+  await context.refreshReadCounts();
+  assert.equal(requests, 0);
+  storage.set('mudhakkir_read_refresh', '1');
+  await context.refreshReadCounts();
+  assert.match(badge.textContent, /٤٢/);
+  assert.equal(context.displayedReads({id:'book', readCount:41}), 42);
+  assert.equal(context.displayedReads({id:'book', readCount:43}), 43);
+  badge.textContent = 'old';
+  listeners.pageshow({ persisted: true });
+  assert.match(badge.textContent, /٤٢/);
+  assert.equal(requests, 1);
+});
