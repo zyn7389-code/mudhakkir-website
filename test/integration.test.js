@@ -965,7 +965,13 @@ test('a device with a full local cache can still display the account data fetche
   assert.equal(context.getReadingHistory()[0].id, first.id);
 });
 
-const registeredLocalDocument = catalog.find(item => item.title === 'المدخل إلى الفقه الإسلامي' && item.htmlFile);
+const localDocuments = catalog.filter(item => typeof item.htmlFile === 'string' && !item.htmlFile.startsWith('http') && item.htmlFile.endsWith('.html'));
+// Titles may move to Drive. Sync tests need two distinct registered uploads.
+assert.ok(new Set(localDocuments.map(item => item.htmlFile)).size >= 2);
+const registeredLocalDocument = localDocuments.find(item =>
+  fs.readFileSync(path.join(__dirname, '../uploads', item.htmlFile), 'utf8').includes('data:font/otf;base64')
+);
+assert.ok(registeredLocalDocument, 'Drive test needs a local reader with embedded fonts');
 const annotationRef = 'upload:' + registeredLocalDocument.htmlFile;
 const annotationPath = '/api/account/annotations/' + encodeURIComponent(annotationRef);
 const exampleHighlight = {
@@ -984,8 +990,7 @@ function annotationOp(type, id, highlight, at = Date.now()) {
 
 test('all local interactive files receive the reader annotation bridge without changing original text', async () => {
   const vm = require('node:vm');
-  const files = catalog.filter(item => typeof item.htmlFile === 'string' && !item.htmlFile.startsWith('http') && item.htmlFile.endsWith('.html'));
-  assert.ok(files.length >= 5);
+  const files = localDocuments;
   let optimizedFontDocuments = 0;
   for (const item of files) {
     const res = await fetch(base + '/uploads/' + item.htmlFile + '?annotationSync=20261216-light');
@@ -1070,7 +1075,7 @@ test('document highlights sync for the same account and document, with encryptio
   assert.deepEqual((await added.json()).highlights, [exampleHighlight]);
   assert.deepEqual((await (await annotationGet(secondDevice)).json()).highlights, [exampleHighlight]);
   assert.deepEqual((await (await annotationGet(stranger)).json()).highlights, []);
-  const otherDoc = catalog.find(item => item.htmlFile?.endsWith('.html') && item.htmlFile !== registeredLocalDocument.htmlFile);
+  const otherDoc = localDocuments.find(item => item.htmlFile !== registeredLocalDocument.htmlFile);
   assert.deepEqual((await (await annotationGet(token, '/api/account/annotations/' + encodeURIComponent('upload:' + otherDoc.htmlFile))).json()).highlights, []);
   const edited = { ...exampleHighlight, k: 4, n: 'ملاحظة معدلة' };
   const update = await annotationPost(secondDevice, [annotationOp('put', 'edit-highlight', edited, now + 1)]);
