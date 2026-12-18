@@ -15,6 +15,7 @@ const STATIC_ASSETS = [
   '/reader.html',
   '/404.html',
   '/manifest.json',
+  '/js/install.js?v=1',
   '/css/style.css?v=20261216-light',
   '/js/wird.js?v=2',
   '/css/wird.css?v=2',
