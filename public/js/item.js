@@ -258,6 +258,11 @@ function renderItem(item) {
     // البيانات التعريفية
     document.getElementById('item-type-badge').textContent = `🔖 ${item.type || 'محاضرة'}`;
     document.getElementById('item-category-badge').textContent = `📁 ${item.category || 'عام'}`;
+    const readBadge = document.getElementById('item-read-count');
+    if (readBadge) {
+        readBadge.dataset.readId = item.id;
+        readBadge.textContent = '👁️ ' + toArabicNumerals(displayedReads(item)) + ' قراءة';
+    }
     document.getElementById('item-status-badge').textContent = `✓ ${item.reviewStatus || 'مراجَع'}`;
     document.getElementById('item-title').textContent = item.title;
 
@@ -1268,7 +1273,7 @@ function createRelatedItemCard(item) {
             </h3>
             <div class="item-badges">
                 <span class="badge-tag">📅 ${dateStr}</span>
-                <span class="badge-tag" title="عدد القراءات">👁️ ${toArabicNumerals(item.readCount || 0)} قراءة</span>
+                <span class="badge-tag" title="عدد القراءات" data-read-id="${escapeHtml(String(item.id))}">👁️ ${toArabicNumerals(displayedReads(item))} قراءة</span>
             </div>
             <p class="item-desc">${escapeHtml(description)}</p>
         </div>

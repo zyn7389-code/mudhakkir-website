@@ -3974,6 +3974,32 @@ function attachReadCounts(filesList, stats) {
   }));
 }
 
+// On return from a reader, fetch only public counts, without the cached catalog.
+app.get('/api/stats/reads', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    let stats;
+    if ((SUPABASE_ONLY || process.env.MUDHAKKIR_ANALYTICS_STORAGE === 'supabase') && process.env.MUDHAKKIR_ANALYTICS_RPC === '1') {
+      // Project only the counter object, never the visitor registry or sessions.
+      const query = new URLSearchParams({
+        key: 'eq.' + scopedStateId(analyticsStateId()), select: 'counts:value->materialsReadCount'
+      });
+      const response = await fetch(`${SUPABASE_REST_URL}/rest/v1/${SUPABASE_STATE_TABLE}?${query}`, {
+        headers: getSupabaseRequestHeaders({ Accept: 'application/json' })
+      });
+      if (!response.ok) throw new Error('Counters unavailable');
+      const [row] = await response.json();
+      if (!row?.counts) throw new Error('Missing counters');
+      stats = withAnalyticsOpeningBalance(normalizeStats({ materialsReadCount: row.counts }));
+    } else {
+      stats = await readStatsDataAsync({ strict: true });
+    }
+    res.json(Object.fromEntries(attachReadCounts(getAllMaterials(), stats).map(item => [item.id, item.readCount])));
+  } catch {
+    res.status(503).json({ error: 'تعذر تحديث عدد القراءات' });
+  }
+});
+
 /**
  * GET /api/home
  * بيانات الصفحة الرئيسية: الإحصاءات، المجالات، أحدث الإضافات، والسلاسل

@@ -156,6 +156,9 @@ before(async () => {
       }
       const row = durableRows.get(key);
       if (req.method === 'GET') {
+        if (url.searchParams.get('select') === 'counts:value->materialsReadCount') {
+          return res.end(JSON.stringify(row ? [{ counts: row.value.materialsReadCount }] : []));
+        }
         if (key === 'preview:item_saves' && failNextSaveRead) {
           failNextSaveRead = false;
           res.statusCode = 503;
@@ -1316,6 +1319,14 @@ test('compact analytics sends one bounded event and never falls back to rewritin
   assert.equal(compactEvents.at(-1).p_state_key,'preview:analytics:period:2026-12-14');
   assert.equal(compactEvents.at(-1).p_event.visitorId,'compact-reader');
   assert.ok(Buffer.byteLength(JSON.stringify(compactEvents.at(-1)))<1024);
+  const id = catalog[0].id;
+  const stored = durableRows.get('preview:analytics:period:2026-12-14').value;
+  process.env.MUDHAKKIR_ANALYTICS_OPENING_BALANCE=JSON.stringify({visitors:7500,pageViews:7500,readingSeconds:630000,materialViews:{[id]:50}});
+  const reads = await fetch(base + '/api/stats/reads');
+  assert.equal(reads.headers.get('cache-control'), 'no-store');
+  const counts = await reads.json();
+  assert.equal(counts[id], 50 + (stored.materialsReadCount[id]?.views || 0));
+  assert.ok(Object.entries(counts).every(([key, n]) => catalog.some(item => item.id === key) && Number.isSafeInteger(n)));
   const count=compactEvents.length;
   assert.equal((await post('/api/stats/track',{type:'read_item',itemId:'unknown'})).status,200);
   assert.equal(compactEvents.length,count);
