@@ -349,7 +349,6 @@ app.get('/robots.txt', (req, res) => {
     'Allow: /api/library-filters',
     'Allow: /api/posts',
     'Disallow: /data/',
-    'Disallow: /uploads/',
     '',
     `Sitemap: ${baseUrl}/sitemap.xml`,
     ''
