@@ -358,6 +358,42 @@ app.get('/robots.txt', (req, res) => {
   res.send(robotsTxt);
 });
 
+function getSitemapLocalFileUrl(value, kind, baseUrl) {
+  if (typeof value !== 'string' || !value.trim() || /^https?:\/\//i.test(value.trim())) return null;
+  const raw = value.trim().replace(/\\/g, '/');
+  let filename = '';
+  let fullPath = '';
+
+  if (kind === 'html') {
+    filename = raw.replace(/^\/?uploads\//i, '').replace(/^\/+/, '');
+    if (!/^[a-z0-9_.-]+\.html?$/i.test(filename)) return null;
+    fullPath = path.resolve(UPLOADS_DIR, filename);
+    if (!fullPath.startsWith(path.resolve(UPLOADS_DIR) + path.sep) || !fs.existsSync(fullPath)) return null;
+    return baseUrl + '/uploads/' + encodeURIComponent(filename);
+  }
+
+  if (/^\/?pdfs\//i.test(raw)) {
+    filename = raw.replace(/^\/?pdfs\//i, '');
+    if (!/^[a-z0-9_.-]+\.pdf$/i.test(filename)) return null;
+    fullPath = path.resolve(PUBLIC_DIR, 'pdfs', filename);
+    if (!fullPath.startsWith(path.resolve(PUBLIC_DIR, 'pdfs') + path.sep) || !fs.existsSync(fullPath)) return null;
+    return baseUrl + '/pdfs/' + encodeURIComponent(filename);
+  }
+
+  filename = raw.replace(/^\/?uploads\//i, '').replace(/^\/+/, '');
+  if (!/^[a-z0-9_.-]+\.pdf$/i.test(filename)) return null;
+  fullPath = path.resolve(UPLOADS_DIR, filename);
+  if (!fullPath.startsWith(path.resolve(UPLOADS_DIR) + path.sep) || !fs.existsSync(fullPath)) return null;
+  return baseUrl + '/uploads/' + encodeURIComponent(filename);
+}
+
+function getSitemapLastmod(item) {
+  const rawDate = item && (item.updatedAt || item.uploadDate);
+  if (!rawDate) return undefined;
+  const parsedDate = new Date(rawDate);
+  return Number.isNaN(parsedDate.getTime()) ? undefined : parsedDate.toISOString().split('T')[0];
+}
+
 app.get('/sitemap.xml', (req, res) => {
   const baseUrl = getRequestBaseUrl(req);
   const staticUrls = [
@@ -367,41 +403,51 @@ app.get('/sitemap.xml', (req, res) => {
     { loc: `${baseUrl}/about.html`, changefreq: 'monthly', priority: '0.8' },
     { loc: `${baseUrl}/updates.html`, changefreq: 'weekly', priority: '0.7' }
   ];
-  let materialUrls = [];
-  let speakerUrls = [];
-  try {
-    const files = getAllMaterials();
-    speakerUrls = [...new Set(files.map(file => file.speaker).filter(Boolean))]
-      .map(name => ({ loc: speakerUrl(baseUrl, name), changefreq: 'weekly', priority: '0.7' }));
-    materialUrls = files
-      .filter((f) => f && f.id)
-      .map((f) => {
-        const rawDate = f.updatedAt || f.uploadDate;
-        let lastmod;
-        if (rawDate) {
-          const parsedDate = new Date(rawDate);
-          if (!Number.isNaN(parsedDate.getTime())) {
-            lastmod = parsedDate.toISOString().split('T')[0];
-          }
-        }
-        return {
-          loc: `${baseUrl}/item.html?id=${encodeURIComponent(f.id)}`,
-          lastmod,
-          changefreq: 'weekly',
-          priority: '0.8'
-        };
+
+  const files = getAllMaterials();
+  const speakerUrls = [...new Set(files.map(file => file && file.speaker).filter(Boolean))]
+    .map(name => ({ loc: speakerUrl(baseUrl, name), changefreq: 'weekly', priority: '0.7' }));
+  const materialUrls = files
+    .filter(file => file && file.id)
+    .map(file => ({
+      loc: `${baseUrl}/item.html?id=${encodeURIComponent(file.id)}`,
+      lastmod: getSitemapLastmod(file),
+      changefreq: 'weekly',
+      priority: '0.8'
+    }));
+
+  // أدرج الملفات التفاعلية وملفات PDF المستضافة داخل الموقع نفسه، لا روابط Drive الخارجية.
+  const interactiveUrls = [];
+  const pdfUrls = [];
+  for (const file of files) {
+    if (!file) continue;
+    const htmlCandidates = [file.htmlUrl, file.htmlFile, file.filename];
+    for (const candidate of htmlCandidates) {
+      const htmlUrl = getSitemapLocalFileUrl(candidate, 'html', baseUrl);
+      if (htmlUrl) interactiveUrls.push({
+        loc: htmlUrl, lastmod: getSitemapLastmod(file), changefreq: 'monthly', priority: '0.8'
       });
-  } catch (err) {
-    console.warn('Sitemap materials read warning:', err.message);
+    }
+
+    const pdfCandidates = [file.pdfUrl, file.pdfFile, file.filename];
+    for (const candidate of pdfCandidates) {
+      const pdfUrl = getSitemapLocalFileUrl(candidate, 'pdf', baseUrl);
+      if (pdfUrl) pdfUrls.push({
+        loc: pdfUrl, lastmod: getSitemapLastmod(file), changefreq: 'monthly', priority: '0.6'
+      });
+    }
   }
-  const allUrls = [...staticUrls, ...materialUrls, ...speakerUrls];
-  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${allUrls
-    .map(
-      (u) =>
-        `  <url>\n    <loc>${escapeHtmlServer(u.loc)}</loc>${u.lastmod ? `\n    <lastmod>${u.lastmod}</lastmod>` : ''}\n    <changefreq>${u.changefreq}</changefreq>\n    <priority>${u.priority}</priority>\n  </url>`
+
+  const uniqueUrls = new Map();
+  [...staticUrls, ...materialUrls, ...speakerUrls, ...interactiveUrls, ...pdfUrls]
+    .forEach(entry => uniqueUrls.set(entry.loc, entry));
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${[...uniqueUrls.values()]
+    .map(entry =>
+      `  <url>\n    <loc>${escapeHtmlServer(entry.loc)}</loc>${entry.lastmod ? `\n    <lastmod>${entry.lastmod}</lastmod>` : ''}\n    <changefreq>${entry.changefreq}</changefreq>\n    <priority>${entry.priority}</priority>\n  </url>`
     )
     .join('\n')}\n</urlset>\n`;
-  res.set('Cache-Control', 'public, max-age=300, s-maxage=900');
+
+  res.set('Cache-Control', 'public, max-age=60, s-maxage=180, stale-while-revalidate=300');
   res.type('application/xml; charset=utf-8');
   res.send(xml);
 });
@@ -425,6 +471,19 @@ function escapeHtmlServer(str) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+function buildSearchTitle(title, speaker) {
+  const cleanTitle = String(title || 'مادة علمية').replace(/\s+/g, ' ').trim();
+  const cleanSpeaker = String(speaker || '').replace(/\s+/g, ' ').trim();
+  const speakerPart = cleanSpeaker ? ' — ' + Array.from(cleanSpeaker).slice(0, 24).join('') : '';
+  const suffix = speakerPart + ' | مُذَكِّر';
+  const maxTitleLength = Math.max(12, 60 - Array.from(suffix).length);
+  const points = Array.from(cleanTitle);
+  const shortened = points.length > maxTitleLength
+    ? points.slice(0, maxTitleLength - 1).join('').trimEnd() + '…'
+    : cleanTitle;
+  return shortened + suffix;
 }
 
 function buildAbsoluteOgImageUrl(item, origin) {
@@ -575,7 +634,7 @@ app.get(['/item.html', '/item'], (req, res, next) => {
 
     const origin = getRequestBaseUrl(req);
 
-    const rawTitle = `${item.title || 'مادة علمية'}${item.speaker ? ` — ${item.speaker}` : ''} | مُذَكِّر`;
+    const rawTitle = buildSearchTitle(item.title, item.speaker);
     const rawDesc = (item.description || 'اطّلع على التفريغ العلمي المراجَع والمفهرس بصيغتي PDF والملف التفاعلي في مكتبة مُذَكِّر.')
       .replace(/\s+/g, ' ')
       .trim();
@@ -839,11 +898,49 @@ app.use('/uploads', (req, res, next) => {
 
   fs.readFile(resolvedPath, 'utf8', (err, html) => {
     if (err) return next(err.code === 'ENOENT' ? undefined : err);
-    const optimizedHtml = optimizeReaderDocument(html);
+    let optimizedHtml = optimizeReaderDocument(html);
+    const filename = path.basename(resolvedPath);
+    const material = getAllMaterials().find(item =>
+      item && [item.htmlFile, item.htmlUrl].some(value =>
+        typeof value === 'string' && !/^https?:\/\//i.test(value.trim()) &&
+        path.basename(value.trim().replace(/\\/g, '/')) === filename
+      )
+    );
+
+    if (material) {
+      const origin = getRequestBaseUrl(req);
+      const pageUrl = origin + '/uploads/' + encodeURIComponent(filename);
+      const pageTitle = `${material.title || 'ملف تفاعلي'}${material.speaker ? ' — ' + material.speaker : ''} | مُذَكِّر`;
+      const pageDescription = String(material.description || `اقرأ الملف التفاعلي: ${material.title || 'مادة علمية'} في مكتبة مُذَكِّر.`)
+        .replace(/\s+/g, ' ').trim().slice(0, 160);
+      const replaceOrInsert = (source, pattern, tag) =>
+        pattern.test(source) ? source.replace(pattern, tag) : source.replace(/<\/head>/i, tag + '\n</head>');
+      optimizedHtml = replaceOrInsert(optimizedHtml, /<title[^>]*>[\s\S]*?<\/title>/i,
+        '<title>' + escapeHtmlServer(pageTitle) + '</title>');
+      optimizedHtml = replaceOrInsert(optimizedHtml, /<meta\s+name=["']description["'][^>]*>/i,
+        '<meta name="description" content="' + escapeHtmlServer(pageDescription) + '">');
+      optimizedHtml = replaceOrInsert(optimizedHtml, /<link\s+rel=["']canonical["'][^>]*>/i,
+        '<link rel="canonical" href="' + escapeHtmlServer(pageUrl) + '">');
+      optimizedHtml = replaceOrInsert(optimizedHtml, /<meta\s+property=["']og:title["'][^>]*>/i,
+        '<meta property="og:title" content="' + escapeHtmlServer(pageTitle) + '">');
+      optimizedHtml = replaceOrInsert(optimizedHtml, /<meta\s+property=["']og:description["'][^>]*>/i,
+        '<meta property="og:description" content="' + escapeHtmlServer(pageDescription) + '">');
+      optimizedHtml = replaceOrInsert(optimizedHtml, /<meta\s+property=["']og:url["'][^>]*>/i,
+        '<meta property="og:url" content="' + escapeHtmlServer(pageUrl) + '">');
+      optimizedHtml = addSearchMetadata(optimizedHtml, origin, pageUrl, material.title, {
+        '@type': 'CreativeWork',
+        description: pageDescription,
+        genre: material.category,
+        datePublished: material.uploadDate,
+        dateModified: material.updatedAt,
+        publisher: { '@type': 'Organization', name: 'مُذَكِّر', url: origin + '/' },
+        contributor: material.speaker ? { '@type': /^قناة\s/.test(material.speaker) ? 'Organization' : 'Person', name: material.speaker, url: speakerUrl(origin, material.speaker) } : undefined
+      });
+    }
 
     res.type('html');
-    res.setHeader('Cache-Control', 'public, max-age=31536000, s-maxage=31536000, immutable');
-    res.setHeader('Vercel-CDN-Cache-Control', 'public, s-maxage=31536000, immutable');
+    res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate, s-maxage=300, stale-while-revalidate=600');
+    res.setHeader('Vercel-CDN-Cache-Control', 'public, s-maxage=300, stale-while-revalidate=600');
     res.setHeader('Content-Security-Policy', "frame-ancestors 'self'; base-uri 'self'; object-src 'none'");
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('X-Content-Type-Options', 'nosniff');

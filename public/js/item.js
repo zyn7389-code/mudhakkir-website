@@ -245,7 +245,16 @@ async function loadItemDetails(id) {
 }
 
 function renderItem(item) {
-    document.title = `${item.title}${item.speaker ? ' — ' + item.speaker : ''} | مُذَكِّر`;
+    const titleSpeaker = String(item.speaker || '').replace(/\s+/g, ' ').trim();
+    const speakerPart = titleSpeaker ? ' — ' + Array.from(titleSpeaker).slice(0, 24).join('') : '';
+    const titleSuffix = speakerPart + ' | مُذَكِّر';
+    const titleText = String(item.title || 'مادة علمية').replace(/\s+/g, ' ').trim();
+    const maxTitleLength = Math.max(12, 60 - Array.from(titleSuffix).length);
+    const titlePoints = Array.from(titleText);
+    const shortTitle = titlePoints.length > maxTitleLength
+        ? titlePoints.slice(0, maxTitleLength - 1).join('').trimEnd() + '…'
+        : titleText;
+    document.title = shortTitle + titleSuffix;
 
     // Count the material when its detail page is opened, not only when the reader button is clicked.
     // recordReadHistory applies the existing 10-minute duplicate guard per browser and material.
