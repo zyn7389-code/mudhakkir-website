@@ -245,9 +245,11 @@ async function loadItemDetails(id) {
 }
 
 function renderItem(item) {
-    const titleSuffix = ' | مُذَكِّر';
-    const titleText = String(item.title || 'مادة علمية').replace(/\\s+/g, ' ').trim();
-    const maxTitleLength = 60 - Array.from(titleSuffix).length;
+    const titleSpeaker = String(item.speaker || '').replace(/\s+/g, ' ').trim();
+    const speakerPart = titleSpeaker ? ' — ' + Array.from(titleSpeaker).slice(0, 24).join('') : '';
+    const titleSuffix = speakerPart + ' | مُذَكِّر';
+    const titleText = String(item.title || 'مادة علمية').replace(/\s+/g, ' ').trim();
+    const maxTitleLength = Math.max(12, 60 - Array.from(titleSuffix).length);
     const titlePoints = Array.from(titleText);
     const shortTitle = titlePoints.length > maxTitleLength
         ? titlePoints.slice(0, maxTitleLength - 1).join('').trimEnd() + '…'
