@@ -247,6 +247,10 @@ async function loadItemDetails(id) {
 function renderItem(item) {
     document.title = `${item.title}${item.speaker ? ' — ' + item.speaker : ''} | مُذَكِّر`;
 
+    // Count the material when its detail page is opened, not only when the reader button is clicked.
+    // recordReadHistory applies the existing 10-minute duplicate guard per browser and material.
+    if (typeof recordReadHistory === 'function') recordReadHistory(item.id, item.title);
+
     // مسار التنقل
     const catBreadcrumb = document.getElementById('breadcrumb-category');
     catBreadcrumb.textContent = item.category || 'عام';
