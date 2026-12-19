@@ -19,5 +19,11 @@
     "server.js": {
       "includeFiles": "views/**"
     }
-  }
+  },
+  "rewrites": [
+    {
+      "source": "/library.html",
+      "destination": "/api/library-html"
+    }
+  ]
 }
