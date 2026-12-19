@@ -427,6 +427,17 @@ function escapeHtmlServer(str) {
     .replace(/'/g, '&#39;');
 }
 
+function buildSearchTitle(title) {
+  const suffix = ' | مُذَكِّر';
+  const cleanTitle = String(title || 'مادة علمية').replace(/\\s+/g, ' ').trim();
+  const maxTitleLength = 60 - Array.from(suffix).length;
+  const points = Array.from(cleanTitle);
+  const shortened = points.length > maxTitleLength
+    ? points.slice(0, maxTitleLength - 1).join('').trimEnd() + '…'
+    : cleanTitle;
+  return shortened + suffix;
+}
+
 function buildAbsoluteOgImageUrl(item, origin) {
   const candidates = [
     item && item.coverImage,
@@ -575,7 +586,7 @@ app.get(['/item.html', '/item'], (req, res, next) => {
 
     const origin = getRequestBaseUrl(req);
 
-    const rawTitle = `${item.title || 'مادة علمية'}${item.speaker ? ` — ${item.speaker}` : ''} | مُذَكِّر`;
+    const rawTitle = buildSearchTitle(item.title);
     const rawDesc = (item.description || 'اطّلع على التفريغ العلمي المراجَع والمفهرس بصيغتي PDF والملف التفاعلي في مكتبة مُذَكِّر.')
       .replace(/\s+/g, ' ')
       .trim();
