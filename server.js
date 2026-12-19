@@ -451,39 +451,6 @@ app.get('/sitemap.xml', (req, res) => {
   res.send(xml);
 });
 
-// Render crawlable material links in the initial library HTML response.
-// The interactive library remains client-driven; this list gives crawlers and
-// users direct, ordinary links to every published material without JS.
-app.get('/library.html', (req, res, next) => {
-  try {
-    const libraryPath = path.join(PUBLIC_DIR, 'library.html');
-    if (!fs.existsSync(libraryPath)) return next();
-    const files = getAllMaterials()
-      .filter(item => item && item.id && item.title)
-      .sort((a, b) => new Date(b.uploadDate || 0) - new Date(a.uploadDate || 0));
-    const links = files.map(item => {
-      const href = '/item.html?id=' + encodeURIComponent(item.id);
-      const speaker = item.speaker
-        ? ' <span class="library-crawl-speaker">— ' + escapeHtmlServer(item.speaker) + '</span>'
-        : '';
-      return '<li><a href="' + escapeHtmlServer(href) + '">' + escapeHtmlServer(item.title) + '</a>' + speaker + '</li>';
-    }).join('\n');
-    const crawlableSection = '\n<section class="section library-crawl-section" aria-labelledby="library-crawl-title">' +
-      '<div class="container">' +
-      '<h2 id="library-crawl-title" class="section-title">المواد المنشورة في المكتبة</h2>' +
-      '<ul class="library-crawl-list" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:8px 24px;list-style:disc;padding-inline-start:24px;line-height:1.9">' + links + '</ul>' +
-      '</div></section>\n';
-    let html = fs.readFileSync(libraryPath, 'utf8');
-    html = html.replace('<!-- شبكة مواد المكتبة -->', () => crawlableSection + '<!-- شبكة مواد المكتبة -->');
-    if (!html.includes('id="library-crawl-title"')) return next();
-    res.set('Cache-Control', 'public, max-age=0, must-revalidate');
-    res.type('html; charset=utf-8').send(html);
-  } catch (err) {
-    console.error('Library crawl links render error:', err);
-    next(err);
-  }
-});
-
 // تقديم ملفات PDF المحلية في /pdfs/* بترويسة inline للقراءة الفورية بعارض المتصفح الأصلي
 app.use('/pdfs', express.static(path.join(PUBLIC_DIR, 'pdfs'), {
   setHeaders: (res, filePath) => {
@@ -830,6 +797,39 @@ app.get('/favicon.ico', (req, res) => {
     return res.sendFile(logoPath);
   }
   return res.status(204).end();
+});
+
+// Render crawlable material links in the initial library HTML response.
+// The interactive library remains client-driven; this list gives crawlers and
+// users direct, ordinary links to every published material without JS.
+app.get('/library.html', (req, res, next) => {
+  try {
+    const libraryPath = path.join(PUBLIC_DIR, 'library.html');
+    if (!fs.existsSync(libraryPath)) return next();
+    const files = getAllMaterials()
+      .filter(item => item && item.id && item.title)
+      .sort((a, b) => new Date(b.uploadDate || 0) - new Date(a.uploadDate || 0));
+    const links = files.map(item => {
+      const href = '/item.html?id=' + encodeURIComponent(item.id);
+      const speaker = item.speaker
+        ? ' <span class="library-crawl-speaker">— ' + escapeHtmlServer(item.speaker) + '</span>'
+        : '';
+      return '<li><a href="' + escapeHtmlServer(href) + '">' + escapeHtmlServer(item.title) + '</a>' + speaker + '</li>';
+    }).join('\n');
+    const crawlableSection = '\n<section class="section library-crawl-section" aria-labelledby="library-crawl-title">' +
+      '<div class="container">' +
+      '<h2 id="library-crawl-title" class="section-title">المواد المنشورة في المكتبة</h2>' +
+      '<ul class="library-crawl-list" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:8px 24px;list-style:disc;padding-inline-start:24px;line-height:1.9">' + links + '</ul>' +
+      '</div></section>\n';
+    let html = fs.readFileSync(libraryPath, 'utf8');
+    html = html.replace('<!-- شبكة مواد المكتبة -->', () => crawlableSection + '<!-- شبكة مواد المكتبة -->');
+    if (!html.includes('id="library-crawl-title"')) return next();
+    res.set('Cache-Control', 'public, max-age=0, must-revalidate');
+    res.type('html; charset=utf-8').send(html);
+  } catch (err) {
+    console.error('Library crawl links render error:', err);
+    next(err);
+  }
 });
 
 // تقديم الملفات الثابتة مع ترويسات كاش مخصصة لتقليل استهلاك Fast Origin Transfer
