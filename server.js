@@ -421,15 +421,21 @@ app.get('/sitemap.xml', (req, res) => {
   const pdfUrls = [];
   for (const file of files) {
     if (!file) continue;
-    const htmlUrl = getSitemapLocalFileUrl(file.htmlUrl || file.htmlFile, 'html', baseUrl);
-    if (htmlUrl) interactiveUrls.push({
-      loc: htmlUrl, lastmod: getSitemapLastmod(file), changefreq: 'monthly', priority: '0.8'
-    });
+    const htmlCandidates = [file.htmlUrl, file.htmlFile, file.filename];
+    for (const candidate of htmlCandidates) {
+      const htmlUrl = getSitemapLocalFileUrl(candidate, 'html', baseUrl);
+      if (htmlUrl) interactiveUrls.push({
+        loc: htmlUrl, lastmod: getSitemapLastmod(file), changefreq: 'monthly', priority: '0.8'
+      });
+    }
 
-    const pdfUrl = getSitemapLocalFileUrl(file.pdfUrl || file.pdfFile, 'pdf', baseUrl);
-    if (pdfUrl) pdfUrls.push({
-      loc: pdfUrl, lastmod: getSitemapLastmod(file), changefreq: 'monthly', priority: '0.6'
-    });
+    const pdfCandidates = [file.pdfUrl, file.pdfFile, file.filename];
+    for (const candidate of pdfCandidates) {
+      const pdfUrl = getSitemapLocalFileUrl(candidate, 'pdf', baseUrl);
+      if (pdfUrl) pdfUrls.push({
+        loc: pdfUrl, lastmod: getSitemapLastmod(file), changefreq: 'monthly', priority: '0.6'
+      });
+    }
   }
 
   const uniqueUrls = new Map();
@@ -933,8 +939,8 @@ app.use('/uploads', (req, res, next) => {
     }
 
     res.type('html');
-    res.setHeader('Cache-Control', 'public, max-age=31536000, s-maxage=31536000, immutable');
-    res.setHeader('Vercel-CDN-Cache-Control', 'public, s-maxage=31536000, immutable');
+    res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate, s-maxage=300, stale-while-revalidate=600');
+    res.setHeader('Vercel-CDN-Cache-Control', 'public, s-maxage=300, stale-while-revalidate=600');
     res.setHeader('Content-Security-Policy', "frame-ancestors 'self'; base-uri 'self'; object-src 'none'");
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('X-Content-Type-Options', 'nosniff');
