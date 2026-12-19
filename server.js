@@ -427,10 +427,12 @@ function escapeHtmlServer(str) {
     .replace(/'/g, '&#39;');
 }
 
-function buildSearchTitle(title) {
-  const suffix = ' | مُذَكِّر';
-  const cleanTitle = String(title || 'مادة علمية').replace(/\\s+/g, ' ').trim();
-  const maxTitleLength = 60 - Array.from(suffix).length;
+function buildSearchTitle(title, speaker) {
+  const cleanTitle = String(title || 'مادة علمية').replace(/\s+/g, ' ').trim();
+  const cleanSpeaker = String(speaker || '').replace(/\s+/g, ' ').trim();
+  const speakerPart = cleanSpeaker ? ' — ' + Array.from(cleanSpeaker).slice(0, 24).join('') : '';
+  const suffix = speakerPart + ' | مُذَكِّر';
+  const maxTitleLength = Math.max(12, 60 - Array.from(suffix).length);
   const points = Array.from(cleanTitle);
   const shortened = points.length > maxTitleLength
     ? points.slice(0, maxTitleLength - 1).join('').trimEnd() + '…'
@@ -586,7 +588,7 @@ app.get(['/item.html', '/item'], (req, res, next) => {
 
     const origin = getRequestBaseUrl(req);
 
-    const rawTitle = buildSearchTitle(item.title);
+    const rawTitle = buildSearchTitle(item.title, item.speaker);
     const rawDesc = (item.description || 'اطّلع على التفريغ العلمي المراجَع والمفهرس بصيغتي PDF والملف التفاعلي في مكتبة مُذَكِّر.')
       .replace(/\s+/g, ' ')
       .trim();
