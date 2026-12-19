@@ -467,7 +467,7 @@ app.get('/library.html', (req, res, next) => {
         ? ' <span class="library-crawl-speaker">— ' + escapeHtmlServer(item.speaker) + '</span>'
         : '';
       return '<li><a href="' + escapeHtmlServer(href) + '">' + escapeHtmlServer(item.title) + '</a>' + speaker + '</li>';
-    }).join('\\n');
+    }).join('\n');
     const crawlableSection = '\n<section class="section library-crawl-section" aria-labelledby="library-crawl-title">' +
       '<div class="container">' +
       '<h2 id="library-crawl-title" class="section-title">المواد المنشورة في المكتبة</h2>' +
