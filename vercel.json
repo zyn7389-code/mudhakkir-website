@@ -20,10 +20,13 @@
       "includeFiles": "views/**"
     }
   },
-  "rewrites": [
+  "routes": [
     {
-      "source": "/library.html",
-      "destination": "/api/library-html"
+      "src": "^/library\\.html$",
+      "dest": "/api/library-html"
+    },
+    {
+      "handle": "filesystem"
     }
   ]
 }
