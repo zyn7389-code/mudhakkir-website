@@ -802,9 +802,9 @@ app.get('/favicon.ico', (req, res) => {
 // Render crawlable material links in the initial library HTML response.
 // The interactive library remains client-driven; this list gives crawlers and
 // users direct, ordinary links to every published material without JS.
-app.get('/api/library-html', (req, res, next) => {
+app.get('/library.html', (req, res, next) => {
   try {
-    const libraryPath = path.join(PUBLIC_DIR, 'library.html');
+    const libraryPath = path.join(PUBLIC_DIR, 'library-shell.html');
     if (!fs.existsSync(libraryPath)) return next();
     const files = getAllMaterials()
       .filter(item => item && item.id && item.title)
