@@ -19,14 +19,5 @@
     "server.js": {
       "includeFiles": "views/**"
     }
-  },
-  "routes": [
-    {
-      "src": "^/library\\.html$",
-      "dest": "/api/library-html"
-    },
-    {
-      "handle": "filesystem"
-    }
-  ]
+  }
 }
