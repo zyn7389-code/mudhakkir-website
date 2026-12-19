@@ -671,6 +671,41 @@ app.get(['/item.html', '/item'], (req, res, next) => {
       html = html.replace('href="#" id="item-speaker-link"', () =>
         `href="${escapeHtmlServer(speakerUrl(origin, item.speaker))}" id="item-speaker-link"`);
     }
+
+    // Expose the interactive-file URL in the initial HTML response so crawlers
+    // can discover each material's file link without executing client JavaScript.
+    const rawInteractiveUrl = item.htmlUrl || item.htmlFile || item.interactiveUrl ||
+      (item.type === 'html' ? item.filename : null);
+    let interactiveHref = '';
+    if (typeof rawInteractiveUrl === 'string') {
+      const candidate = rawInteractiveUrl.trim();
+      if (/^https:\/\//i.test(candidate)) {
+        try {
+          const parsed = new URL(candidate);
+          if (parsed.protocol === 'https:') interactiveHref = parsed.toString();
+        } catch (_) {
+          interactiveHref = '';
+        }
+      } else {
+        const localFile = candidate.replace(/^\/+/, '').replace(/^uploads\//i, '');
+        if (/^[a-z0-9_-]+\.html?$/i.test(localFile)) {
+          interactiveHref = `/uploads/${encodeURIComponent(localFile)}`;
+        }
+      }
+    }
+    if (interactiveHref) {
+      const safeInteractiveHref = escapeHtmlServer(interactiveHref);
+      html = html
+        .replace(
+          'href="#" class="btn btn-primary btn-lg" id="btn-open-interactive"',
+          `href="${safeInteractiveHref}" class="btn btn-primary btn-lg" id="btn-open-interactive"`
+        )
+        .replace(
+          'href="#" class="reader-fullscreen-link" id="btn-fullscreen"',
+          `href="${safeInteractiveHref}" class="reader-fullscreen-link" id="btn-fullscreen"`
+        );
+    }
+
     html = addSearchMetadata(html, origin, ogUrl, item.title, {
       '@type': 'CreativeWork', description: shortDesc, image: ogImage,
       genre: item.category, datePublished: item.uploadDate, dateModified: item.updatedAt,
